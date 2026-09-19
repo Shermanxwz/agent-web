@@ -4,7 +4,7 @@
 
 一个自托管的 **OpenAI 官方 Codex App Server Web Host**。浏览器不重新实现 Codex Runtime：网关启动官方 `codex app-server`，从当前 Codex 二进制生成官方协议，再提供原生 Thread / Turn / Item Web UX 和全量 schema 驱动的官方接口调用面。
 
-## v0.4.0 封存边界
+## v0.4.0 兼容性约定
 
 - **只使用官方 App Server：**Linux 安装器把官方 `codex app-server --listen ws://127.0.0.1:43999` 作为独立 user service 运行，Web 网关通过官方 WebSocket 接入；便携手动启动仍支持 stdio 兼容模式。
 - **不维护手写 ClientRequest 白名单：**启动时同时生成官方 JSON Schema 与 TypeScript；JSON wire method 没有对应 TS 导出就 fail closed。
@@ -12,13 +12,13 @@
 - **ServerRequest 有明确宿主处置：**审批、用户输入、MCP elicitation、权限、Dynamic Tool，以及 experimental 外部时钟请求都进入明确 Host 流程；平台专属 token refresh / attestation 不进入浏览器信任边界。
 - **MCP Apps Host：**正式声明 `io.modelcontextprotocol/ui` + `text/html;profile=mcp-app`，实现稳定 `2026-01-26` Host 协议，并按规范使用 Web 必须的双 iframe sandbox。
 - **Dynamic Tool 自动 Host：**可选本机 process handler 通过官方 experimental `thread/start.dynamicTools` 自动注入；执行不经过 shell，并限制环境变量、超时、请求与输出大小。未配置或未匹配的 Dynamic Tool 由官方协议返回 `-32601`，不会伪造审批 UI。
-- **Stable + Experimental 双协议封存：**CI 同时重新生成两套官方协议；Pinned 基线里只要新增 ThreadItem / ServerRequest 没有明确处置就直接失败。每个 schema 允许的 ServerNotification 都会先进入有界“官方事件”日志，包括不适合进入对话时间线的通知。
+- **Stable + Experimental 双协议兼容检查：**CI 对最新版官方 CLI 和历史回归版本分别重新生成两套协议，两组检查都必须通过；新增 ThreadItem / ServerRequest 没有明确处置时检查失败。每个 schema 允许的 ServerNotification 都会先进入有界“官方事件”日志，包括不适合进入对话时间线的通知。
 - **运行时 npm 依赖为 0。**要求 Node.js 22.12+。
 - **不接私有 ChatGPT backend，不抓 Codex 凭据，不直接修改 `auth.json` / `config.toml`，不安装/升级 Codex，不做 process-wide kill。**
 
-封存基线固定为官方 `@openai/codex` **0.150.1**，并已用真实登录账号完成模型 Turn、持久化 `thread/turns/list` 与 `thread/items/list` 读取验证。如果目标是“封存后不再维护”，就固定运行这个精确版本。CI 仍会用 `@latest` 做 advisory canary；未来官方若改变协议，项目会检测出来，但任何静态第三方项目都不能诚实承诺对所有未来未发布版本永远无需维护。
+生产环境跟随当前安装的官方 Codex CLI。网关从该可执行文件生成协议，按实际导出的能力启用功能，不设置固定版本白名单。CI 在 push、pull request 和每日定时任务中验证 `@openai/codex@latest`，失败会直接使兼容性检查不通过。`0.150.1` 仅保留为历史回归测试和真实账号验证记录，不是生产版本要求。可选历史接口有稳定读取回退；遇到上游破坏性变更仍需适配并通过检查，不承诺所有未来版本都无需修改即可运行。
 
-精确边界见 [封存契约](docs/ARCHIVE_CONTRACT.md)、[协议一致性](docs/PROTOCOL_PARITY.md)、[产品级 Host](docs/HOSTS.md)。
+精确边界见 [兼容性契约](docs/ARCHIVE_CONTRACT.md)、[协议一致性](docs/PROTOCOL_PARITY.md)、[产品级 Host](docs/HOSTS.md)。
 
 ## 全量特性总览
 
@@ -66,7 +66,7 @@ Host 页面
 
 会话中的用户消息和助手回复保留在主对话，其余带有回合归属的协议事件统一进入默认折叠的“工作过程”；高频事件会合并计数，原始参数可展开查看，新增协议事件自动使用通用工作项承载。计划仍使用结构化计划卡。输入框支持 `/` 打开官方能力与会话操作，支持 `@` 使用官方文件搜索并引用已发现的能力、插件和 App。
 
-网页新建会话在固定运行时声明分页接口时，会明确请求官方 `historyMode:'paginated'` 契约。已有的 `legacy` 会话仍然是官方会话，网页改用稳定的 `thread/read(includeTurns:true)` 读取，并对它隐藏实验性分页控件。
+网页新建会话在当前安装的运行时声明分页接口时，会明确请求官方 `historyMode:'paginated'` 契约。已有的 `legacy` 会话仍然是官方会话，网页改用稳定的 `thread/read(includeTurns:true)` 读取，并对它隐藏实验性分页控件。
 
 快速会话的显式会话选择会绕过旧浏览器缓存，重新读取官方最近 10 条摘要页，并显示快速视图边界；SSE 新连接会接收网关保存的有界活动官方计划快照，终态或空计划会清理它。
 
@@ -76,7 +76,7 @@ Host 页面
 
 共享历史遵循单写入者边界：选择会话和重连恢复只使用官方 `thread/read` 与分页读取，不自动 `thread/resume`；只有明确发送或管理操作时才尝试写入。网页不再额外增加“桌面占用保护”闸门：官方活动只负责真实显示运行状态，只有官方实际返回 active-writer 冲突时，网页才临时进入只读并在任务结束后恢复。侧栏只保留默认开启的“网页写入”开关，并由官方 App Server 决定并发写入是否被接受。会话菜单使用官方 `thread/name/set`、`thread/archive`、`thread/unarchive`、`thread/delete`，不直接改历史文件。
 
-当前固定的 Codex 官方协议提供 `thread/turns/list`、`thread/items/list` 分页和 `thread/searchOccurrences` 官方全文检索。快速会话固定只显示最近 10 条 Turn：底层先用官方 `itemsView: notLoaded` 分页限制首屏读取，然后自动通过官方 `thread/items/list`、以并发上限 2 补齐这 10 条 Turn 的会话内容和工作过程，不提供“加载更早会话”控件；需要更早内容时进入“历史完整会话”。完整历史模式按页运行：先立即显示最近一页会话结构，历史控件和页码标识吸附在顶部，只有用户明确加载更早内容或搜索命中更早会话段时才继续读取对应 Turn 分页；只有更早历史 Turn 的会话内容和工作过程通过官方 `thread/items/list` 按 Turn 懒加载，只在接近可视区或明确点击加载按钮时读取。活动 Turn 不会被快速会话懒加载排除，实时 SSE 项和乐观用户消息在官方内容追上前保持可见。搜索以官方 occurrence 索引为主，直接展示官方匹配摘要，并补充已经渲染的工作过程文本，不伪造 ChatGPT 私有接口。侧栏刷新、配置同步和搜索读取会合并/取消重复请求，避免挤占官方传输槽位。每一页和每个 Turn 的项分页单独请求，遇到大页还会自动降为更小分页重试，整段会话不会被拼成一条 128 MiB JSONL。分页消除了“整段会话启动读取”的聚合阈值；但单个异常巨大的官方 Turn 或项分页仍可能触发传输安全闸门，需要先由官方压缩上下文。
+当前安装的 Codex 官方协议导出 `thread/turns/list`、`thread/items/list` 分页和 `thread/searchOccurrences` 官方全文检索时，网页按能力启用这些功能。快速会话固定只显示最近 10 条 Turn：底层先用官方 `itemsView: notLoaded` 分页限制首屏读取，然后自动通过官方 `thread/items/list`、以并发上限 2 补齐这 10 条 Turn 的会话内容和工作过程，不提供“加载更早会话”控件；需要更早内容时进入“历史完整会话”。完整历史模式按页运行：先立即显示最近一页会话结构，历史控件和页码标识吸附在顶部，只有用户明确加载更早内容或搜索命中更早会话段时才继续读取对应 Turn 分页；只有更早历史 Turn 的会话内容和工作过程通过官方 `thread/items/list` 按 Turn 懒加载，只在接近可视区或明确点击加载按钮时读取。活动 Turn 不会被快速会话懒加载排除，实时 SSE 项和乐观用户消息在官方内容追上前保持可见。搜索以官方 occurrence 索引为主，直接展示官方匹配摘要，并补充已经渲染的工作过程文本，不伪造 ChatGPT 私有接口。侧栏刷新、配置同步和搜索读取会合并/取消重复请求，避免挤占官方传输槽位。每一页和每个 Turn 的项分页单独请求，遇到大页还会自动降为更小分页重试，整段会话不会被拼成一条 128 MiB JSONL。分页消除了“整段会话启动读取”的聚合阈值；但单个异常巨大的官方 Turn 或项分页仍可能触发传输安全闸门，需要先由官方压缩上下文。
 
 每次网关启动都会生成运行代际标识，并同时通过 `/api/meta`、SSE `connected` 帧提供。浏览器在 SSE 断线重连、页面重新获得焦点或检测到代际变化时，只用官方权威历史重新读取页面，不会因为恢复页面而尝试抢占会话；`thread/resume` 仅在明确的网页写入动作中调用。若官方返回 active-writer 冲突，网关返回明确的只读状态，网页不会把它伪装成 502。Linux 安装器把官方 App Server 放在独立的 `codex-official-app-server.service` 中，网关重启不会终止官方 Turn；断线期间没有缓存的增量不会被伪造重放。若官方 App Server 自身被停止、崩溃或机器关机，操作系统仍会终止正在生成的 Turn；官方协议没有把已被终止的模型生成凭空续跑的接口。
 
@@ -140,17 +140,35 @@ MCP Apps 和 Dynamic Tool 的详细契约见 [docs/HOSTS.md](docs/HOSTS.md)。
 
 安装器只写项目自己的 XDG config/state 与两个 systemd user service；会复用现有官方 Codex 可执行文件启动独立 App Server，但不会安装、升级、登录或直接修改 Codex。当前终端显式提供的代理值会更新 mode-`600` 服务环境，显式空值会清除旧设置，未提供时保留上次可用值。官方 App Server 环境只从代理白名单重建，绝不会接收 Web token 或其他 `CWEB_*` 配置。
 
-如果机器上同时存在多个官方 Codex 可执行文件，可用绝对路径固定封存基线运行时。这个参数会更新已有 Web 运行时配置，同时保留访问令牌和其他运维设置：
+如果机器上同时存在多个官方 Codex 可执行文件，请让两个服务使用包管理器当前的可执行文件路径。这个参数会更新已有 Web 运行时配置，同时保留访问令牌和其他运维设置：
 
 ```bash
 CWEB_PUBLIC_ORIGIN=https://codex.example.com \
-CODEX_BIN_OVERRIDE=/absolute/path/to/codex \
+CODEX_BIN_OVERRIDE="$(command -v codex)" \
 ./scripts/install-linux.sh
 ```
 
 `CWEB_PUBLIC_ORIGIN` 必须是末尾不带 `/` 的规范公网 Origin；设置后，HTTPS 登录 Cookie 会带 `Secure`，写入校验也会固定到该 Origin，不再依赖转发的 Host。未传运行时 override 时，安装器从 `PATH` 查找 `codex`；它不会安装或升级 Codex。
 
-## 封存检查
+## 更新 Codex CLI
+
+使用管理当前 CLI 的原安装方式升级。npm 安装示例：
+
+```bash
+npm install -g @openai/codex@latest
+CWEB_CODEX_BIN="$(command -v codex)" npm run seal:core
+```
+
+验证通过后，等待所有正在执行的 Turn 完成，再重启官方 App Server 和 Web 网关，使两者使用更新后的运行时与重新生成的 schema：
+
+```bash
+systemctl --user restart codex-official-app-server.service
+systemctl --user restart codex-app-server-web.service
+```
+
+两个服务必须使用同一份 Codex 安装。如果可执行文件路径变化，请在空闲时带 `CODEX_BIN_OVERRIDE` 重新运行安装器。Web Host 不会自动安装升级，也不会自动重启正在执行模型 Turn 的服务。便携 stdio 部署只需重启网关。保持默认 `CWEB_SCHEMA_REFRESH=1`；若关闭刷新，其他版本的 schema 缓存会被拒绝，必须重新生成。
+
+## 兼容性与部署检查
 
 ```bash
 npm ci --ignore-scripts
@@ -164,9 +182,9 @@ npm run seal:core
 npm run seal
 ```
 
-CI 包括：完整测试/静态检查、Stable/Experimental 官方接口审计、Pinned Stable 官方协议封存、Pinned Experimental 官方协议封存、Latest Stable+Experimental advisory canary。
+CI 包括：完整测试/静态检查、Stable/Experimental 官方接口审计、最新版 CLI 的 Stable/Experimental 阻断检查，以及独立于生产运行时的历史版本回归检查；最新版失败不再仅作提示。
 
-`npm run smoke:runtime` 会启动所选的精确官方 App Server 二进制，验证账号/模型 RPC 与分页会话生命周期；在部署主机设置 `CWEB_RUNTIME_SMOKE_MODEL_TURN=1` 后，还会执行真实模型 Turn、读取持久化 Turn/items、核对唯一助手标记并删除测试会话。`npm run seal` 验证其余官方 RPC 面。测试不会把未执行的真实账号 E2E 冒充成已验证。
+`npm run smoke:runtime` 会启动所选的官方 App Server 二进制，验证账号/模型 RPC 与分页会话生命周期；在部署主机设置 `CWEB_RUNTIME_SMOKE_MODEL_TURN=1` 后，还会执行真实模型 Turn、读取持久化 Turn/items、核对唯一助手标记并删除测试会话。`npm run seal` 检查核心兼容性和已登录账号的账号/模型/会话读取 RPC，输出 `RUNTIME_VALIDATED` 和带版本信息的验证记录；这既不锁定生产版本，也不代表已完成真实模型 Turn。为兼容现有调用，保留 `seal:*` 命令名。测试不会把未执行的真实账号 E2E 冒充成已验证。
 
 `npm run smoke:gateway` 会通过已经部署的 HTTP/SSE 网关重复同一证明。配置 `CWEB_GATEWAY_URL`、`CWEB_GATEWAY_ORIGIN`、`CWEB_GATEWAY_TOKEN` 与 `CWEB_GATEWAY_MODEL_TURN=1` 后，它还会检查登录 Cookie 属性、错误 Origin 拒绝、SSE connected/heartbeat、远程部署时的 Cloudflare、持久化历史、测试会话清理与退出，且不会打印 token 或 session cookie。
 

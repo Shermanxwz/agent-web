@@ -4,7 +4,7 @@
 
 A self-hosted Web host for the **official OpenAI Codex App Server protocol**. The browser never replaces the Codex runtime: the gateway launches the official `codex app-server`, derives the wire contract from that binary, and presents native Thread/Turn/Item UX plus a schema-driven surface for the remaining official methods.
 
-## v0.4.0 archive boundary
+## v0.4.0 compatibility contract
 
 - **Official App Server only:** the Linux installer runs the official `codex app-server --listen ws://127.0.0.1:43999` under a separate user service and connects the Web gateway through the official WebSocket transport; portable manual startup keeps stdio compatibility.
 - **No hand-written ClientRequest allow-list:** the installed Codex exports JSON Schema and TypeScript; every JSON wire method must be present in the TypeScript export or startup fails closed.
@@ -12,13 +12,13 @@ A self-hosted Web host for the **official OpenAI Codex App Server protocol**. Th
 - **Native server-request handling:** approvals, user input, MCP elicitation, permissions, Dynamic Tools and the experimental external clock request have explicit host dispositions. Platform-only auth-token refresh and attestation remain outside the browser trust boundary.
 - **MCP Apps Host:** advertises `io.modelcontextprotocol/ui` with `text/html;profile=mcp-app` and implements the stable `2026-01-26` host protocol using the mandatory double-iframe Web sandbox pattern.
 - **Dynamic Tool Host:** optional configured local process handlers are injected through official experimental `thread/start.dynamicTools` and are executed without a shell, with strict environment, time, request and output bounds. Unconfigured or unmatched dynamic calls receive the official `-32601` response and never become fake approval UI.
-- **Stable + experimental protocol seal:** CI regenerates both protocol modes and fails the pinned archive baseline if a ThreadItem or ServerRequest has no declared disposition. Every schema-admitted ServerNotification is retained first in a bounded Official Events log, including notifications that do not belong in the conversation timeline.
+- **Stable + experimental compatibility checks:** CI regenerates both protocol modes for the latest official CLI and a historical regression version. Both checks must pass; a ThreadItem or ServerRequest without a declared disposition fails validation. Every schema-admitted ServerNotification is retained first in a bounded Official Events log, including notifications that do not belong in the conversation timeline.
 - **Zero runtime npm dependencies.** Node.js 22.12+ is required.
 - **No private ChatGPT backend, no Codex credential scraping, no direct `auth.json`/`config.toml` mutation, no Codex installer/upgrader, no process-wide kill.**
 
-The archive baseline is pinned to official `@openai/codex` **0.150.1** and was validated with a real authenticated model Turn plus persisted `thread/turns/list` and `thread/items/list` reads. If the goal is “seal it and do not maintain it”, keep that exact validated Codex version. The scheduled latest-version CI job is deliberately advisory: a future upstream protocol change can be detected, but no static third-party project can promise compatibility with every future unreleased Codex version without maintenance.
+Production follows the currently installed official Codex CLI. The gateway generates its protocol from that executable and enables features according to the exported capabilities; it has no fixed-version allow-list. CI tests `@openai/codex@latest` on pushes, pull requests, and daily schedules, with failures treated as compatibility failures. `0.150.1` remains a historical regression test and authenticated validation record, not a production version requirement. Optional history methods have a stable-read fallback; incompatible upstream changes still require adaptation and a passing check rather than a promise that every future version will work unchanged.
 
-See [Archive Contract](docs/ARCHIVE_CONTRACT.md), [Protocol Parity](docs/PROTOCOL_PARITY.md), and [Product Hosts](docs/HOSTS.md).
+See [Compatibility Contract](docs/ARCHIVE_CONTRACT.md), [Protocol Parity](docs/PROTOCOL_PARITY.md), and [Product Hosts](docs/HOSTS.md).
 
 ## Feature map
 
@@ -66,7 +66,7 @@ Host page
 
 Conversation messages stay on the primary timeline; every other turn-scoped protocol event is placed in the default-collapsed work process, with high-frequency events coalesced and raw parameters available on demand. New event names fall through to the generic work-item renderer, while official plans retain their structured plan card. The composer supports `/` for official capabilities and thread actions, and `@` for official fuzzy file search plus discovered capability, plugin, and App mentions.
 
-New Web-created threads request the official `historyMode:'paginated'` contract whenever the pinned runtime advertises the paging methods. Existing `legacy` threads remain official threads and are read through stable `thread/read(includeTurns:true)`; experimental paging controls are hidden for them.
+New Web-created threads request the official `historyMode:'paginated'` contract whenever the installed runtime advertises the paging methods. Existing `legacy` threads remain official threads and are read through stable `thread/read(includeTurns:true)`; experimental paging controls are hidden for them.
 
 Explicit quick-view thread selection bypasses stale browser cache and rereads the official recent ten-turn summary page, with a visible quick-view boundary. A fresh SSE connection receives the gateway's bounded active official-plan snapshot; terminal or empty-plan signals clear it.
 
@@ -76,7 +76,7 @@ The sidebar **Write controls** panel contains independent **Web writes** and **U
 
 Shared history follows a single-writer boundary: selecting a thread and reconnect recovery use only official `thread/read` and paginated reads, never an implicit `thread/resume`; an explicit Web write is the only path that attempts to resume ownership. The Web UI does not add a second desktop-ownership guard: official activity is displayed as running, and only an actual active-writer response makes a thread temporarily read-only. The sidebar provides one persisted **Web writes** switch, while the official App Server remains the authority for concurrent writes. Thread actions use official `thread/name/set`, `thread/archive`, `thread/unarchive`, and `thread/delete`; the gateway never edits history files directly.
 
-The pinned Codex baseline exposes official pagination, `thread/items/list`, and `thread/searchOccurrences`. Quick view is capped at the 10 most recent turns: it requests one lightweight official `itemsView: notLoaded` page to bound first paint, then automatically hydrates those ten Turns (conversation messages and work-process items) through `thread/items/list`, newest first with a concurrency cap of two; it does not expose an older-page control. Full-history mode is the only human-facing page-by-page flow: it shows the recent page structure immediately, keeps the page marker and older-page control sticky at the top, and loads only the pages needed by an explicit load action or full-history search. Only older full-history Turns remain viewport/explicit-request lazy. The active Turn is never excluded from the quick hydration path; live SSE items and an optimistic user message are preserved while the official item list catches up. Search uses the official occurrence index, displays its official excerpts, and also checks already-rendered work-process text, so the UI does not invent a private ChatGPT endpoint. Each history page and each Turn item page is requested separately, with a smaller-page retry if a large page crosses the transport guard, so the aggregate conversation is not sent as one 128 MiB JSONL line. Pagination removes the aggregate-session startup limit; a single unusually large official Turn or item can still hit the transport guard and must be compacted upstream.
+When the installed Codex runtime exposes official pagination, `thread/items/list`, and `thread/searchOccurrences`, the Web enables those features. Quick view is capped at the 10 most recent turns: it requests one lightweight official `itemsView: notLoaded` page to bound first paint, then automatically hydrates those ten Turns (conversation messages and work-process items) through `thread/items/list`, newest first with a concurrency cap of two; it does not expose an older-page control. Full-history mode is the only human-facing page-by-page flow: it shows the recent page structure immediately, keeps the page marker and older-page control sticky at the top, and loads only the pages needed by an explicit load action or full-history search. Only older full-history Turns remain viewport/explicit-request lazy. The active Turn is never excluded from the quick hydration path; live SSE items and an optimistic user message are preserved while the official item list catches up. Search uses the official occurrence index, displays its official excerpts, and also checks already-rendered work-process text, so the UI does not invent a private ChatGPT endpoint. Each history page and each Turn item page is requested separately, with a smaller-page retry if a large page crosses the transport guard, so the aggregate conversation is not sent as one 128 MiB JSONL line. Pagination removes the aggregate-session startup limit; a single unusually large official Turn or item can still hit the transport guard and must be compacted upstream.
 
 Each gateway boot has a runtime generation identity exposed by `/api/meta` and the SSE `connected` frame. After an SSE reconnect, window focus, or detected generation change, the browser reloads authoritative official history without attempting to resume ownership; `thread/resume` is called only by an explicit Web write. An active-writer response becomes an explicit read-only state rather than a misleading 502. The Linux installer puts the official App Server in a separate `codex-official-app-server.service`, so restarting the Web gateway does not terminate the official Turn; reconnect recovery never invents replay for deltas missed while disconnected. If the official App Server itself is stopped, crashes, or the machine shuts down, the operating system terminates any Turn being generated; the official protocol cannot resurrect a model generation that has been killed.
 
@@ -140,17 +140,35 @@ Detailed MCP App and Dynamic Tool contracts are in [docs/HOSTS.md](docs/HOSTS.md
 
 The installer writes only project-owned XDG config/state plus two systemd user services. It reuses the existing official Codex executable for the separate App Server but does not install, upgrade, authenticate, or mutate Codex itself. Explicit proxy values update the mode-`600` service environments, explicitly empty values clear stale settings, and omitted values preserve the last working proxy configuration. The official App Server environment is rebuilt from a proxy-only allow-list and never receives the Web token or another `CWEB_*` setting.
 
-To pin the archive-validated runtime when more than one official Codex executable is installed, pass an explicit absolute path. This updates the existing Web runtime setting while preserving the access token and other operator settings:
+When more than one official Codex executable is installed, use the package manager's current executable path for both services. This updates the existing Web runtime setting while preserving the access token and other operator settings:
 
 ```bash
 CWEB_PUBLIC_ORIGIN=https://codex.example.com \
-CODEX_BIN_OVERRIDE=/absolute/path/to/codex \
+CODEX_BIN_OVERRIDE="$(command -v codex)" \
 ./scripts/install-linux.sh
 ```
 
 `CWEB_PUBLIC_ORIGIN` is the canonical public origin with no trailing slash; providing it makes login cookies `Secure` on HTTPS and pins write-origin checks instead of relying on a forwarded Host header. Without the runtime override, the installer discovers `codex` on `PATH`; it never installs or upgrades Codex.
 
-## Reproducible seal
+## Updating Codex CLI
+
+Upgrade Codex using the same installation method that manages your CLI. For an npm-managed installation:
+
+```bash
+npm install -g @openai/codex@latest
+CWEB_CODEX_BIN="$(command -v codex)" npm run seal:core
+```
+
+After validation, wait until all active Turns have finished, then restart the official App Server and Web gateway so both use the updated runtime and regenerated schemas:
+
+```bash
+systemctl --user restart codex-official-app-server.service
+systemctl --user restart codex-app-server-web.service
+```
+
+Both services must use the same Codex installation. If its executable path changes, rerun the installer with `CODEX_BIN_OVERRIDE` once idle. The Web host does not install updates or restart an active model Turn automatically. Portable stdio deployments only need the gateway restarted. Keep `CWEB_SCHEMA_REFRESH=1` (the default); with refresh disabled, a schema cache from another version is rejected and must be regenerated.
+
+## Compatibility and deployment checks
 
 ```bash
 npm ci --ignore-scripts
@@ -168,11 +186,10 @@ CI includes:
 
 - unit/integration/static checks;
 - stable/experimental official interface audit of every browser call site, timeline notification and host disposition;
-- pinned stable official protocol seal;
-- pinned experimental official protocol seal;
-- latest official stable+experimental advisory seal.
+- blocking Stable and Experimental checks against the latest official CLI;
+- the same checks against the historical regression version, independently of the production runtime.
 
-`npm run smoke:runtime` launches the exact selected official App Server binary and verifies account/model RPCs plus the paginated-thread lifecycle. Set `CWEB_RUNTIME_SMOKE_MODEL_TURN=1` for the deployment-host proof that also runs a real model Turn, reads its persisted Turn/items, verifies a unique assistant sentinel, and deletes the test thread. `npm run seal` verifies the remaining exported official RPC surface. Tests never fake an authenticated model-Turn claim.
+`npm run smoke:runtime` launches the selected official App Server binary and verifies account/model RPCs plus the paginated-thread lifecycle. Set `CWEB_RUNTIME_SMOKE_MODEL_TURN=1` for the deployment-host proof that also runs a real model Turn, reads its persisted Turn/items, verifies a unique assistant sentinel, and deletes the test thread. `npm run seal` checks core compatibility and authenticated account/model/thread read RPCs, then emits `RUNTIME_VALIDATED` and a version-stamped receipt; this does not pin production or prove a model Turn. The `seal:*` names are retained for command compatibility. Tests never fake an authenticated model-Turn claim.
 
 `npm run smoke:gateway` repeats that proof through the deployed HTTP/SSE gateway. With `CWEB_GATEWAY_URL`, `CWEB_GATEWAY_ORIGIN`, `CWEB_GATEWAY_TOKEN`, and `CWEB_GATEWAY_MODEL_TURN=1`, it additionally validates login-cookie attributes, wrong-origin rejection, SSE connected/heartbeat delivery, Cloudflare presence when remote, persisted history, test-thread cleanup, and logout without printing the token or session cookie.
 

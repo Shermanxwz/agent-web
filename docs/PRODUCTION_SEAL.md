@@ -1,11 +1,13 @@
 # Production Seal — v0.4.0
 
+“Seal” means a validation receipt for the installed runtime, not a frozen production version. Deployments follow the installed official CLI; latest-release compatibility is a blocking CI check. `npm run seal` emits `RUNTIME_VALIDATED` and records `runtimeValidated: true` plus the tested version in `.state/production-seal.json` after core and authenticated read-RPC checks. Real model-Turn evidence requires the separate opt-in runtime/gateway smoke tests.
+
 ## Runtime invariants
 
 - auth is on by default;
 - unauthenticated non-loopback bind is refused;
 - state-changing API requests require same-origin validation;
-- the Linux archive deployment runs the official App Server as a separate supervised WebSocket service; the Web gateway may also use the portable owned stdio child mode;
+- the Linux deployment runs the official App Server as a separate supervised WebSocket service; the Web gateway may also use the portable owned stdio child mode;
 - the official service binds only to loopback, and receives no Web session token or other `CWEB_*` setting;
 - RPCs, server requests, stdin, JSONL lines, HTTP bodies, SSE clients/events/queues, sessions and rate-limit keys are bounded; each SSE client has an independent keep-alive and backpressure boundary, and no individual event frame may consume that entire queue budget;
 - crashes clear stale ServerRequests and restart with bounded exponential delay;

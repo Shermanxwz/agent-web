@@ -29,7 +29,7 @@ try{
   if(!threads) throw new Error('thread/list returned no result');
   if(hasLoadedList && !loaded) throw new Error('thread/loaded/list returned no result');
   const manifest={
-    archiveReady:true,
+    runtimeValidated:true,
     appVersion:APP_VERSION,
     sealedAt:new Date().toISOString(),
     node:process.version,
@@ -55,7 +55,7 @@ try{
   fs.mkdirSync(path.join(root,'.state'),{recursive:true});
   fs.writeFileSync(path.join(root,'.state','production-seal.json'),JSON.stringify(manifest,null,2)+'\n',{mode:0o600});
   console.log(JSON.stringify(manifest,null,2));
-  console.log('ARCHIVE_READY');
+  console.log('RUNTIME_VALIDATED');
 } finally {
   try{client?.close();}catch{}
   fs.rmSync(dir,{recursive:true,force:true});

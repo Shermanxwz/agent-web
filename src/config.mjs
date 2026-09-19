@@ -45,10 +45,9 @@ export const config = Object.freeze({
   stateDir: path.resolve(process.env.CWEB_STATE_DIR || path.join(stateHome, 'codex-app-server-web')),
   configDir: path.resolve(process.env.CWEB_CONFIG_DIR || path.join(configHome, 'codex-app-server-web')),
   requireAuth: bool('CWEB_REQUIRE_AUTH', true),
-  // Official thread/turns/list pagination is currently exported by the
-  // pinned Codex baseline through the experimental handshake. Keep it on by
-  // default so the normal Web view does not fall back to a monolithic read;
-  // schema negotiation still fails closed if an upstream removes it.
+  // Negotiate experimental pagination when the installed runtime exports it.
+  // The browser checks the actual schema and falls back to stable reads if
+  // optional history methods are absent or rejected by the runtime.
   experimental: bool('CWEB_EXPERIMENTAL', true),
   publicOrigin: process.env.CWEB_PUBLIC_ORIGIN || '',
   token: process.env.CWEB_TOKEN || '',

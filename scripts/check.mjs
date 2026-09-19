@@ -55,12 +55,11 @@ for(const needle of ['maxSessions = 256','maxKeys = 4096','frame-src data:',"obj
 const schema=fs.readFileSync(path.join(root,'src/schema-registry.mjs'),'utf8');
 for(const needle of ['generate-json-schema','generate-ts','OFFICIAL_PROTOCOL_EXPORT_DRIFT','_cweb-schema-manifest.json','assertJsonWireCoveredByTypeScript'])if(!schema.includes(needle))failures.push(`dual official protocol contract missing: ${needle}`);
 const protocolSeal=fs.readFileSync(path.join(root,'scripts/protocol-seal.mjs'),'utf8');
-for(const needle of ['CWEB_PROTOCOL_SEAL_MODE','experimental','stable','PROTOCOL_DISPOSITION_SEALED_','dynamicTools','currentTime/read','mcpServer/resource/read','ARCHIVE_BASELINE_COUNTS','thread/timeline/list','mcpServer/event/stream/start','thread/realtime/item/transcript/delta'])if(!protocolSeal.includes(needle))failures.push(`stable/experimental protocol seal missing: ${needle}`);
+for(const needle of ['CWEB_PROTOCOL_SEAL_MODE','experimental','stable','PROTOCOL_DISPOSITION_SEALED_','dynamicTools','currentTime/read','mcpServer/resource/read'])if(!protocolSeal.includes(needle))failures.push(`stable/experimental protocol seal missing: ${needle}`);
 const workflow=fs.readFileSync(path.join(root,'.github/workflows/ci.yml'),'utf8');
 for(const line of workflow.split(/\r?\n/)){const match=line.match(/uses:\s*([^@\s]+)@([^\s#]+)/);if(match&&!/^[0-9a-f]{40}$/.test(match[2]))failures.push(`GitHub Action is not pinned to a full commit SHA: ${match[1]}@${match[2]}`);}
-if(!/CODEX_VALIDATED_VERSION:\s*['"]?0\.150\.1/.test(workflow))failures.push('archive Codex CI version must be pinned to 0.150.1');
-if(!workflow.includes('official-schema-experimental-pinned'))failures.push('pinned experimental protocol job missing');
-if(!workflow.includes('official-schema-latest-advisory'))failures.push('forward-compatibility advisory job missing');
+for(const needle of ['official-schema-compatibility', 'matrix.codex', "'latest'", 'CWEB_PROTOCOL_SEAL_MODE: both', 'npm run seal:core'])if(!workflow.includes(needle))failures.push(`rolling Codex compatibility CI missing: ${needle}`);
+if(/continue-on-error:\s*true/.test(workflow))failures.push('Codex compatibility CI must fail on regressions, including latest');
 if(!workflow.includes('npm run manifest:verify'))failures.push('CI does not verify source manifest');
 const service=fs.readFileSync(path.join(root,'deploy/codex-app-server-web.service'),'utf8');
 for(const needle of ['Environment=CWEB_REQUIRE_AUTH=1','UMask=0077','KillMode=control-group','TimeoutStopSec=10','RestartPreventExitStatus=2 3'])if(!service.includes(needle))failures.push(`systemd hardening missing: ${needle}`);
