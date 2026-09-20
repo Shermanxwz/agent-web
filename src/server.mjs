@@ -2,8 +2,17 @@ import fs from 'node:fs';
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { config } from './config.mjs';
+import {
+  ATTACHMENT_DIRECTORY,
+  ATTACHMENT_RETENTION_DAYS,
+  attachmentFilePath,
+  attachmentStagingDirectory,
+  pruneTrackedAttachmentArtifacts,
+  rememberAttachmentWorkspace,
+} from './attachment-maintenance.mjs';
 import { CodexAppServer, CodexRpcError } from './codex-client.mjs';
 import { DynamicToolHost } from './dynamic-tool-host.mjs';
 import { OfficialSchemaRegistry } from './schema-registry.mjs';
@@ -23,6 +32,23 @@ const controlFile = path.join(config.stateDir, 'control.json');
 fs.mkdirSync(config.stateDir, { recursive: true, mode: 0o700 });
 const stateMaintenance = pruneStateArtifacts(config.stateDir);
 if (stateMaintenance.removed.length) console.log(`Removed ${stateMaintenance.removed.length} stale schema swap artifact(s)`);
+const trackedAttachmentWorkspaces = new Set([config.workspace]);
+try { rememberAttachmentWorkspace(config.stateDir, config.workspace); } catch (error) { console.error(`Attachment workspace registry unavailable: ${error.message}`); }
+const attachmentMaintenance = pruneTrackedAttachmentArtifacts(config.stateDir, { fallbackWorkspaces: [...trackedAttachmentWorkspaces] });
+if (attachmentMaintenance.removed.length || attachmentMaintenance.stagingRemoved.length) {
+  console.log(`Removed ${attachmentMaintenance.removed.length} expired attachment artifact(s) and ${attachmentMaintenance.stagingRemoved.length} upload staging file(s)`);
+}
+const attachmentMaintenanceTimer = setInterval(() => {
+  try {
+    const result = pruneTrackedAttachmentArtifacts(config.stateDir, { fallbackWorkspaces: [...trackedAttachmentWorkspaces] });
+    if (result.removed.length || result.stagingRemoved.length) {
+      console.log(`Removed ${result.removed.length} expired attachment artifact(s) and ${result.stagingRemoved.length} upload staging file(s)`);
+    }
+  } catch (error) {
+    console.error(`Attachment maintenance failed: ${error.message}`);
+  }
+}, 60 * 60 * 1000);
+attachmentMaintenanceTimer.unref?.();
 
 let registry;
 const AUTONOMOUS_POLICY_FIELDS = {
@@ -646,6 +672,98 @@ function managedParams(method, params) {
   return value;
 }
 
+function encodedAttachmentHeader(req, name, { required = true, maxLength = 16 * 1024 } = {}) {
+  const raw = req.headers[name.toLowerCase()];
+  if (typeof raw !== 'string' || !raw) {
+    if (required) {
+      const error = new Error(`Missing ${name} header`);
+      error.status = 400;
+      error.code = 'MISSING_ATTACHMENT_HEADER';
+      throw error;
+    }
+    return '';
+  }
+  if (raw.length > maxLength) {
+    const error = new Error(`${name} header is too long`);
+    error.status = 400;
+    error.code = 'INVALID_ATTACHMENT_HEADER';
+    throw error;
+  }
+  try {
+    const value = decodeURIComponent(raw);
+    if (!value || value.length > maxLength) throw new Error('decoded value too long');
+    return value;
+  } catch {
+    const error = new Error(`Invalid ${name} header`);
+    error.status = 400;
+    error.code = 'INVALID_ATTACHMENT_HEADER';
+    throw error;
+  }
+}
+
+async function uploadAttachment(req, res) {
+  if (!requireOrigin(req, res)) return;
+  const requiredMethods = ['fs/createDirectory', 'fs/writeFile'];
+  const missing = requiredMethods.filter((method) => !registry.getRequest(method));
+  if (missing.length) return json(res, 501, {
+    error: 'OFFICIAL_FILE_UPLOAD_UNAVAILABLE',
+    message: '当前官方 Codex App Server 未提供文件系统写入接口。',
+    missing,
+  });
+  if (!methodAllowed('fs/writeFile') || !methodAllowed('fs/createDirectory')) {
+    if (!controlState.webWriteEnabled) return rejectWebWrite(res, 'fs/writeFile');
+    return json(res, 403, { error: 'METHOD_BLOCKED_BY_ACCESS_PROFILE', method: 'fs/writeFile', profile: config.accessProfile });
+  }
+
+  const workspace = encodedAttachmentHeader(req, 'X-CWEB-Workspace');
+  const batchId = encodedAttachmentHeader(req, 'X-CWEB-Batch');
+  const fileId = encodedAttachmentHeader(req, 'X-CWEB-File');
+  const originalName = encodedAttachmentHeader(req, 'X-CWEB-Filename', { maxLength: 1024 });
+  let filePath;
+  try {
+    filePath = attachmentFilePath(workspace, batchId, fileId, originalName);
+  } catch (error) {
+    error.status = 400;
+    error.code = 'INVALID_ATTACHMENT_PATH';
+    throw error;
+  }
+
+  trackedAttachmentWorkspaces.add(path.resolve(workspace));
+  try { rememberAttachmentWorkspace(config.stateDir, workspace); } catch (error) { console.error(`Could not record attachment workspace: ${error.message}`); }
+
+  const stagingRoot = attachmentStagingDirectory(config.stateDir);
+  fs.mkdirSync(stagingRoot, { recursive: true, mode: 0o700 });
+  const stagingPath = path.join(stagingRoot, `${batchId}-${fileId}-${randomUUID()}.tmp`);
+  const disconnect = requestDisconnectSignal(req, res);
+  try {
+    // Stream the browser body to a gateway-owned temporary file. The official
+    // fs/writeFile contract accepts base64, so only the final protocol call
+    // needs the complete byte sequence in memory; the HTTP route has no
+    // application-level file-size cap.
+    await pipeline(req, fs.createWriteStream(stagingPath, { flags: 'wx', mode: 0o600 }));
+    const stat = fs.statSync(stagingPath);
+    const dataBase64 = fs.readFileSync(stagingPath, 'base64');
+    await requestOfficial('fs/createDirectory', { path: path.dirname(filePath), recursive: true }, disconnect.signal);
+    await requestOfficial('fs/writeFile', { path: filePath, dataBase64 }, disconnect.signal);
+    return json(res, 200, {
+      attachment: {
+        path: filePath,
+        name: originalName,
+        storedName: path.basename(filePath),
+        type: String(req.headers['content-type'] || 'application/octet-stream').split(';', 1)[0].slice(0, 128),
+        bytes: stat.size,
+        retentionDays: ATTACHMENT_RETENTION_DAYS,
+        expiresAt: Date.now() + (ATTACHMENT_RETENTION_DAYS * 24 * 60 * 60 * 1000),
+        directory: ATTACHMENT_DIRECTORY,
+        officialMethods: requiredMethods,
+      },
+    });
+  } finally {
+    disconnect.cleanup();
+    fs.rmSync(stagingPath, { force: true });
+  }
+}
+
 async function api(req, res, url) {
   const pathname = url.pathname;
   if (pathname === '/api/login' && req.method === 'POST') {
@@ -707,6 +825,13 @@ async function api(req, res, url) {
         currentTimeHost: config.experimental && Boolean(registry.getServerRequest('currentTime/read')),
         platformOnlyServerRequests: [...MACHINE_ONLY_SERVER_REQUESTS],
         autonomousExecution: { supported: autonomous.supported, effective: control.effectiveAutonomousMode },
+        fileUploads: {
+          supported: Boolean(registry.getRequest('fs/createDirectory') && registry.getRequest('fs/writeFile')),
+          retentionDays: ATTACHMENT_RETENTION_DAYS,
+          directory: ATTACHMENT_DIRECTORY,
+          sizeLimit: null,
+          officialMethods: ['fs/createDirectory', 'fs/writeFile'],
+        },
       },
       contract: {
         officialAppServerOnly: true, directCodexStateMutation: false, privateProtocol: false, transport: config.codexTransport,
@@ -729,6 +854,7 @@ async function api(req, res, url) {
     if (!schema) return json(res, 404, { error: 'OFFICIAL_METHOD_SCHEMA_NOT_FOUND' });
     return json(res, 200, { kind, method, schema });
   }
+  if (pathname === '/api/attachments' && req.method === 'POST') return uploadAttachment(req, res);
   if (pathname === '/api/events' && req.method === 'GET') {
     res.writeHead(200, secureHeaders({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' }));
     try { res.socket?.setNoDelay?.(true); } catch { /* ignore */ }
@@ -872,6 +998,7 @@ server.listen(config.port, config.host, async () => {
 function shutdown(signal) {
   console.log(`Shutting down (${signal})`);
   if (restartTimer) clearTimeout(restartTimer);
+  clearInterval(attachmentMaintenanceTimer);
   pushEvent('webRestarting', { reason: 'service-shutdown', runtimeBootId });
   for (const res of [...sseClients.keys()]) {
     removeSseClient(res);

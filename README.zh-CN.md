@@ -25,7 +25,7 @@
 | 领域 | 已实现能力 |
 | --- | --- |
 | 官方协议 | 启动时从官方 Codex 二进制生成 JSON Schema 与 TypeScript 契约，支持 Stable/Experimental 协商，schema gate 失败即关闭；覆盖当前官方 ThreadItem，为每个官方 ServerNotification 提供有界观察日志，并提供“官方接口”面板调用其余导出方法。 |
-| 会话体验 | 会话列表、新建/读取/列表/恢复，官方重命名/归档/取消归档/删除，模型与推理强度，官方图片输入，停止任务，实时调整方向，上下文压缩，以及官方 Turn 耗时。 |
+| 会话体验 | 会话列表、新建/读取/列表/恢复，官方重命名/归档/取消归档/删除，模型与推理强度，官方图片输入，工作区文件附件，停止任务，实时调整方向，上下文压缩，以及官方 Turn 耗时。 |
 | 无人值守执行 | 侧栏提供显式的“无人值守”开关；开启后将官方 `approvalPolicy:'never'` 与 `danger-full-access` 接到新建、恢复、设置、Turn 和命令执行路径，关闭后恢复官方默认审批。 |
 | 快速会话 | 快速会话显示最近 10 条 Turn；先用官方 `itemsView: notLoaded` 读取轻量结构，再通过官方 `thread/items/list`、有界并发自动补齐这 10 条的会话内容和工作过程。如果运行时拒绝了已声明的可选历史接口，网页会触发一次性兼容回退，改用稳定的 `thread/read`，并隐藏不可用的分页控件。 |
 | 历史完整会话 | 只有历史完整会话会沿官方游标逐页读取更早内容；更早 Turn 的会话内容和工作过程按 Turn、按可视区或明确操作懒加载，快速会话不显示更早分页按钮。 |
@@ -86,7 +86,9 @@ Host 页面
 
 `CWEB_CODEX_TRANSPORT=websocket` 与 `CWEB_CODEX_SERVER_URL` 控制持久官方传输。WebSocket 端点只接受 loopback `ws(s)` 地址，官方服务单元不接收 Web 会话令牌或其他 `CWEB_*` 配置。当前上游 App Server 文档将 WebSocket 传输标为 experimental，且不建议用于生产；若要遵守这一支持边界，请使用便携 stdio 路径。`npm start` 未安装独立服务时仍默认为 stdio；要获得重启后继续接管的行为，应使用 `scripts/install-linux.sh` 安装的双服务部署。
 
-网关不把聊天历史、模型输出或运行日志复制到项目目录；持久会话数据仍由官方 Codex Runtime 管理。项目只维护官方 schema 缓存，启动时会自动删除自己生成且已过期的 schema 交换 `.tmp/.bak` 临时物；`scripts/prune-state.mjs` 可手动执行同一清理。它不会自动删除 `~/.codex` 中的官方会话历史，避免误删用户数据。
+网关不把聊天历史、模型输出或运行日志复制到项目目录；持久会话数据仍由官方 Codex Runtime 管理。项目维护官方 schema 缓存和明确隔离的 `.cweb-uploads` 附件目录；启动时及每小时会自动清理超过 7 天的网关附件，以及自己生成且已过期的 schema 交换 `.tmp/.bak` 临时物。`scripts/prune-state.mjs` 可手动执行同一清理。它不会自动删除 `~/.codex` 中的官方会话历史，避免误删用户数据。
+
+输入框现在也支持选择任意浏览器文件和粘贴剪贴板文件。Turn 开始前，网关通过官方 App Server v2 的 `fs/createDirectory` 与 `fs/writeFile` 将附件写入当前工作区的 `.cweb-uploads/<批次>/`，再把绝对路径作为官方文本输入交给 Codex；图片同时保留官方原生 `image` 输入。网关创建的附件按单文件修改时间保留 7 天后自动清理，不增加应用层文件大小上限，也不会选择清理工作区中的其他文件。
 
 ## 环境要求
 

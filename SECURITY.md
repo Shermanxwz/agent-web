@@ -40,6 +40,6 @@ Platform-only `account/chatgptAuthTokens/refresh` and `attestation/generate` are
 
 ## Resource bounds
 
-Pending RPCs/ServerRequests, App Server stdin, JSONL records, HTTP bodies, SSE slow-client buffers, event frames, sessions, rate-limit keys, MCP App messages/resources/inventories, and Dynamic Tool runtime/output are bounded.
+Pending RPCs/ServerRequests, App Server stdin, JSONL records, JSON RPC HTTP bodies, SSE slow-client buffers, event frames, sessions, rate-limit keys, MCP App messages/resources/inventories, and Dynamic Tool runtime/output are bounded. Authenticated attachment uploads are streamed to a gateway-owned staging file and deliberately have no application-level file-size cap per the product contract; the seven-day cleanup pass only removes files with the gateway's generated attachment names inside `.cweb-uploads`.
 
 The browser's Official Events observer is separately bounded to 200 entries and 1 MiB. An individual official notification above 128 KiB retains only method identity and payload byte size. This prevents a high-volume or oversized official event from becoming an unbounded page-memory sink.

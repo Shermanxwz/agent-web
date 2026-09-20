@@ -36,6 +36,32 @@ process.exit(2);
 `,{mode:0o755}); return file;
 }
 
+function fakeFileCodex(dir){
+  const file=path.join(dir,'codex');
+  fs.writeFileSync(file,`#!/usr/bin/env node
+const fs=require('node:fs'),path=require('node:path'),readline=require('node:readline');
+const args=process.argv.slice(2);
+if(args[0]==='--version'){console.log('codex-cli 9.9.9-file-test');process.exit(0)}
+if(args[0]==='app-server'&&args[1]==='generate-json-schema'){
+ const out=args[args.indexOf('--out')+1];fs.mkdirSync(out,{recursive:true});
+ const request=(method,ref)=>({title:method,properties:{id:{},method:{enum:[method]},params:{$ref:'#/definitions/'+ref}},required:['id','method','params']});
+ const req={definitions:{InitializeParams:{type:'object'},FsCreateDirectoryParams:{type:'object',properties:{path:{type:'string'},recursive:{type:['boolean','null']}}},FsWriteFileParams:{type:'object',properties:{path:{type:'string'},dataBase64:{type:'string'}}}},oneOf:[request('initialize','InitializeParams'),request('fs/createDirectory','FsCreateDirectoryParams'),request('fs/writeFile','FsWriteFileParams')]};
+ const empty={definitions:{},oneOf:[]};
+ for(const [name,data] of [['ClientRequest.json',req],['ClientNotification.json',empty],['ServerRequest.json',empty],['ServerNotification.json',empty]])fs.writeFileSync(path.join(out,name),JSON.stringify(data));process.exit(0);
+}
+if(args[0]==='app-server'&&args[1]==='generate-ts'){
+ const out=args[args.indexOf('--out')+1];fs.mkdirSync(out,{recursive:true});
+ fs.writeFileSync(path.join(out,'ClientRequest.ts'),'export type ClientRequest={"method":"initialize"}|{"method":"fs/createDirectory"}|{"method":"fs/writeFile"};');
+ for(const name of ['ClientNotification.ts','ServerRequest.ts','ServerNotification.ts'])fs.writeFileSync(path.join(out,name),'export type Empty=never;');process.exit(0);
+}
+if(args[0]==='app-server'){
+ const rl=readline.createInterface({input:process.stdin});
+ rl.on('line',line=>{const m=JSON.parse(line);if(m.method==='initialize')return console.log(JSON.stringify({id:m.id,result:{codexHome:'/fake',platformFamily:'unix',platformOs:'linux'}}));if(m.method==='initialized')return;if(m.method==='fs/createDirectory'){fs.mkdirSync(m.params.path,{recursive:true});return console.log(JSON.stringify({id:m.id,result:{}}))}if(m.method==='fs/writeFile'){fs.mkdirSync(path.dirname(m.params.path),{recursive:true});fs.writeFileSync(m.params.path,Buffer.from(m.params.dataBase64,'base64'));return console.log(JSON.stringify({id:m.id,result:{}}))}if(m.id!==undefined)console.log(JSON.stringify({id:m.id,result:{}}));});return;
+}
+process.exit(2);
+`,{mode:0o755});return file;
+}
+
 function fakeForwardCompatibleNotificationCodex(dir){
   const file=path.join(dir,'codex');
   fs.writeFileSync(file,`#!/usr/bin/env node
@@ -229,6 +255,20 @@ test('full HTTP gateway admits only methods exported by official schema', async(
   });
   await events.body?.cancel();
   assert.equal(exited.code,0,logs);
+});
+
+test('authenticated attachments are written through the official filesystem methods and stay in the workspace', async(t)=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cweb-http-attachments-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const workspace=path.join(dir,'workspace');fs.mkdirSync(workspace,{recursive:true});
+  const codex=fakeFileCodex(dir),port=await getFreePort(),url=`http://127.0.0.1:${port}`,token='attachment-test-token';let logs='';
+  const child=spawn(process.execPath,['src/server.mjs'],{cwd:root,env:{...process.env,CWEB_CODEX_BIN:codex,CWEB_STATE_DIR:path.join(dir,'state'),CWEB_WORKSPACE:workspace,CWEB_HOST:'127.0.0.1',CWEB_PORT:String(port),CWEB_REQUIRE_AUTH:'1',CWEB_TOKEN:token,CWEB_MCP_APPS:'0'},stdio:['ignore','pipe','pipe']});
+  child.stdout.on('data',x=>logs+=x);child.stderr.on('data',x=>logs+=x);t.after(()=>{if(child.exitCode===null)child.kill('SIGTERM')});await waitReady(url,child);
+  const origin=url,login=await fetch(url+'/api/login',{method:'POST',headers:{'content-type':'application/json',origin},body:JSON.stringify({token})});assert.equal(login.status,200,logs);const cookie=login.headers.get('set-cookie').split(';',1)[0];
+  const meta=await (await fetch(url+'/api/meta',{headers:{cookie}})).json();assert.equal(meta.capabilities.fileUploads.supported,true);assert.equal(meta.capabilities.fileUploads.retentionDays,7);assert.equal(meta.capabilities.fileUploads.sizeLimit,null);
+  const payload=Buffer.from('official filesystem upload ✓');
+  const response=await fetch(url+'/api/attachments',{method:'POST',headers:{origin,cookie,'content-type':'text/plain','X-CWEB-Workspace':encodeURIComponent(workspace),'X-CWEB-Batch':encodeURIComponent('upload-batch123'),'X-CWEB-File':encodeURIComponent('file-file1234'),'X-CWEB-Filename':encodeURIComponent('../note.txt')},body:payload});
+  assert.equal(response.status,200,logs);const body=await response.json();assert.equal(body.attachment.retentionDays,7);assert.equal(body.attachment.bytes,payload.length);assert.match(body.attachment.path,new RegExp(`^${workspace.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}/\\.cweb-uploads/upload-batch123/`));assert.equal(fs.readFileSync(body.attachment.path,'utf8'),'official filesystem upload ✓');
+  child.kill('SIGTERM');await new Promise(resolve=>child.once('exit',resolve));
 });
 
 test('forward-compatible server notifications remain available to the Web event stream', async(t)=>{

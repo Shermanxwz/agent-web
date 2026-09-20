@@ -17,7 +17,7 @@ test('archive support registry covers every current first-class Codex item dispo
   for (const type of THREAD_ITEM_TYPES) assert.match(app, new RegExp(`case\\s*['\"]${type}['\"]`), `missing native renderer disposition for ${type}`);
 });
 
-test('composer keeps workspace selection in the primary new-thread flow and supports official image input', () => {
+test('composer keeps workspace selection in the primary new-thread flow and supports official images plus workspace files', () => {
   const html = fs.readFileSync(path.join(root, 'public/index.html'), 'utf8');
   const app = fs.readFileSync(path.join(root, 'public/app.js'), 'utf8');
   const liveActivity = fs.readFileSync(path.join(root, 'public/live-activity.js'), 'utf8');
@@ -34,12 +34,14 @@ test('composer keeps workspace selection in the primary new-thread flow and supp
   assert.match(css, /\.brand-image\{object-fit:contain;border-radius:0\}/);
   assert.doesNotMatch(html, /id="workspaceButton"/);
   assert.match(html, /id="attachButton"/);
-  assert.match(html, /id="attachmentInput"[^>]+accept="image\//);
+  assert.match(html, /id="attachmentInput"[^>]+accept="\*\/\*"/);
   assert.doesNotMatch(html, /id="capabilitiesButton"/);
   assert.doesNotMatch(html, /id="imagePasteHint"/);
   assert.doesNotMatch(html, /id="composerHint"/);
   assert.match(html, /id="capabilityCards"/);
   assert.match(app, /type:'image',url:/);
+  assert.match(app, /fs\/writeFile/);
+  assert.match(app, /uploadAttachments/);
   assert.match(app, /function handleClipboardPaste/);
   assert.match(app, /addEventListener\('paste',handleClipboardPaste\)/);
   assert.match(app, /threadSelectionSerial/);
