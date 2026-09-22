@@ -126,6 +126,7 @@
           </label>
           <span id="historySearchMeta" class="history-search-meta"></span>
         </div>
+        <aside id="workerDock" class="worker-dock hidden" aria-live="polite"></aside>
       </section>
 
       <button id="jumpBottom" class="jump-bottom hidden" type="button" data-i18n="jumpBottom">回到底部 ↓</button>
@@ -152,6 +153,10 @@
               <button id="planModeToggle" class="pill-button plan-mode-toggle hidden" type="button" aria-pressed="false" aria-hidden="true" title="退出计划模式">
                 <span class="plan-mode-close" aria-hidden="true">×</span>
                 <span id="planModeLabel" data-i18n="planModeLabel">计划</span>
+              </button>
+              <button id="workerModeToggle" class="pill-button worker-mode-toggle hidden" type="button" aria-pressed="false" aria-hidden="true" title="退出 Worker 模式">
+                <span class="plan-mode-close" aria-hidden="true">×</span>
+                <span id="workerModeLabel" data-i18n="workerModeLabel">Worker</span>
               </button>
               <select id="modelSelect" class="pill-select" data-i18n-title="model" title="模型" aria-label="模型"></select>
               <select id="effortSelect" class="pill-select" data-i18n-title="reasoning" title="推理强度" aria-label="推理强度"></select>
@@ -265,6 +270,28 @@
         </div>
       </div>
     </aside>
+
+    <aside id="workerDetailPanel" class="drawer worker-detail-panel hidden" aria-label="Worker details" aria-hidden="true">
+      <div class="drawer-head">
+        <div>
+          <h2 data-i18n="workerTask">Worker live work</h2>
+          <small id="workerDetailMeta"></small>
+        </div>
+        <button id="closeWorkerDetail" class="icon-button" type="button" aria-label="Close">×</button>
+      </div>
+      <div id="workerDetailBody" class="worker-detail-body" tabindex="-1"></div>
+    </aside>
+  </div>
+
+  <div id="workerExitModal" class="modal hidden" role="alertdialog" aria-modal="true" aria-hidden="true" aria-labelledby="workerExitTitle" aria-describedby="workerExitDescription">
+    <div class="modal-card">
+      <h2 id="workerExitTitle" data-i18n="workerExitTitle">退出并停止当前 Worker？</h2>
+      <p id="workerExitDescription" data-i18n="workerExitDescription">退出 Worker 模式会停止当前任务（包括验证），并关闭后续委派。仅关闭详情面板不会停止任务。</p>
+      <div class="modal-actions">
+        <button id="cancelWorkerExit" type="button" class="secondary-button" data-i18n="workerExitContinue">继续运行</button>
+        <button id="confirmWorkerExit" type="button" class="primary-button" data-i18n="workerExitConfirm">退出并停止当前 Worker</button>
+      </div>
+    </div>
   </div>
 
   <div id="loginModal" class="modal hidden" role="dialog" aria-modal="true" aria-hidden="true">

@@ -584,7 +584,7 @@ function authenticated(req) { return !config.requireAuth || sessions.has(parseCo
 function requireAuth(req, res) { if (authenticated(req)) return true; json(res, 401, { error: 'AUTH_REQUIRED' }); return false; }
 function requireOrigin(req, res) { if (sameOrigin(req, config.publicOrigin)) return true; json(res, 403, { error: 'ORIGIN_REJECTED' }); return false; }
 function clientAddress(req) { return req.socket.remoteAddress || 'unknown'; }
-function methodSummary(item) { return { method: item.method, title: item.title, description: item.description, paramsRef: item.paramsRef, managed: item.method === 'initialize' || item.method === 'initialized', risk: methodRisk(item.method), experimentalOnly: EXPERIMENTAL_ONLY_CLIENT_REQUESTS.has(item.method), allowed: methodAllowed(item.method) }; }
+function methodSummary(item) { return { method: item.method, title: item.title, description: item.description, paramsRef: item.paramsRef, parameterNames: Object.keys(item.paramsSchema?.properties || {}), managed: item.method === 'initialize' || item.method === 'initialized', risk: methodRisk(item.method), experimentalOnly: EXPERIMENTAL_ONLY_CLIENT_REQUESTS.has(item.method), allowed: methodAllowed(item.method) }; }
 
 function requestDisconnectSignal(req, res) {
   const controller = new AbortController();
@@ -607,7 +607,22 @@ function serveStatic(req, res, pathname) {
   try { stat = fs.statSync(target); } catch { return false; }
   if (!stat.isFile()) return false;
   const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json; charset=utf-8' };
-  res.writeHead(200, secureHeaders({ 'Content-Type': types[path.extname(target)] || 'application/octet-stream', 'Content-Length': stat.size, 'Cache-Control': 'no-store' }));
+  const sandboxProxy = pathname === '/mcp-sandbox-proxy.html';
+  const sandboxProxyResource = sandboxProxy || pathname === '/mcp-sandbox-proxy-runtime.js';
+  const sandboxHeaders = sandboxProxyResource ? {
+    'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; frame-src 'self' data: blob:; frame-ancestors 'self'; object-src 'none'; worker-src 'self' blob:; base-uri 'none'; form-action 'none'",
+    // The outer proxy is intentionally sandboxed without allow-same-origin,
+    // so its opaque origin cannot satisfy same-origin CORP.
+    'Cross-Origin-Resource-Policy': 'cross-origin',
+  } : {};
+  const responseHeaders = secureHeaders({ ...sandboxHeaders, 'Content-Type': types[path.extname(target)] || 'application/octet-stream', 'Content-Length': stat.size, 'Cache-Control': 'no-store' });
+  if (sandboxProxy) {
+    // A sandboxed frame has an opaque ancestor origin, so SAMEORIGIN/`self`
+    // would reject the proxy before its runtime can send the MCP handshake.
+    delete responseHeaders['X-Frame-Options'];
+    responseHeaders['Content-Security-Policy'] = responseHeaders['Content-Security-Policy'].replace("frame-ancestors 'self'", 'frame-ancestors *');
+  }
+  res.writeHead(200, responseHeaders);
   fs.createReadStream(target).pipe(res);
   return true;
 }

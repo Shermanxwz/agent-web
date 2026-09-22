@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 export function secureHeaders(extra = {}) {
   return {
     'Cache-Control': 'no-store',
-    'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-src data:; frame-ancestors 'none'; object-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'self'",
+    'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-src 'self' data:; frame-ancestors 'none'; object-src 'none'; worker-src 'none'; base-uri 'none'; form-action 'self'",
     'Cross-Origin-Opener-Policy': 'same-origin',
     'Cross-Origin-Resource-Policy': 'same-origin',
     'Referrer-Policy': 'no-referrer',

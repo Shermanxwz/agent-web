@@ -2,7 +2,7 @@ import {
   MCP_APPS_PROTOCOL_VERSION, buildGrantedPermissions, buildIframeAllow, jsonRpcEnvelope,
   normalizeResourceCsp, safeExternalUrl, toolVisibleToApp, validateMcpAppResource,
 } from './mcp-app-core.js';
-import { sandboxProxyDataUrl } from './mcp-sandbox-proxy.js';
+import { sandboxProxyUrl } from './mcp-sandbox-proxy.js';
 
 const MAX_SESSIONS = 32;
 const MAX_SESSION_REQUESTS = 32;
@@ -17,6 +17,9 @@ const sessions = new Map();
 const inventoryCache = new Map();
 const inventoryInFlight = new Map();
 const mountInFlight = new Map();
+const standaloneApps = new Map();
+let readNavigationContext = () => null;
+export function setMcpAppContextReader(reader) { readNavigationContext = reader; }
 let eventSource = null;
 let eventWatchdog = null;
 let eventLastMessageAt = 0;
@@ -273,12 +276,17 @@ async function callServerTool(session, params) {
   if (!recordThreadId(session)) throw new Error('MCP App tool calls require a thread id');
   const name = String(params?.name || '');
   const info = await inventory(session.threadId, session.item.server);
+  if (session.isCurrent && !session.isCurrent()) throw new Error('MCP App belongs to a previous conversation view');
   const tool = toolFromInventory(info, name);
   if (!toolVisibleToApp(tool)) throw new Error(`MCP tool is not visible to apps: ${name}`);
-  return rpc('mcpServer/tool/call', {
+  const result = await rpc('mcpServer/tool/call', {
     threadId: session.threadId, server: session.item.server, tool: name,
     arguments: params?.arguments || {}, ...(params?._meta ? { _meta: params._meta } : {}),
   });
+  window.dispatchEvent(new CustomEvent('cweb-mcp-tool-result', {
+    detail: { threadId: session.threadId, server: session.item.server, tool: name, result },
+  }));
+  return result;
 }
 
 function recordThreadId(session) { return typeof session.threadId === 'string' && session.threadId.length > 0; }
@@ -295,6 +303,7 @@ async function readServerResource(session, params) {
 }
 
 async function handleRequest(session, message) {
+  if (session.isCurrent && !session.isCurrent()) return rpcError(message.id, -32001, 'MCP App belongs to a previous conversation view');
   if (session.pending >= MAX_SESSION_REQUESTS) return rpcError(message.id, -32001, 'MCP App host request capacity reached');
   session.pending += 1;
   try {
@@ -359,6 +368,8 @@ async function onMessage(session, event) {
 async function mountApp(id, card) {
   const record = items.get(id);
   if (!record || !resourceUri(record.item)) return;
+  const current = () => document.contains(card) && (!record.isCurrent || record.isCurrent());
+  if (!current()) return;
   if (card.dataset.mcpAppVisibility === 'hidden') return;
   const existing = sessions.get(id);
   if (existing?.card === card && existing.resourceUri === resourceUri(record.item)) return;
@@ -366,7 +377,7 @@ async function mountApp(id, card) {
   while (sessions.size >= MAX_SESSIONS) teardown(sessions.keys().next().value, 'capacity');
 
   const [metadata, serverInfo] = await Promise.all([meta(), inventory(record.threadId, record.item.server)]);
-  if (!document.contains(card)) return;
+  if (!current()) return;
   const tool = toolFromInventory(serverInfo, record.item.tool);
   if (!toolVisibleToApp(tool)) {
     // The inventory is the official authority for app visibility. Do not read
@@ -376,17 +387,21 @@ async function mountApp(id, card) {
     return;
   }
   const { validated } = await readUiResource(record, serverInfo);
+  if (!current()) return;
   let slot = card.querySelector('.mcp-app-slot');
   if (!slot) { slot = document.createElement('div'); slot.className = 'mcp-app-slot mcp-app-loading'; (card.querySelector('.activity-body') || card).append(slot); }
   const csp = normalizeResourceCsp(validated.meta?.csp || {});
   const permissions = buildGrantedPermissions(validated.meta?.permissions || {}, permissionAllowMap(metadata?.capabilities?.mcpAppPermissions));
   const frame = document.createElement('iframe');
   frame.className = 'mcp-app-proxy'; frame.title = validated.meta?.title || record.item.appContext?.appName || 'MCP App';
-  frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms');
+  // Keep the proxy origin opaque. The proxy page is same-origin only so the
+  // host CSP can permit its external runtime script; sandboxing without
+  // allow-same-origin preserves the app isolation boundary.
+  frame.setAttribute('sandbox', 'allow-scripts allow-forms');
   frame.setAttribute('referrerpolicy', 'no-referrer');
   const allow = buildIframeAllow(permissions); if (allow) frame.setAttribute('allow', allow);
   const session = {
-    id, card, slot, frame, item: record.item, threadId: record.threadId, resourceUri: validated.uri,
+    id, card, slot, frame, item: record.item, threadId: record.threadId, resourceUri: validated.uri, isCurrent: record.isCurrent,
     csp, permissions, tool, pending: 0, initializeSeen: false, initialized: false, inputSent: false, resultSent: false,
     onMessage: null,
   };
@@ -394,18 +409,29 @@ async function mountApp(id, card) {
   sessions.set(id, session);
   window.addEventListener('message', session.onMessage);
   slot.replaceChildren(frame); slot.classList.remove('mcp-app-loading');
-  frame.src = sandboxProxyDataUrl(location.origin);
   const ready = new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('MCP App sandbox proxy did not become ready')), 10_000);
+    let settled = false;
+    const finish = (value, error) => {
+      if (settled) return;
+      settled = true; clearTimeout(timer); window.removeEventListener('message', listener); session.cancelReady = null;
+      if (error) reject(error); else resolve(value);
+    };
+    const timer = setTimeout(() => finish(false, new Error('MCP App sandbox proxy did not become ready')), 10_000);
     const listener = (event) => {
       if (event.source !== frame.contentWindow || event.origin !== 'null') return;
       if (event.data?.method !== 'ui/notifications/sandbox-proxy-ready') return;
-      clearTimeout(timer); window.removeEventListener('message', listener); resolve();
+      finish(true);
     };
+    session.cancelReady = () => finish(false);
     window.addEventListener('message', listener);
   });
+  // Register the ready listener before navigation. The same-origin proxy is
+  // intentionally fast and can post its handshake before a later listener
+  // registration, which leaves an otherwise healthy App permanently blank.
+  frame.src = sandboxProxyUrl(location.origin);
   try {
-    await ready;
+    const initialized = await ready;
+    if (!initialized || !current() || sessions.get(id) !== session) { teardown(id, 'removed'); return; }
     post(session, notification('ui/notifications/sandbox-resource-ready', { html: validated.html, csp, permissions }));
   } catch (error) {
     teardown(id, 'sandbox-failed');
@@ -423,10 +449,66 @@ function mount(id, card) {
   return task.finally(() => { if (mountInFlight.get(key) === task) mountInFlight.delete(key); });
 }
 
+// A host launcher (for example the native-looking @ menu) can open an MCP
+// App without waiting for a model-generated mcpToolCall item.  The call and
+// resource still travel through the official App Server MCP proxy; this only
+// supplies the same bounded timeline card that a normal tool call would have.
+export async function openStandaloneMcpApp({ threadId, server, tool, arguments: toolArguments = {} } = {}) {
+  const thread = String(threadId || '');
+  const serverName = String(server || '');
+  const toolName = String(tool || '');
+  if (!thread || !serverName || !toolName) throw new Error('MCP App launcher requires a thread, server, and tool');
+  const context = readNavigationContext();
+  if (!context || context.homeView || String(context.threadId || '') !== thread) return null;
+  const contextKey = JSON.stringify(context), timeline = document.querySelector('#timeline');
+  if (!timeline) throw new Error('MCP App timeline is unavailable');
+  const viewCurrent = () => JSON.stringify(readNavigationContext()) === contextKey && document.querySelector('#timeline') === timeline;
+  const appKey = JSON.stringify([thread, serverName, toolName]);
+  const existingId = standaloneApps.get(appKey);
+  const existingCard = existingId ? document.querySelector(`[data-item-id="${cssEscape(existingId)}"]`) : null;
+  if (existingCard && items.get(existingId)?.isCurrent?.()) { existingCard.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return existingId; }
+  if (existingCard) { teardown(existingId, 'removed'); existingCard.remove(); items.delete(existingId); }
+  standaloneApps.delete(appKey);
+  const id = `cweb-mcp-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
+  standaloneApps.set(appKey, id);
+  const card = document.createElement('section');
+  card.className = 'mcp-standalone-card'; card.dataset.itemId = id;
+  const head = document.createElement('div'); head.className = 'mcp-standalone-head';
+  const title = document.createElement('strong'); title.textContent = `${toolName}…`;
+  const close = document.createElement('button'); close.type = 'button'; close.className = 'mcp-standalone-close'; close.textContent = '×';
+  close.title = '关闭'; close.setAttribute('aria-label', '关闭');
+  const remove = () => { if (standaloneApps.get(appKey) === id) standaloneApps.delete(appKey); teardown(id, 'removed'); card.remove(); items.delete(id); };
+  const current = () => viewCurrent() && document.contains(card) && standaloneApps.get(appKey) === id;
+  close.onclick = remove;
+  head.append(title, close); card.append(head); timeline.append(card);
+  items.set(id, { threadId: thread, isCurrent: current });
+  try {
+    const info = await inventory(thread, serverName);
+    if (!current()) { remove(); return null; }
+    const descriptor = toolFromInventory(info, toolName);
+    if (!toolVisibleToApp(descriptor)) throw new Error(`MCP tool is not visible to apps: ${toolName}`);
+    const uri = descriptor?._meta?.ui?.resourceUri || descriptor?._meta?.['io.modelcontextprotocol/ui']?.resourceUri;
+    if (typeof uri !== 'string' || !uri.startsWith('ui://')) throw new Error(`MCP tool has no UI resource: ${toolName}`);
+    const result = await rpc('mcpServer/tool/call', { threadId: thread, server: serverName, tool: toolName, arguments: toolArguments });
+    if (!current()) { remove(); return null; }
+    const item = { id, type: 'mcpToolCall', server: serverName, tool: toolName, arguments: toolArguments, result, appContext: { resourceUri: uri, appName: descriptor.title || toolName } };
+    items.set(id, { item, threadId: thread, isCurrent: current }); title.textContent = descriptor.title || toolName;
+    await mount(id, card);
+    if (!current()) { remove(); return null; }
+    card.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return id;
+  } catch (error) {
+    if (!current()) { remove(); return null; }
+    standaloneApps.delete(appKey); showError(card, error); throw error;
+  }
+}
+
+window.cwebOpenMcpApp = openStandaloneMcpApp;
+
 function teardown(id, reason) {
   const session = sessions.get(String(id));
   if (!session) return;
   sessions.delete(String(id));
+  session.cancelReady?.();
   try {
     if (session.initialized) post(session, { jsonrpc: '2.0', id: `teardown-${Date.now()}`, method: 'ui/resource-teardown', params: {} });
   } catch { /* best effort */ }

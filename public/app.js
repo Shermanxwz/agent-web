@@ -3,10 +3,26 @@ import { classifyOfficialActivity, inferOfficialActiveTurnId, isActiveOfficialSt
 import { hasOfficialHistoryPaging, isUnsupportedOfficialMethodError } from './history-compat.js';
 import { appendOfficialEvent } from './official-events.js';
 import { buildCollaborationMode, extractPlanModeState } from './plan-mode-state.js';
+import { openStandaloneMcpApp, setMcpAppContextReader } from './mcp-app-host.js';
+import { createOverlayFocus, createActionConfirmation } from './overlay-focus.js';
+import {
+  buildThirdPartyMainTurnParams,
+  buildOfficialWorkerMainTurnParams,
+  createWorkerActivityView,
+  createWorkerRequestCache,
+  createNativeWorkerSnapshotStore,
+  nativeWorkerActivity,
+  rememberWorkerTaskId,
+  workerActivityKey,
+  normalizeWorkerTask,
+  shouldAcceptWorkerPoll,
+  workerStatusKey,
+  workerTaskTerminal,
+} from './worker-integration.js';
 const nativeStyles=document.createElement('link');nativeStyles.rel='stylesheet';nativeStyles.href='/native.css';document.head.append(nativeStyles);
 const $=id=>document.getElementById(id);
 const LAST_THREAD_KEY='cweb_last_thread';
-const state={lang:localStorage.getItem('cweb_lang')||(navigator.language.startsWith('zh')?'zh':'en'),meta:null,methods:null,threads:[],threadsLoaded:false,currentThread:null,homeView:false,navigationGeneration:0,activeTurnId:null,officialActiveTurnId:null,officialThreadActive:false,models:[],eventSource:null,eventSourceGeneration:0,eventErrorAt:0,eventReconnectWatchdog:null,eventConnectedOnce:false,initializing:false,pendingRequests:new Map(),selectedMethod:null,liveItems:new Map(),pendingDeltas:new Map(),streamText:new Map(),officialPlans:new Map(),officialPlanExpandedTurnId:null,tokenUsage:null,tokenUsageThreadId:null,newThreadResolver:null,attachments:[],threadSelectionSerial:0,threadRenderSerial:0,threadCache:new Map(),capabilities:null,codexConfig:null,configLoaded:false,configSyncTimer:null,configSyncBusy:false,controlChangeAt:0,compacting:false,compactionItemId:null,compactionTimer:null,steeringBusy:false,queuedDirections:0,webTurnStartAttempts:new Map(),historyPagingDisabled:false,historyFallbackNotified:false,historyFallbackReload:null,officialEvents:[],officialEventRenderTimer:null};
+const state={lang:localStorage.getItem('cweb_lang')||(navigator.language.startsWith('zh')?'zh':'en'),meta:null,methods:null,threads:[],threadsLoaded:false,currentThread:null,homeView:false,navigationGeneration:0,activeTurnId:null,officialActiveTurnId:null,officialThreadActive:false,models:[],eventSource:null,eventSourceGeneration:0,eventErrorAt:0,eventReconnectWatchdog:null,eventConnectedOnce:false,initializing:false,pendingRequests:new Map(),selectedMethod:null,liveItems:new Map(),pendingDeltas:new Map(),streamText:new Map(),officialPlans:new Map(),officialPlanExpandedTurnId:null,tokenUsage:null,tokenUsageThreadId:null,newThreadResolver:null,attachments:[],threadSelectionSerial:0,threadRenderSerial:0,threadCache:new Map(),capabilities:null,codexConfig:null,configLoaded:false,configSyncTimer:null,configSyncBusy:false,controlChangeAt:0,compacting:false,compactionItemId:null,compactionTimer:null,steeringBusy:false,queuedDirections:0,webTurnStartAttempts:new Map(),historyPagingDisabled:false,historyFallbackNotified:false,historyFallbackReload:null,officialEvents:[],officialEventRenderTimer:null,workerModeByThread:{},workerModelByThread:{},workerReasoningByThread:{},workerMcpModeByThread:{},workerModeBusy:false,workerModelBusy:false,workerTask:null,workerPollTimer:null,workerModeRevision:0};
 const T={zh:{officialClient:'Official App Server Web',newThread:'新建会话',searchThreads:'搜索会话',recents:'最近',protocol:'官方接口',logout:'退出',reload:'刷新',stop:'停止',welcome:'Codex',emptyTitle:'你想构建什么？',emptyBody:'连接官方 Codex App Server，在浏览器里保留原生 Thread、Turn、Item 与审批流程。',startCoding:'开始编码',prompt:'给 Codex 发送消息…',sendHint:'Enter 发送 · Shift+Enter 换行',jumpBottom:'回到底部 ↓',searchMethods:'搜索 method',schema:'参数 Schema',params:'参数 JSON',invoke:'调用',loginSub:'连接这台机器上的官方 Codex App Server',accessToken:'访问令牌',login:'登录',workspaceHelp:'选择 Codex 工作目录。必须是 App Server 主机上的绝对路径。',workspace:'工作目录',cancelSimple:'取消',create:'创建',user:'你',agent:'Codex',ready:'就绪',degraded:'连接异常',stable:'Stable',experimental:'Experimental',noThreads:'暂无会话',model:'模型',reasoning:'推理强度',defaultValue:'默认',working:'正在工作',reconnect:'事件连接中断，正在重新连接…',resyncing:'正在重新同步…',protocolMismatch:'上游协议发生变化，未知事件已被拒绝',threadCreateFailed:'新建会话失败',sendFailed:'发送失败',command:'命令',files:'文件修改',plan:'计划',thinking:'推理',tool:'工具',allow:'允许',allowSession:'本会话允许',decline:'拒绝',cancel:'拒绝并停止',submit:'提交',answerQuestions:'Codex 需要你的输入',mcpRequest:'MCP 请求',blocked:'被访问策略阻止',rawResponse:'原始响应',copy:'复制',hookPrompt:'Hook 提示',collaboration:'多代理协作',subAgent:'子代理活动',webSearch:'网页搜索',imageView:'查看图片',imageGeneration:'图片生成',sleeping:'等待',reviewMode:'审查模式',compacted:'上下文已压缩',permissions:'权限请求',dynamicTool:'动态工具回调',allowTurn:'本轮允许',denyPermission:'不授予',strictReview:'后续命令严格复核',supportNative:'原生',supportManual:'需手动工具宿主',supportPlatform:'平台专属',allowAlways:'按建议长期允许'},en:{officialClient:'Official App Server Web',newThread:'New thread',searchThreads:'Search threads',recents:'Recents',protocol:'Official APIs',logout:'Log out',reload:'Reload',stop:'Stop',welcome:'Codex',emptyTitle:'What do you want to build?',emptyBody:'Connected to the official Codex App Server with native Thread, Turn, Item, and approval flows.',startCoding:'Start coding',prompt:'Message Codex…',sendHint:'Enter to send · Shift+Enter newline',jumpBottom:'Jump to bottom ↓',searchMethods:'Search methods',schema:'Parameter schema',params:'Parameters JSON',invoke:'Invoke',loginSub:'Connect to the official Codex App Server on this machine',accessToken:'Access token',login:'Sign in',workspaceHelp:'Choose the Codex working directory. It must be an absolute path on the App Server host.',workspace:'Workspace',cancelSimple:'Cancel',create:'Create',user:'You',agent:'Codex',ready:'Ready',degraded:'Connection degraded',stable:'Stable',experimental:'Experimental',noThreads:'No threads yet',model:'Model',reasoning:'Reasoning',defaultValue:'Default',working:'Working',reconnect:'Event stream disconnected; reconnecting…',resyncing:'Resynchronizing…',protocolMismatch:'Upstream protocol changed; unknown event rejected',threadCreateFailed:'Failed to create thread',sendFailed:'Failed to send',command:'Command',files:'File changes',plan:'Plan',thinking:'Reasoning',tool:'Tool',allow:'Allow',allowSession:'Allow for session',decline:'Decline',cancel:'Decline & stop',submit:'Submit',answerQuestions:'Codex needs your input',mcpRequest:'MCP request',blocked:'Blocked by access policy',rawResponse:'Raw response',copy:'Copy',hookPrompt:'Hook prompt',collaboration:'Agent collaboration',subAgent:'Sub-agent activity',webSearch:'Web search',imageView:'Image view',imageGeneration:'Image generation',sleeping:'Waiting',reviewMode:'Review mode',compacted:'Context compacted',permissions:'Permission request',dynamicTool:'Dynamic tool callback',allowTurn:'Allow for turn',denyPermission:'Grant nothing',strictReview:'Strictly review following commands',supportNative:'Native',supportManual:'Manual tool host',supportPlatform:'Platform-only',allowAlways:'Allow suggested rule'}};
 Object.assign(T.zh,{codeBlock:'查看代码',viewMethod:'查看 method 标识',technicalIdentity:'技术标识',viewCommand:'查看命令与原始输出',viewRawData:'查看原始数据',viewDiff:'查看 Diff',execution:'执行',summary:'执行摘要',filesChanged:'变更文件',exitCode:'退出码',duration:'耗时',added:'新增',modified:'修改',deleted:'删除',available:'可用',managed:'由网关管理',parameters:'查看/编辑参数 JSON',result:'查看返回结果',methodGroup:'接口分组',status:'状态',path:'路径',query:'搜索内容',code:'代码'});
 Object.assign(T.en,{codeBlock:'View code',viewMethod:'View method identifier',technicalIdentity:'Technical identity',viewCommand:'View command and raw output',viewRawData:'View raw data',viewDiff:'View diff',execution:'Execution',summary:'Summary',filesChanged:'Changed files',exitCode:'Exit code',duration:'Duration',added:'Added',modified:'Modified',deleted:'Deleted',available:'Available',managed:'Managed by gateway',parameters:'View/edit parameters JSON',result:'View response',methodGroup:'API group',status:'Status',path:'Path',query:'Search query',code:'Code'});
@@ -24,6 +40,12 @@ Object.assign(T.zh,{officialPlan:'官方计划',officialPlanProgress:'第 {curre
 Object.assign(T.en,{officialPlan:'Official plan',officialPlanProgress:'Step {current}/{total}',planCompleted:'Completed',planInProgress:'In progress',planPending:'Pending'});
 Object.assign(T.zh,{planModeLabel:'计划',planModeExit:'退出计划模式',planModeExitHint:'清除当前会话的官方计划模式',planModeSyncing:'正在同步计划模式…',planModeSyncFailed:'官方未确认计划模式切换，界面保持原状态',composerPlanModeOff:'退出计划模式',composerPlanModeOffHint:'调用官方接口关闭当前会话的计划模式',composerPlanDisabled:'已退出官方计划模式'});
 Object.assign(T.en,{planModeLabel:'Plan',planModeExit:'Exit plan mode',planModeExitHint:'Clear the official plan mode for this thread',planModeSyncing:'Syncing plan mode…',planModeSyncFailed:'The official runtime did not confirm the mode change; the current state was kept',composerPlanModeOff:'Exit plan mode',composerPlanModeOffHint:'Call the official API to turn off plan mode for this thread',composerPlanDisabled:'Exited official plan mode'});
+Object.assign(T.zh,{workerModeLabel:'Worker',workerModel:'官方 Worker 模型',workerModeExit:'退出 Worker 模式',workerModeSyncing:'正在同步 Worker 模式…',workerModeEnabled:'已按面板配置进入 Worker 模式',workerModeDisabled:'已退出 Worker 模式',workerModeUnavailable:'当前 Worker 宿主不可用',workerModeConfigure:'请先在 Delegation Worker MCP 面板保存 Worker 配置',workerPanel:'Delegation Worker MCP',workerPanelHint:'选择 Worker 模式、模型、思考强度与运行属性（不启动）',workerLauncher:'Delegation Worker',workerLauncherHint:'按面板选择的官方/第三方配置进入 Worker 模式',workerTask:'Worker 实时工作',workerRealtimeHint:'这里显示 Worker 的实时进度；主对话由官方 Codex 主控。',workerStarting:'Worker 正在启动…',workerWorking:'Worker 正在执行',workerCompleted:'Worker 已完成',workerFailed:'Worker 未完成',workerStatusCompleted:'已完成',workerStatusFailed:'执行失败',workerStatusTimedOut:'已超时',workerStatusCancelled:'已取消',workerStatusVerificationFailed:'验证失败',workerStatusNeedsFollowup:'验证未判定',workerCancel:'停止 Worker',workerOpenPanel:'打开控制面板',workerLatest:'最新动作',workerVerifier:'验证',workerPending:'等待你的处理',workerNoTask:'暂无 Worker 任务'});
+Object.assign(T.en,{workerModeLabel:'Worker',workerModel:'Official Worker model',workerModeExit:'Exit Worker mode',workerModeSyncing:'Syncing Worker mode…',workerModeEnabled:'Worker mode entered with panel configuration',workerModeDisabled:'Worker mode exited',workerModeUnavailable:'The Worker host is unavailable',workerModeConfigure:'Save a Worker configuration in Delegation Worker MCP first',workerPanel:'Delegation Worker MCP',workerPanelHint:'Choose Worker mode, model, reasoning, and runtime properties without starting it',workerLauncher:'Delegation Worker',workerLauncherHint:'Enter Worker mode using the official or third-party configuration selected in the panel',workerTask:'Worker live work',workerRealtimeHint:'This card shows live Worker progress; the main conversation is controlled by official Codex.',workerStarting:'Worker is starting…',workerWorking:'Worker is working',workerCompleted:'Worker completed',workerFailed:'Worker did not complete',workerStatusCompleted:'Completed',workerStatusFailed:'Execution failed',workerStatusTimedOut:'Timed out',workerStatusCancelled:'Cancelled',workerStatusVerificationFailed:'Verification failed',workerStatusNeedsFollowup:'Verification needs follow-up',workerCancel:'Stop Worker',workerOpenPanel:'Open control panel',workerLatest:'Latest action',workerVerifier:'Verification',workerPending:'Waiting for your input',workerNoTask:'No Worker task'});
+Object.assign(T.zh,{workerReasoning:'官方 Worker 思考强度',workerReasoningHint:'来自当前 Codex 的 model/list，仅显示当前模型支持的选项',workerModelSyncing:'正在同步官方 Worker 模型…',workerPanelHint:'选择 Worker 模式、模型、思考强度与运行属性，不启动 Worker'});
+Object.assign(T.en,{workerReasoning:'Official Worker reasoning',workerReasoningHint:'Read from the current Codex model/list; only supported values are shown',workerModelSyncing:'Syncing official Worker models…',workerPanelHint:'Choose Worker mode, model, reasoning, and runtime properties without starting Worker'});
+Object.assign(T.zh,{workerDismiss:'关闭 Worker 结果'});
+Object.assign(T.en,{workerDismiss:'Dismiss Worker result'});
 Object.assign(T.zh,{composerMenuTitle:'输入菜单',composerMenuHint:'↑↓ 选择 · Enter 确认 · Esc 关闭',slashMenu:'官方命令',mentionMenu:'添加到会话',composerNoResults:'没有匹配的官方能力',composerFiles:'文件和文件夹',composerFilesHint:'使用官方文件搜索选择工作区路径',composerGoal:'目标',composerGoalHint:'读取或设置当前会话目标',composerPlanMode:'计划模式',composerPlanModeHint:'使用官方协作模式进入计划模式',composerMcp:'MCP',composerMcpHint:'查看官方 MCP 服务状态',composerSkills:'技能',composerSkillsHint:'查看当前工作区技能',composerPlugins:'插件',composerPluginsHint:'查看已安装插件',composerApps:'已安装 App',composerAppsHint:'查看可用 App',composerApis:'官方接口',composerApisHint:'打开官方方法与事件面板',composerNew:'新建会话',composerNewHint:'创建一个新的官方会话',composerCompact:'压缩上下文',composerCompactHint:'调用官方上下文压缩',composerArchive:'归档当前会话',composerArchiveHint:'调用官方归档接口',composerReload:'刷新当前会话',composerReloadHint:'重新读取官方会话状态',composerFileQuery:'搜索工作区文件或文件夹',composerGoalPrompt:'输入当前会话目标（留空可清除）',composerGoalSaved:'会话目标已更新',composerPlanEnabled:'已切换到官方计划模式',composerMentionUnavailable:'当前官方版本未提供此菜单能力',composerFileSearchUnavailable:'当前官方版本未提供文件搜索',composerFileSearchEmpty:'输入文件名开始搜索',composerPluginMention:'插入插件/能力引用',composerSelectedFile:'已添加文件引用',protocolWorkEvent:'工作事件',protocolWorkEventDetails:'查看协议详情',protocolWorkEventCount:'次',protocolWorkUnknown:'其他官方工作事件',protocolWorkSummary:'已收纳到工作过程'});
 Object.assign(T.en,{composerMenuTitle:'Composer menu',composerMenuHint:'↑↓ select · Enter confirm · Esc close',slashMenu:'Official commands',mentionMenu:'Add to thread',composerNoResults:'No matching official capability',composerFiles:'Files and folders',composerFilesHint:'Use the official file search for workspace paths',composerGoal:'Goal',composerGoalHint:'Read or set the current thread goal',composerPlanMode:'Plan mode',composerPlanModeHint:'Use the official collaboration mode for planning',composerMcp:'MCP',composerMcpHint:'View official MCP service status',composerSkills:'Skills',composerSkillsHint:'View skills in the current workspace',composerPlugins:'Plugins',composerPluginsHint:'View installed plugins',composerApps:'Installed Apps',composerAppsHint:'View available Apps',composerApis:'Official APIs',composerApisHint:'Open official methods and events',composerNew:'New thread',composerNewHint:'Create a new official thread',composerCompact:'Compact context',composerCompactHint:'Call the official context compaction method',composerArchive:'Archive current thread',composerArchiveHint:'Call the official archive method',composerReload:'Reload current thread',composerReloadHint:'Reload official thread state',composerFileQuery:'Search workspace files or folders',composerGoalPrompt:'Enter a goal for this thread (blank clears it)',composerGoalSaved:'Thread goal updated',composerPlanEnabled:'Switched to official plan mode',composerMentionUnavailable:'This official version does not expose this menu capability',composerFileSearchUnavailable:'This official version does not expose file search',composerFileSearchEmpty:'Type a filename to search',composerPluginMention:'Insert a plugin/capability reference',composerSelectedFile:'File reference added',protocolWorkEvent:'Work event',protocolWorkEventDetails:'View protocol details',protocolWorkEventCount:'times',protocolWorkUnknown:'Other official work event',protocolWorkSummary:'Collected in the work process'});
 Object.assign(T.zh,{historyLoading:'正在加载会话历史…',historyLoaded:'会话历史已加载',historyFallback:'实验版历史接口不可用，已自动切换到稳定读取'});
@@ -62,6 +84,8 @@ async function rpc(method,params={},options={}){return(await api('/api/rpc',{met
 const respond=(id,result)=>api('/api/respond',{method:'POST',body:JSON.stringify({id,result})});
 const respondError=(id,error)=>api('/api/respond',{method:'POST',body:JSON.stringify({id,error})});
 const hasRequest=m=>Boolean(state.methods?.requests?.some(x=>x.method===m));
+const hasRequestField=(method,field)=>Boolean(state.methods?.requests?.find(x=>x.method===method)?.parameterNames?.includes(field));
+setMcpAppContextReader(()=>({threadId:state.currentThread?.id||'',navigationGeneration:state.navigationGeneration,renderSerial:state.threadRenderSerial,homeView:state.homeView}));
 function toast(text,kind=''){const e=document.createElement('div');e.className=`toast ${kind}`;e.textContent=text;$('toastRegion').append(e);setTimeout(()=>e.remove(),4500)}
 function shortDate(v){if(!v)return'';const ms=v>1e10?v:v*1000;try{return new Intl.DateTimeFormat(state.lang==='zh'?'zh-CN':'en',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(ms))}catch{return''}}
 function threadTitle(t){return t?.name||t?.title||t?.preview||t?.id||'Thread'}
@@ -125,8 +149,8 @@ function renderCommand(item){const id=itemKey(item),status=item.status?.type||it
 function renderFileChange(item){const changes=item.changes||[],a=activity(tr('files'),`${changes.length} ${tr('filesChanged')}`,item.status,{icon:'✎',kicker:tr('summary')});a.card.dataset.itemId=itemKey(item);a.body.dataset.streamTarget='file';a.body.append(el('div','activity-summary',changes.length?`${changes.length} ${tr('filesChanged')}`:tr('modified')));for(const c of changes){const row=el('div','file-row');const head=el('div','file-row-head');head.append(el('div','file-path',c.path||''),el('div','file-kind',changeLabel(c.kind)));row.append(head);if(c.diff)addTechnical(row,tr('viewDiff'),el('pre','diff-output',c.diff));a.body.append(row)}return a.card}
 function renderTool(item){const title=item.type==='mcpToolCall'?`${item.server||'MCP'} · ${item.tool||''}`:`${item.namespace?item.namespace+' · ':''}${item.tool||tr('tool')}`,a=activity(tr('tool'),shortText(title),item.status,{icon:'◈',kicker:item.type==='mcpToolCall'?'MCP':tr('execution')});a.card.dataset.itemId=itemKey(item);a.body.append(el('div','activity-summary',item.error?String(item.error):item.result?tr('success'):tr('available')));const facts=el('div','activity-facts');facts.append(activityFact(tr('path'),title));if(item.status)facts.append(activityFact(tr('status'),statusLabel(item.status)));a.body.append(facts);addTechnicalText(a.body,tr('viewRawData'),JSON.stringify({arguments:item.arguments,result:item.result,error:item.error,contentItems:item.contentItems},null,2));return a.card}
 function renderHookPrompt(item){const fragments=(item.fragments||[]).map(x=>x?.text||x?.content||'').filter(Boolean),a=activity(tr('hookPrompt'),fragments.length?shortText(fragments.join(' ')):tr('summary'),'',{icon:'⌁',kicker:tr('summary')});a.card.dataset.itemId=itemKey(item);if(fragments.length)a.body.append(richText(fragments.join('\n')));addTechnicalText(a.body,tr('viewRawData'),JSON.stringify(item.fragments||[],null,2));return a.card}
-function renderCollab(item){const a=activity(tr('collaboration'),String(item.tool||tr('subAgent')),item.status,{icon:'⇄',kicker:tr('execution')});a.card.dataset.itemId=itemKey(item);if(item.prompt)a.body.append(richText(item.prompt));const facts=el('div','activity-facts');if(item.model)facts.append(activityFact(tr('model'),item.model));if(item.reasoningEffort)facts.append(activityFact(tr('reasoning'),item.reasoningEffort));if(facts.childElementCount)a.body.append(facts);addTechnicalText(a.body,tr('viewRawData'),JSON.stringify({from:item.senderThreadId,to:item.receiverThreadIds,model:item.model,reasoningEffort:item.reasoningEffort,agentsStates:item.agentsStates},null,2));return a.card}
-function renderSubAgent(item){const path=item.agentPath||item.agentThreadId||'',a=activity(tr('subAgent'),String(item.kind||tr('execution')),'',{icon:'◎',kicker:tr('execution')});a.card.dataset.itemId=itemKey(item);a.body.append(el('div','activity-summary',path?`${tr('path')}: ${path}`:tr('available')));if(path)a.body.append(activityFact(tr('path'),path));return a.card}
+function renderCollab(item){return renderNativeWorkerActivity(item)}
+function renderSubAgent(item){return renderNativeWorkerActivity(item)}
 function renderWebSearch(item){const query=String(item.query||''),results=(item.results||[]).slice(0,20),a=activity(tr('webSearch'),shortText(query),item.status,{icon:'⌕',kicker:tr('summary')});a.card.dataset.itemId=itemKey(item);a.body.append(el('div','activity-summary',query?`${tr('query')}: ${query}`:tr('available')));if(results.length)a.body.append(el('div','activity-facts',`${results.length} ${state.lang==='zh'?'条结果':'results'}`));for(const r of results){const row=el('div','search-result'),title=String(r?.title||r?.name||r?.url||'Result');if(typeof r?.url==='string'&&/^https?:\/\//.test(r.url)){const link=el('a','search-result-title',title);link.href=r.url;link.target='_blank';link.rel='noopener noreferrer';row.append(link)}else row.append(el('div','search-result-title',title));if(r?.snippet||r?.description||r?.text)row.append(el('div','muted',String(r.snippet||r.description||r.text)));a.body.append(row)}if(item.action)addTechnicalText(a.body,tr('viewRawData'),JSON.stringify(item.action,null,2));return a.card}
 function renderImageView(item){const path=String(item.path||''),a=activity(tr('imageView'),shortText(path),item.status,{icon:'▧',kicker:tr('summary')});a.card.dataset.itemId=itemKey(item);a.body.append(el('div','activity-summary',path?`${tr('path')}: ${path}`:tr('available')));if(path)a.body.append(activityFact(tr('path'),path));return a.card}
 function renderSleep(item){const duration=item.durationMs!=null?`${item.durationMs}ms`:'',a=activity(tr('sleeping'),duration,'',{icon:'◷',kicker:tr('execution')});a.card.dataset.itemId=itemKey(item);a.body.append(el('div','activity-summary',duration?`${tr('duration')}: ${duration}`:tr('sleeping')));return a.card}
@@ -209,7 +233,8 @@ async function uploadAttachments(attachments,workspace){const pending=attachment
 function clearComposer(){const previous=state.attachments;state.attachments=[];previous.forEach(disposeAttachment);$('prompt').value='';renderAttachments();resizePrompt()}
 function optimisticUser(text,attachments=[],mode='prompt'){if(!$('timeline').classList.contains('hidden')){const content=[],prompt=attachmentPromptText(text,attachments);if(prompt)content.push({type:'text',text:prompt,text_elements:[]});content.push(...attachments.filter(item=>item.dataUrl).map(item=>({type:'image',url:item.dataUrl,detail:'auto'})));const n=renderUser({type:'userMessage',id:`local-${Date.now()}-${Math.random().toString(36).slice(2)}`,content});n.classList.add('pending');if(mode==='steer')n.classList.add('steering-message');if(mode==='prompt'||mode==='steer'){n.dataset.optimisticUser='1';n.dataset.optimisticText=String(text||'').trim().slice(0,20_000);if(state.pendingSubmission?.clientUserMessageId)n.dataset.clientUserMessageId=String(state.pendingSubmission.clientUserMessageId)}let block=$('timeline').querySelector('[data-turn-id="'+CSS.escape(String(state.activeTurnId||''))+'"]');if(!block){block=renderTurnBlock({id:state.activeTurnId||`local-turn-${Date.now()}`});if(!state.activeTurnId)block.dataset.pendingTurn='1';$('timeline').append(block)}appendToTimelineBlock(block,{type:'userMessage'},n);scrollBottom(true);return n}return null}
 async function steerPrompt(text,attachments){if(!state.currentThread?.id||!state.activeTurnId)return;if(!hasRequest('turn/steer')){toast(tr('noSteerSupport'),'warning');return}if(state.steeringBusy)return;if(!requireWebWrite(state.currentThread.id))return;const threadId=state.currentThread.id,expectedTurnId=state.activeTurnId,draft={text,attachments:attachments.slice()};state.steeringBusy=true;state.queuedDirections+=1;$('send').disabled=true;updateStatus();let optimistic=null;try{await ensureThreadLoaded(threadId);await uploadAttachments(attachments,currentAttachmentWorkspace());optimistic=optimisticUser(text,attachments,'steer');const clientUserMessageId=makeClientUserMessageId(),request=rpc('turn/steer',{threadId,expectedTurnId,input:buildTurnInput(text,attachments),clientUserMessageId});clearComposer();await request;toast(tr('queuedDirection'))}catch(e){optimistic?.remove();if(isUncertainSendError(e))toast(tr('sendMayHaveSucceeded'),'warning');else{restoreComposerFromAttempt(draft);toast(`${tr('sendFailed')}: ${e.message}`,'error')}}finally{state.queuedDirections=Math.max(0,state.queuedDirections-1);state.steeringBusy=false;$('send').disabled=false;updateStatus()}}
-async function sendPrompt(){const text=$('prompt').value.trim(),attachments=state.attachments.slice();if(!text&&!attachments.length)return;const unresolved=state.pendingSubmission&&['sending','confirming','unknown'].includes(state.pendingSubmission.status);if(unresolved){toast(tr('sendConfirming'),'warning');return}const deliveryForThread=state.delivery&&sameThread(state.delivery.threadId,state.currentThread?.id)?state.delivery:null;if(deliveryForThread?.status==='confirming'||deliveryForThread?.status==='unknown'){toast(tr('sendConfirming'),'warning');return}if(localWebTurnActive()){await steerPrompt(text,attachments);return}if(!state.currentThread){openNewThreadModal();state.newThreadResolver={text};return}const threadId=state.currentThread.id;if(state.webTurnStartAttempts?.has(String(threadId)))return;$('send').disabled=true;let startAttempt=null;try{await ensureThreadLoaded(threadId);if(attachments.length){$('statusLine').textContent=tr('uploadingAttachments');await uploadAttachments(attachments,currentAttachmentWorkspace())}const retryId=deliveryForThread?.status==='retryable'&&deliveryComposerMatches(deliveryForThread)?String(deliveryForThread.clientUserMessageId||''):'';const clientUserMessageId=retryId||makeClientUserMessageId();startAttempt=beginWebTurnStart(threadId,{clientUserMessageId,text,attachmentsCount:attachments.length,attachments});startAttempt.optimisticNode=optimisticUser(text,attachments);const p={threadId,input:buildTurnInput(text,attachments),clientUserMessageId};const model=$('modelSelect').value,effort=$('effortSelect').value;if(model)p.model=model;if(effort)p.effort=effort;const request=rpc('turn/start',autonomousParams('turn/start',p));clearComposer();const r=await request,turnId=r?.turn?.id||r?.id||'';noteWebTurnStartResult(threadId,turnId);if(!turnId){markWebTurnStartUnknown(startAttempt,new Error(tr('sendConfirming')));return}if(turnId)rememberLocalTurn(threadId,turnId);if(turnId&&localWebTurnActive()&&String(state.localTurnId||'')===String(turnId))adoptPendingTurnBlock(turnId);confirmWebSubmission(startAttempt,turnId);updateStatus();setTimeout(()=>selectThread(threadId,{quiet:true}),400)}catch(e){const uncertain=Boolean(startAttempt)&&isUncertainSendError(e);if(startAttempt){if(uncertain)markWebTurnStartUnknown(startAttempt,e);else{removeOptimisticUser(startAttempt);clearWebTurnStartAttempt(threadId);clearPendingSubmission(startAttempt);state.delivery=null;restoreComposerFromAttempt(startAttempt);renderDeliveryState()}}if(!uncertain)toast(`${tr('sendFailed')}: ${e.message}`,'error')}finally{$('send').disabled=false;renderDeliveryState()}}
+function mainTurnStartParams(params,threadId){const id=String(threadId||''),planMode=typeof planModeEnabledForThread==='function'&&planModeEnabledForThread(id);if(workerModeEnabledForThread(id))return buildOfficialWorkerMainTurnParams(params,{enabled:true,workerModel:state.workerModelByThread[id],workerEffort:state.workerReasoningByThread[id]||'',planMode});return buildThirdPartyMainTurnParams(params,{enabled:workerMcpModeEnabledForThread(id),planMode,model:params?.model||'',effort:params?.effort||null})}
+async function sendPrompt(){const text=$('prompt').value.trim(),attachments=state.attachments.slice();if(!text&&!attachments.length)return;const unresolved=state.pendingSubmission&&['sending','confirming','unknown'].includes(state.pendingSubmission.status);if(unresolved){toast(tr('sendConfirming'),'warning');return}const deliveryForThread=state.delivery&&sameThread(state.delivery.threadId,state.currentThread?.id)?state.delivery:null;if(deliveryForThread?.status==='confirming'||deliveryForThread?.status==='unknown'){toast(tr('sendConfirming'),'warning');return}if(localWebTurnActive()){await steerPrompt(text,attachments);return}if(!state.currentThread){openNewThreadModal();state.newThreadResolver={text};return}const threadId=state.currentThread.id,turnModel=$('modelSelect').value,turnEffort=$('effortSelect').value;if(state.webTurnStartAttempts?.has(String(threadId)))return;$('send').disabled=true;let startAttempt=null;try{await ensureThreadLoaded(threadId);await prepareOfficialWorkerTurn(threadId);if(attachments.length){$('statusLine').textContent=tr('uploadingAttachments');await uploadAttachments(attachments,currentAttachmentWorkspace())}const retryId=deliveryForThread?.status==='retryable'&&deliveryComposerMatches(deliveryForThread)?String(deliveryForThread.clientUserMessageId||''):'';const clientUserMessageId=retryId||makeClientUserMessageId();startAttempt=beginWebTurnStart(threadId,{clientUserMessageId,text,attachmentsCount:attachments.length,attachments});startAttempt.optimisticNode=optimisticUser(text,attachments);const p={threadId,input:buildTurnInput(text,attachments),clientUserMessageId};const model=turnModel,effort=turnEffort;if(model)p.model=model;if(effort)p.effort=effort;const request=rpc('turn/start',autonomousParams('turn/start',mainTurnStartParams(p,threadId)));clearComposer();const r=await request,turnId=r?.turn?.id||r?.id||'';noteWebTurnStartResult(threadId,turnId);if(!turnId){markWebTurnStartUnknown(startAttempt,new Error(tr('sendConfirming')));return}if(turnId)rememberLocalTurn(threadId,turnId);if(turnId&&localWebTurnActive()&&String(state.localTurnId||'')===String(turnId))adoptPendingTurnBlock(turnId);confirmWebSubmission(startAttempt,turnId);updateStatus();setTimeout(()=>selectThread(threadId,{quiet:true}),400)}catch(e){const uncertain=Boolean(startAttempt)&&isUncertainSendError(e);if(startAttempt){if(uncertain)markWebTurnStartUnknown(startAttempt,e);else{removeOptimisticUser(startAttempt);clearWebTurnStartAttempt(threadId);clearPendingSubmission(startAttempt);state.delivery=null;restoreComposerFromAttempt(startAttempt);renderDeliveryState()}}if(!uncertain)toast(`${tr('sendFailed')}: ${e.message}`,'error')}finally{$('send').disabled=false;renderDeliveryState()}}
 async function interrupt(){if(!state.currentThread?.id||!state.activeTurnId)return;try{await rpc('turn/interrupt',{threadId:state.currentThread.id,turnId:state.activeTurnId})}catch(e){toast(e.message,'error')}}
 async function compactCurrentThread(){if(!state.currentThread?.id||!hasRequest('thread/compact/start'))return;showContextCompaction();try{await rpc('thread/compact/start',{threadId:state.currentThread.id});toast(tr('contextCompactDone'))}catch(e){state.compacting=false;updateStatus();toast(`${tr('sendFailed')}: ${e.message}`,'error')}}
 function findItem(id){return id?state.liveItems.get(String(id))||null:null}
@@ -268,12 +293,60 @@ async function answerRequest(r,result){try{await respond(r.id,result);state.pend
 async function refreshMeta(){try{state.meta=await api('/api/meta');updateStatus()}catch(e){console.warn(e)}}
 function updateStatusLegacy(){if(!state.meta)return;const ready=state.meta.status==='ready';$('connectionDot').className='connection-dot '+(ready?'ready':'error');$('statusLine').textContent=[ready?tr('ready'):tr('degraded'),state.meta.schema?.codexVersion,state.meta.schema?.experimental?tr('experimental'):tr('stable')].filter(Boolean).join(' · ');$('workingDot').classList.toggle('hidden',!state.activeTurnId);$('interrupt').classList.toggle('hidden',!state.activeTurnId)}
 function normalizeModels(r){return(r?.data||r?.models||[]).filter(x=>x&&!x.hidden)}
-async function loadModels(){if(!hasRequest('model/list'))return;try{state.models=normalizeModels(await rpc('model/list',{}));if(!hasRequest('config/read')||state.configLoaded)renderModelControls()}catch(e){console.warn(e)}}
+async function loadModels(){
+  if(!hasRequest('model/list'))return;
+  try{
+    const models=[],seen=new Set();let cursor=null;
+    for(let page=0;page<100;page++){
+      const result=await rpc('model/list',cursor?{cursor}:{});models.push(...normalizeModels(result));
+      const next=result?.nextCursor;if(!next)break;
+      if(seen.has(String(next)))throw new Error('model/list returned a repeated cursor');
+      seen.add(String(next));cursor=next;
+      if(page===99)throw new Error('model/list exceeded safe pagination limit');
+    }
+    state.models=[...new Map(models.map(model=>[modelId(model),model])).values()];
+    if(!hasRequest('config/read')||state.configLoaded)renderModelControls();
+  }catch(e){console.warn(e)}
+}
 function modelId(model){return String(model?.model||model?.id||'')}
 function modelLabel(model){const id=modelId(model).toLowerCase(),named=T[state.lang].modelNames?.[id];if(named)return named;const display=String(model?.displayName||modelId(model)||'Codex').replace(/^GPT[- ]/i,'').replace(/-/g,' ');return display}
 function effortValue(value){const v=typeof value==='string'?value:value?.reasoningEffort||value?.effort||'';return String(v||'').toLowerCase()}
 function effortLabel(value){const key=effortValue(value),labels={low:'effortLow',medium:'effortMedium',high:'effortHigh',xhigh:'effortXhigh',max:'effortMax',ultra:'effortUltra'};return tr(labels[key]||key||'reasoning')}
 function currentModel(){return state.models.find(m=>modelId(m)===$('modelSelect').value)}
+function officialWorkerModels(){
+  // This is deliberately derived from the exact model/list response already
+  // rendered by the main Codex Web selector.  No second App Server/catalog is
+  // allowed to introduce stale models into the native Worker controls.
+  return state.models.filter(model=>modelId(model)&&!model.hidden);
+}
+function officialWorkerEfforts(model){
+  const values=[];
+  for(const value of model?.supportedReasoningEfforts||[]){const effort=effortValue(value);if(effort&&!values.includes(effort))values.push(effort)}
+  return values;
+}
+function officialWorkerModelForThread(threadId=state.currentThread?.id){
+  const id=String(threadId||''),models=officialWorkerModels(),saved=String(state.workerModelByThread?.[id]||''),configured=String(state.codexConfig?.agents?.default_subagent_model||''),preferred=saved||configured;
+  return models.find(model=>modelId(model)===preferred)||models.find(model=>model.isDefault)||models[0]||null;
+}
+function officialWorkerEffortForThread(threadId=state.currentThread?.id,model=officialWorkerModelForThread(threadId)){
+  const id=String(threadId||''),values=officialWorkerEfforts(model),saved=effortValue(state.workerReasoningByThread?.[id]),configured=effortValue(state.codexConfig?.agents?.default_subagent_reasoning_effort),def=effortValue(model?.defaultReasoningEffort);
+  return values.includes(saved)?saved:values.includes(configured)?configured:values.includes(def)?def:values.at(-1)||'';
+}
+function validateOfficialWorkerSettings(model,effort=''){
+  const modelValue=String(model||'').trim(),effortValueToWrite=effortValue(effort);if(!modelValue)throw new Error(tr('workerModeConfigure'));
+  if(!hasRequestField('turn/start','collaborationMode'))throw new Error(tr('workerModeUnavailable'));
+  const selected=officialWorkerModels().find(entry=>modelId(entry)===modelValue);
+  if(!selected||effortValueToWrite&&!officialWorkerEfforts(selected).includes(effortValueToWrite))throw new Error(tr('workerModeConfigure'));
+}
+async function prepareOfficialWorkerTurn(threadId){
+  if(!workerModeEnabledForThread(threadId))return;
+  const configuration=await readWorkerConfiguration(threadId),session=configuration?.session||configuration;
+  const model=String(configuration?.officialWorkerModelId||session?.officialWorkerModelId||state.workerModelByThread[threadId]||'');
+  const effort=effortValue(configuration?.officialWorkerReasoningEffort??session?.officialWorkerReasoningEffort??state.workerReasoningByThread[threadId]??'');
+  validateOfficialWorkerSettings(model,effort);
+  state.workerModelByThread[threadId]=model;state.workerReasoningByThread[threadId]=effort;
+  writeWorkerModelStore();writeWorkerReasoningStore();
+}
 function renderEfforts(preferred){if(!$('effortSelect'))return;const m=currentModel(),values=[];for(const x of m?.supportedReasoningEfforts||[]){const v=effortValue(x);if(v&&!values.includes(v))values.push(v)}const previous=preferred===undefined?$('effortSelect').value:preferred;const configured=state.codexConfig?.model===modelId(m)?effortValue(state.codexConfig?.model_reasoning_effort):'';const def=effortValue(m?.defaultReasoningEffort);const desired=effortValue(previous)||configured||def||values.at(-1)||'';const opts=values.length?values.map(v=>new Option(effortLabel(v),v)):[new Option('—','')];$('effortSelect').replaceChildren(...opts);$('effortSelect').value=opts.some(o=>o.value===desired)?desired:(opts.at(-1)?.value||'')}
 function renderModelControls(){if(!$('modelSelect'))return;if(!state.methods||hasRequest('config/read')&&!state.configLoaded){const modelSelect=$('modelSelect'),effortSelect=$('effortSelect');modelSelect.replaceChildren(new Option(tr('configSyncing'),''));effortSelect.replaceChildren(new Option(tr('configSyncing'),''));modelSelect.disabled=true;effortSelect.disabled=true;return}const configured=String(state.codexConfig?.model||''),fallback=state.models.find(m=>m.isDefault)?.model||modelId(state.models[0]),opts=state.models.map(m=>new Option(modelLabel(m),modelId(m)));if(!opts.length)opts.push(new Option('Codex',''));$('modelSelect').replaceChildren(...opts);const target=opts.some(o=>o.value===configured)?configured:(opts.some(o=>o.value===fallback)?fallback:opts[0]?.value||'');$('modelSelect').value=target;$('modelSelect').disabled=false;renderEfforts(state.codexConfig?.model===target?effortValue(state.codexConfig?.model_reasoning_effort):undefined);$('effortSelect').disabled=false}
 function setConfigSyncStatus(key){const node=$('configSyncStatus');if(node){node.textContent=tr(key);node.dataset.state=key}}
@@ -308,7 +381,12 @@ async function invokeSelected(){const item=state.selectedMethod;if(!item)return;
 function resizePrompt(){const p=$('prompt');p.style.height='auto';p.style.height=Math.min(p.scrollHeight,190)+'px';syncContextUsagePanel()}
 function nearBottom(){const t=$('timeline');return t.scrollHeight-t.scrollTop-t.clientHeight<100}
 function scrollBottom(force=false){const t=$('timeline');if(force||nearBottom())requestAnimationFrame(()=>{t.scrollTop=t.scrollHeight;$('jumpBottom').classList.add('hidden')})}
-function closeMobileSidebar(){$('sidebar').classList.remove('open');$('sidebarScrim').classList.add('hidden')}
+const sidebarMedia=window.matchMedia('(max-width:760px)');
+const sidebarFocus=createOverlayFocus({document,panel:$('sidebar'),initialFocus:$('threadSearch'),background:[document.querySelector('main')],media:sidebarMedia});
+function syncSidebarFocus(){const mobile=sidebarMedia.matches;$('sidebar').inert=mobile?!$('sidebar').classList.contains('open'):$('app').classList.contains('sidebar-collapsed');if(!mobile){$('sidebar').classList.remove('open');$('sidebarScrim').classList.add('hidden');sidebarFocus.close({restoreFocus:false})}}
+function openMobileSidebar(){$('sidebar').classList.add('open');$('sidebarScrim').classList.remove('hidden');syncSidebarFocus();sidebarFocus.open($('menuToggle'))}
+function closeMobileSidebar(){$('sidebar').classList.remove('open');$('sidebarScrim').classList.add('hidden');sidebarFocus.close();syncSidebarFocus()}
+sidebarMedia.addEventListener('change',syncSidebarFocus);
 function closeDrawer(){$('protocolPanel').classList.add('hidden');$('protocolPanel').setAttribute('aria-hidden','true')}
 function openDrawer(){$('protocolPanel').classList.remove('hidden');$('protocolPanel').setAttribute('aria-hidden','false');renderOfficialEvents();loadCapabilitySummary()}
 function goHome(){if(localWebTurnActive()){toast(tr('homeBlockedWhileRunning'),'warning');return}closeMobileSidebar();closeDrawer();closeNewThreadModal();state.archivedView=false;state.fullHistoryMode=false;state.homeView=true;const threadId=state.currentThread?.id;if(threadId){clearSelectedThread(threadId,{preserveLastThread:true});renderThreads();return}invalidateThreadSelection();$('threadTitle').textContent=tr('welcome');$('workspaceHeader').textContent=state.meta?.workspace||'—';$('timeline').classList.add('hidden');$('emptyState').classList.remove('hidden');renderHistoryModeButton();renderThreads();updateStatus()}
@@ -318,9 +396,14 @@ function setupDrawerResize(){const panel=$('protocolPanel'),handle=$('protocolRe
 async function afterLogin(){$('loginModal').classList.add('hidden');$('loginModal').setAttribute('aria-hidden','true');[state.meta,state.methods]=await Promise.all([api('/api/meta'),api('/api/methods')]);$('workspaceHeader').textContent=state.meta.workspace;const s=state.meta.schema,p=state.meta.protocolSupport||protocolSupportSummary();$('schemaSummary').textContent=s.codexVersion+' · '+s.clientRequests+' requests · '+p.threadItemTypes+' Items · '+p.nativeServerRequests+' native · '+s.schemaDigest.slice(0,12);updateStatus();connectEvents();await Promise.all([refreshThreads(),loadModels()]);await restoreLastThread();await loadCodexConfig();startConfigSync();renderMethods();await loadControl();applyI18n();renderWriteControls();renderThreads();bridgeControlEvents(state.eventSource);startRuntimeRecoveryMonitor()}
 async function boot(){applyI18n();setupDrawerResize();const session=await api('/api/session');if(session.authRequired&&!session.authenticated){$('loginModal').classList.remove('hidden');$('loginModal').setAttribute('aria-hidden','false');return}await afterLogin()}
 $('loginForm').addEventListener('submit',async e=>{e.preventDefault();$('loginError').textContent='';try{await api('/api/login',{method:'POST',body:JSON.stringify({token:$('token').value})});$('token').value='';await afterLogin()}catch(x){$('loginError').textContent=x.message}});
-$('newThreadForm').addEventListener('submit',async e=>{e.preventDefault();const pending=state.newThreadResolver;const thread=await createThread($('newThreadCwd').value);if(thread&&pending&&(pending.text||state.attachments.length)){if(pending.text)$('prompt').value=pending.text;await sendPrompt()}});
-$('homeButton').onclick=goHome;$('homeButtonTop').onclick=goHome;$('newThread').onclick=openNewThreadModal;$('emptyNewThread').onclick=openNewThreadModal;$('closeNewThread').onclick=closeNewThreadModal;$('cancelNewThread').onclick=closeNewThreadModal;$('attachButton').onclick=()=>$('attachmentInput').click();$('attachmentInput').addEventListener('change',e=>handleAttachmentFiles(e.target.files));$('refreshCapabilities').onclick=()=>loadCapabilitySummary(true);$('refreshThreads').onclick=refreshThreads;$('reloadThread').onclick=()=>state.currentThread&&selectThread(state.currentThread.id);$('send').onclick=sendPrompt;$('interrupt').onclick=interrupt;$('compactThread').onclick=compactCurrentThread;$('threadSearch').oninput=renderThreads;$('methodSearch').oninput=renderMethods;$('methodKind').onchange=()=>{state.selectedMethod=null;renderMethods()};$('methodSchemaDetails').addEventListener('toggle',()=>{if($('methodSchemaDetails').open&&state.selectedMethod&&!state.selectedMethod.schema)loadMethodSchema(state.selectedMethod)});$('invokeMethod').onclick=invokeSelected;$('modelSelect').onchange=()=>{renderEfforts();persistModelSettings()};$('effortSelect').onchange=persistModelSettings;$('openProtocol').onclick=openDrawer;$('openProtocolTop').onclick=openDrawer;$('closeProtocol').onclick=()=>$('protocolPanel').classList.add('hidden');$('menuToggle').onclick=()=>{$('sidebar').classList.add('open');$('sidebarScrim').classList.remove('hidden')};$('sidebarScrim').onclick=closeMobileSidebar;$('collapseSidebar').onclick=()=>{$('app').classList.add('sidebar-collapsed');localStorage.setItem('cweb_sidebar','collapsed')};$('expandSidebar').onclick=()=>{$('app').classList.remove('sidebar-collapsed');localStorage.removeItem('cweb_sidebar')};$('langToggle').onclick=()=>{state.lang=state.lang==='zh'?'en':'zh';localStorage.setItem('cweb_lang',state.lang);applyI18n()};$('logout').onclick=async()=>{try{await api('/api/logout',{method:'POST',body:'{}'})}finally{location.reload()}};$('prompt').addEventListener('input',resizePrompt);$('prompt').addEventListener('paste',handleClipboardPaste);$('prompt').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendPrompt()}});$('timeline').addEventListener('scroll',()=>{$('jumpBottom').classList.toggle('hidden',nearBottom())});$('jumpBottom').onclick=()=>scrollBottom(true);document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openNewThreadModal()}if(e.key==='Escape'){closeMobileSidebar();$('protocolPanel').classList.add('hidden')}});if(localStorage.getItem('cweb_sidebar')==='collapsed')$('app').classList.add('sidebar-collapsed');boot().catch(e=>{console.error(e);$('statusLine').textContent=e.message;toast(e.message,'error')});
+$('newThreadForm').addEventListener('submit',async e=>{e.preventDefault();const pending=state.newThreadResolver;const thread=await createThread($('newThreadCwd').value);if(thread&&pending?.worker)await setWorkerMode(true);if(thread&&pending&&(pending.text||state.attachments.length)){if(pending.text)$('prompt').value=pending.text;await sendPrompt()}});
+$('homeButton').onclick=goHome;$('homeButtonTop').onclick=goHome;$('newThread').onclick=openNewThreadModal;$('emptyNewThread').onclick=openNewThreadModal;$('closeNewThread').onclick=closeNewThreadModal;$('cancelNewThread').onclick=closeNewThreadModal;$('attachButton').onclick=()=>$('attachmentInput').click();$('attachmentInput').addEventListener('change',e=>handleAttachmentFiles(e.target.files));$('refreshCapabilities').onclick=()=>loadCapabilitySummary(true);$('refreshThreads').onclick=refreshThreads;$('reloadThread').onclick=()=>state.currentThread&&selectThread(state.currentThread.id);$('send').onclick=sendPrompt;$('interrupt').onclick=interrupt;$('compactThread').onclick=compactCurrentThread;$('threadSearch').oninput=renderThreads;$('methodSearch').oninput=renderMethods;$('methodKind').onchange=()=>{state.selectedMethod=null;renderMethods()};$('methodSchemaDetails').addEventListener('toggle',()=>{if($('methodSchemaDetails').open&&state.selectedMethod&&!state.selectedMethod.schema)loadMethodSchema(state.selectedMethod)});$('invokeMethod').onclick=invokeSelected;$('modelSelect').onchange=()=>{renderEfforts();persistModelSettings()};$('effortSelect').onchange=persistModelSettings;$('openProtocol').onclick=openDrawer;$('openProtocolTop').onclick=openDrawer;$('closeProtocol').onclick=()=>$('protocolPanel').classList.add('hidden');$('menuToggle').onclick=openMobileSidebar;$('sidebarScrim').onclick=closeMobileSidebar;$('collapseSidebar').onclick=()=>{$('app').classList.add('sidebar-collapsed');localStorage.setItem('cweb_sidebar','collapsed');syncSidebarFocus();$('expandSidebar').focus()};$('expandSidebar').onclick=()=>{$('app').classList.remove('sidebar-collapsed');localStorage.removeItem('cweb_sidebar');syncSidebarFocus();$('collapseSidebar').focus()};$('langToggle').onclick=()=>{state.lang=state.lang==='zh'?'en':'zh';localStorage.setItem('cweb_lang',state.lang);applyI18n()};$('logout').onclick=async()=>{try{await api('/api/logout',{method:'POST',body:'{}'})}finally{location.reload()}};$('prompt').addEventListener('input',resizePrompt);$('prompt').addEventListener('paste',handleClipboardPaste);$('prompt').addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();sendPrompt()}});$('timeline').addEventListener('scroll',()=>{$('jumpBottom').classList.toggle('hidden',nearBottom())});$('jumpBottom').onclick=()=>scrollBottom(true);document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){e.preventDefault();openNewThreadModal()}if(e.key==='Escape'){closeMobileSidebar();$('protocolPanel').classList.add('hidden')}});if(localStorage.getItem('cweb_sidebar')==='collapsed')$('app').classList.add('sidebar-collapsed');boot().catch(e=>{console.error(e);$('statusLine').textContent=e.message;toast(e.message,'error')});
+syncSidebarFocus();
 
+// Keep the button on the current sendPrompt binding.  Worker mode replaces
+// that function later in this module, so capturing the original function
+// object would bypass the Worker branch for mouse clicks.
+$('send').onclick=()=>sendPrompt();
 // Keep overlay state and the resizable drawer synchronized for mouse, keyboard, and Escape paths.
 $('closeProtocol').onclick=closeDrawer;
 $('clearOfficialEvents').onclick=()=>{state.officialEvents=[];if(state.officialEventRenderTimer)window.clearTimeout(state.officialEventRenderTimer);state.officialEventRenderTimer=null;renderOfficialEvents()};
@@ -1350,6 +1433,327 @@ isProtocolNoiseItem=item=>{
 };
 removeIgnoredProtocolEvents=root=>{pruneEmptyWorkGroups(root)};
 
+/* Thin Delegation Worker bridge.  The browser never talks to the Worker
+ * process or its provider gateway directly: every operation below is an
+ * official App Server mcpServer/* request bound to the selected Thread. */
+const WORKER_MCP_SERVER_FALLBACK='delegation_worker';
+const WORKER_MODE_STORAGE_KEY='cweb_worker_mode_by_thread_v1';
+const WORKER_MODEL_STORAGE_KEY='cweb_official_worker_model_by_thread_v1';
+const WORKER_REASONING_STORAGE_KEY='cweb_official_worker_reasoning_by_thread_v1';
+const WORKER_MCP_MODE_STORAGE_KEY='cweb_worker_mcp_mode_by_thread_v1';
+function readWorkerModeStore(){try{const value=JSON.parse(localStorage.getItem(WORKER_MODE_STORAGE_KEY)||'{}');return value&&typeof value==='object'&&!Array.isArray(value)?value:{}}catch{return{}}}
+function writeWorkerModeStore(){try{const entries=Object.entries(state.workerModeByThread||{}).slice(-128);localStorage.setItem(WORKER_MODE_STORAGE_KEY,JSON.stringify(Object.fromEntries(entries)))}catch{/* local persistence is optional */}}
+state.workerModeByThread={...readWorkerModeStore(),...(state.workerModeByThread||{})};
+function readWorkerModelStore(){try{const value=JSON.parse(localStorage.getItem(WORKER_MODEL_STORAGE_KEY)||'{}');return value&&typeof value==='object'&&!Array.isArray(value)?value:{}}catch{return{}}}
+function writeWorkerModelStore(){try{const entries=Object.entries(state.workerModelByThread||{}).slice(-128);localStorage.setItem(WORKER_MODEL_STORAGE_KEY,JSON.stringify(Object.fromEntries(entries)))}catch{/* local persistence is optional */}}
+function readWorkerReasoningStore(){try{const value=JSON.parse(localStorage.getItem(WORKER_REASONING_STORAGE_KEY)||'{}');return value&&typeof value==='object'&&!Array.isArray(value)?value:{}}catch{return{}}}
+function writeWorkerReasoningStore(){try{const entries=Object.entries(state.workerReasoningByThread||{}).slice(-128);localStorage.setItem(WORKER_REASONING_STORAGE_KEY,JSON.stringify(Object.fromEntries(entries)))}catch{/* local persistence is optional */}}
+function readWorkerMcpModeStore(){try{const value=JSON.parse(localStorage.getItem(WORKER_MCP_MODE_STORAGE_KEY)||'{}');return value&&typeof value==='object'&&!Array.isArray(value)?value:{}}catch{return{}}}
+function writeWorkerMcpModeStore(){try{const entries=Object.entries(state.workerMcpModeByThread||{}).slice(-128);localStorage.setItem(WORKER_MCP_MODE_STORAGE_KEY,JSON.stringify(Object.fromEntries(entries)))}catch{/* local persistence is optional */}}
+state.workerModelByThread={...readWorkerModelStore(),...(state.workerModelByThread||{})};
+state.workerReasoningByThread={...readWorkerReasoningStore(),...(state.workerReasoningByThread||{})};
+state.workerMcpModeByThread={...readWorkerMcpModeStore(),...(state.workerMcpModeByThread||{})};
+state.workerPollRequestToken=Number(state.workerPollRequestToken||0);
+state.workerStatusInFlight=state.workerStatusInFlight||null;
+state.workerDismissedTaskId=String(state.workerDismissedTaskId||'');
+state.workerDetailTaskId=String(state.workerDetailTaskId||'');
+function workerStatusLabel(task){const key=workerStatusKey(task?.status);const labels={completed:'workerStatusCompleted',failed:'workerStatusFailed',timedout:'workerStatusTimedOut',cancelled:'workerStatusCancelled',verificationfailed:'workerStatusVerificationFailed',needsfollowup:'workerStatusNeedsFollowup'};return labels[key]?tr(labels[key]):(task?.status||task?.phase||tr('workerWorking'))}
+function workerMcpHostAvailable(){return Boolean(hasRequest('mcpServerStatus/list')&&hasRequest('mcpServer/tool/call'))}
+function workerKnownServerName(){
+  const rows=state.capabilities?.groups?.find(group=>group.id==='mcp')?.rows||[];
+  const row=rows.find(item=>/delegation[_-]worker|delegation-worker-mcp/i.test(String(item?.name||'')));
+  return row?.name||state.workerServerName||'';
+}
+async function resolveWorkerServerName(threadId=state.currentThread?.id){
+  const key=String(threadId||'');
+  if(key)await ensureThreadLoaded(key);
+  const known=workerKnownServerName();if(known)return known;
+  if(!workerMcpHostAvailable())throw new Error(tr('workerModeUnavailable'));
+  if(state.workerServerResolvePromise)return state.workerServerResolvePromise;
+  state.workerServerResolvePromise=(async()=>{
+    const result=await rpc('mcpServerStatus/list',{detail:'full',...(key?{threadId:key}:{})});
+    const rows=Array.isArray(result?.data)?result.data:[];
+    const found=rows.find(item=>/delegation[_-]worker|delegation-worker-mcp/i.test(String(item?.name||item?.serverInfo?.name||'')));
+    const name=String(found?.name||'').trim();
+    if(!name)throw new Error(tr('workerModeUnavailable'));
+    state.workerServerName=name;return name;
+  })();
+  try{return await state.workerServerResolvePromise}finally{state.workerServerResolvePromise=null}
+}
+function workerResultText(result){
+  const content=Array.isArray(result?.content)?result.content:[];
+  return content.filter(item=>['text','input_text','output_text'].includes(item?.type)&&typeof item.text==='string').map(item=>item.text).join('\n').trim();
+}
+function workerResultValue(result){
+  if(result?.result&&typeof result.result==='object'&&result.structuredContent===undefined)return workerResultValue(result.result);
+  if(result?.isError)throw new Error(workerResultText(result)||tr('sendFailed'));
+  if(result?.structuredContent!==undefined)return result.structuredContent;
+  const text=workerResultText(result);if(!text)return result;
+  try{return JSON.parse(text)}catch{return{text}}
+}
+async function callDelegationWorkerTool(tool,argumentsValue={},threadId=state.currentThread?.id){
+  const id=String(threadId||'');if(!id)throw new Error(tr('workerModeUnavailable'));
+  const server=await resolveWorkerServerName(id);
+  const result=await rpc('mcpServer/tool/call',{threadId:id,server,tool:String(tool),arguments:argumentsValue});
+  return workerResultValue(result);
+}
+window.addEventListener('cweb-mcp-tool-result',event=>{
+  const detail=event.detail||{},tool=String(detail.tool||''),id=String(detail.threadId||'');
+  if(!id||!['official_worker_set','worker_config_set','session_mode_set'].includes(tool))return;
+  state.workerStateSyncThread='';state.workerStateSyncAt=0;void syncWorkerState(id);
+});
+function workerModeEnabledForThread(threadId=state.currentThread?.id){const id=String(threadId||'');return Boolean(id&&state.workerModeByThread?.[id]===true)}
+function workerMcpModeEnabledForThread(threadId=state.currentThread?.id){const id=String(threadId||'');return Boolean(id&&state.workerMcpModeByThread?.[id]===true)}
+function setWorkerModeLocal(threadId,enabled){const id=String(threadId||'');if(!id)return;if(enabled)state.workerModeByThread[id]=true;else delete state.workerModeByThread[id];writeWorkerModeStore();renderWorkerModeToggle();if(composerPaletteContext?.())updateComposerPalette()}
+function setWorkerMcpModeLocal(threadId,enabled){const id=String(threadId||'');if(!id)return;if(enabled)state.workerMcpModeByThread[id]=true;else delete state.workerMcpModeByThread[id];writeWorkerMcpModeStore();renderWorkerModeToggle()}
+function workerTaskForCurrentThread(task=state.workerTask){return Boolean(task&&sameThread(task.supervisorThreadId,state.currentThread?.id))}
+function stopWorkerPoll(){if(state.workerPollTimer){window.clearTimeout(state.workerPollTimer);state.workerPollTimer=null}}
+const WORKER_TASK_INDEX_KEY='cweb_worker_task_ids_v1';
+let workerTaskIndex={};try{workerTaskIndex=JSON.parse(localStorage.getItem(WORKER_TASK_INDEX_KEY)||'{}')||{}}catch{}
+const workerRecords=new Map(),workerRows=new Map(),nativeWorkerRows=new Map();
+const workerRequests=createWorkerRequestCache();
+const nativeWorkerSnapshots=createNativeWorkerSnapshotStore();
+let workerView=null,workerEpoch=0,workerViewThreadId='',workerSync=null,workerRecoveryEpoch=-1;
+const workerDismissed=new Set();
+Object.assign(T.zh,{workerDirection:'给此 Worker 补充方向（不会中断当前工作）',workerSendDirection:'发送方向',workerDirectionSent:'已送达 Worker；主对话不受影响'});
+Object.assign(T.en,{workerDirection:'Guide this Worker without interrupting its work',workerSendDirection:'Send guidance',workerDirectionSent:'Guidance delivered; Main conversation is unchanged'});
+Object.assign(T.zh,{workerNativeInterruptNotice:'官方已中断子代理回合；此前启动的独立后台进程不保证随之结束，必要时需单独检查。'});
+Object.assign(T.en,{workerNativeInterruptNotice:'The official child turn was interrupted. Independently started background processes may require separate inspection and cleanup.'});
+Object.assign(T.zh,{workerNativeSource:'官方子代理',workerThirdPartySource:'第三方 Worker',workerOutput:'输出',workerToolOutput:'工具输出',workerNoOutput:'暂无输出',workerOpenThread:'刷新子代理详情',workerStopUnavailable:'当前官方接口未提供可停止的子代理轮次'});
+Object.assign(T.en,{workerNativeSource:'Official sub-agent',workerThirdPartySource:'Third-party Worker',workerOutput:'Output',workerToolOutput:'Tool output',workerNoOutput:'No output yet',workerOpenThread:'Refresh agent details',workerStopUnavailable:'No interruptible child turn is available from the official API'});
+function getWorkerView(){
+  if(workerView)return workerView;
+  workerView=createWorkerActivityView({document,panel:$('workerDetailPanel'),body:$('workerDetailBody'),meta:$('workerDetailMeta'),label:tr,
+    canStop:task=>sameThread(task.supervisorThreadId,state.currentThread?.id)&&(task.provenance==='native'?Boolean(task.nativeTurnId&&task.childThreadIds?.length===1&&hasRequest('turn/interrupt')):workerMcpHostAvailable()),
+    canOpenThread:task=>task.childThreadIds?.length===1&&hasRequest('thread/read'),
+    onOpenThread:task=>readNativeWorkerDetail(task),
+    canSteer:task=>sameThread(task.supervisorThreadId,state.currentThread?.id)&&(task.provenance==='native'?Boolean(task.nativeTurnId&&task.childThreadIds?.length===1&&hasRequest('turn/steer')):workerMcpHostAvailable()&&!task.phase?.startsWith('Verifying')),
+    onSteer:async(task,text)=>{
+      if(task.provenance==='native'){await rpc('turn/steer',{threadId:task.childThreadIds[0],expectedTurnId:task.nativeTurnId,input:[{type:'text',text,text_elements:[]}]});await readNativeWorkerDetail(task)}
+      else{await callDelegationWorkerTool('worker_steer',{taskId:task.taskId,direction:text},task.supervisorThreadId);await refreshWorkerTask(task.taskId)}
+    },
+    onStop:async task=>{
+      if(task.provenance==='native'){await rpc('turn/interrupt',{threadId:task.childThreadIds[0],turnId:task.nativeTurnId});await readNativeWorkerDetail(task)}
+      else{await callDelegationWorkerTool('worker_cancel',{taskId:task.taskId,reason:'cancelled from Codex Web'},task.supervisorThreadId);await refreshWorkerTask(task.taskId)}
+    },
+    onDismiss:dismissWorkerTask,onError:error=>toast(`${tr('sendFailed')}: ${error.message}`,'error')});
+  return workerView;
+}
+function closeWorkerDetail(){workerView?.close()}
+function openWorkerDetail(task=state.workerTask){if(task)getWorkerView().open(task)}
+async function readNativeWorkerDetail(task){
+  const epoch=workerEpoch,childId=task.childThreadIds?.[0];if(!childId||task.childThreadIds.length!==1||!hasRequest('thread/read'))return;
+  const token=nativeWorkerSnapshots.begin(task);
+  try{
+    const result=await rpc('thread/read',{threadId:childId,includeTurns:true});
+    if(epoch!==workerEpoch||!sameThread(task.supervisorThreadId,state.currentThread?.id))return;
+    const thread=result?.thread||result,turns=Array.isArray(thread.turns)?thread.turns:[],turn=turns.at(-1),items=turn?.items||[];
+    const output=items.filter(item=>item.type==='agentMessage').map(item=>item.text||'').join('\n\n');
+    const progress=items.filter(item=>['commandExecution','mcpToolCall','dynamicToolCall','fileChange'].includes(item.type)).slice(-8).map(item=>[item.type,item.tool||item.command||'',item.status?.type||item.status||''].filter(Boolean).join(' · ')).join('\n');
+    const next=nativeWorkerSnapshots.save({...task,nativeTurnId:inferActiveTurnId(thread)||null,nativeSnapshotTurnId:turn?.id||null,...(turn?.status?{status:turn.status}:{}),latestAction:{text:progress},result:{output}},token);
+    if(next){nativeWorkerRows.get(workerActivityKey(next))?.update(next);getWorkerView().update(next)}
+  }catch(error){toast(`${tr('sendFailed')}: ${error.message}`,'error')}
+}
+function renderNativeWorkerActivity(item){
+  const source=nativeWorkerActivity(item,state.currentThread?.id);
+  if(!source)return el('div','item');
+  const task=nativeWorkerSnapshots.resolve(source);
+  const key=workerActivityKey(task);let row=nativeWorkerRows.get(key);
+  if(!row){row=getWorkerView().activity(task);nativeWorkerRows.set(key,row);if(nativeWorkerRows.size>160)nativeWorkerRows.delete(nativeWorkerRows.keys().next().value)}else row.update(task);
+  row.node.dataset.itemId=itemKey(item);
+  return row.node;
+}
+function observeNativeWorkerLifecycle(message){
+  const params=message?.params||{},parent=String(state.currentThread?.id||''),thread=String(params.threadId||params.thread?.id||'');
+  if(!parent||!thread)return;
+  if(thread!==parent&&['turn/started','turn/completed'].includes(message.method))nativeWorkerSnapshots.observe(parent,thread,{turnId:params.turn?.id||params.turnId,status:params.turn?.status||(message.method==='turn/started'?'inProgress':null)});
+  if(thread===parent&&['item/started','item/completed'].includes(message.method)){
+    const item=params.item;
+    if(item?.type==='subAgentActivity'&&['started','completed','interrupted'].includes(item.kind))nativeWorkerSnapshots.observe(parent,item.agentThreadId,{status:item.kind==='started'?'running':item.kind});
+    if(item?.type==='collabAgentToolCall')for(const [child,agent] of Object.entries(item.agentsStates||{})){
+      // A spawn acknowledgement is not a new child turn or a current status read.
+      if(workerStatusKey(agent.status)==='pendinginit')continue;
+      nativeWorkerSnapshots.observe(parent,child,{status:agent.status,output:agent.message});
+    }
+  }
+  const task=workerView?.current;if(task?.provenance==='native')workerView.update(nativeWorkerSnapshots.resolve(task));
+}
+function dismissWorkerTask(task=state.workerTask){
+  if(!task||!workerTaskTerminal(task))return;
+  workerDismissed.add(workerActivityKey(task));
+  if(workerActivityKey(workerView?.current)===workerActivityKey(task))closeWorkerDetail();
+  renderWorkerTask();
+}
+function rememberWorkerReference(threadId,taskId){
+  if(!threadId||!taskId)return;
+  const previous=workerTaskIndex[threadId];if(Array.isArray(previous)&&previous.includes(taskId))return;
+  workerTaskIndex=rememberWorkerTaskId(workerTaskIndex,threadId,taskId);
+  workerRecoveryEpoch=-1;
+  try{localStorage.setItem(WORKER_TASK_INDEX_KEY,JSON.stringify(workerTaskIndex))}catch{}
+}
+function rememberWorkerToolReference(item,threadId=state.currentThread?.id){
+  if(item?.type!=='mcpToolCall'||!/delegation[_-]worker/i.test(String(item.server||''))||!['worker_start','worker_status','worker_wait','worker_steer'].includes(item.tool))return;
+  try{const value=workerResultValue(item.result);if(typeof value?.taskId==='string')rememberWorkerReference(threadId,value.taskId)}catch{}
+}
+function acceptWorkerTask(task,{current=true}={}){
+  if(!task?.taskId||!workerTaskForCurrentThread(task))return;
+  if(current&&state.workerTask?.taskId!==task.taskId){stopWorkerPoll();state.workerPollRequestToken++}
+  if(current)state.workerTask=task;
+  const key=workerActivityKey(task);workerRecords.set(key,task);
+  if(workerRecords.size>128)workerRecords.delete(workerRecords.keys().next().value);
+  rememberWorkerReference(task.supervisorThreadId,task.taskId);
+  renderWorkerTask();renderWorkerModeToggle();
+}
+function renderWorkerTask(){
+  const timeline=$('timeline');if(!timeline)return;
+  let root=$('workerDock');
+  if(!root){root=el('aside','worker-dock hidden');root.id='workerDock';timeline.append(root)}
+  const tasks=[...workerRecords.values()].filter(task=>workerTaskForCurrentThread(task)).slice(-24);
+  const visible=new Set();
+  for(const task of tasks){
+    const key=workerActivityKey(task);if(workerDismissed.has(key))continue;visible.add(key);
+    let row=workerRows.get(key);if(!row){row=getWorkerView().activity(task);workerRows.set(key,row)}else row.update(task);
+    if(row.node.parentNode!==root)root.append(row.node);
+  }
+  for(const [key,row] of workerRows){if(!visible.has(key)){row.node.remove();workerRows.delete(key)}}
+  root.classList.toggle('hidden',!visible.size);
+}
+function resetWorkerNavigation(id){
+  const key=String(id||'');if(key===workerViewThreadId)return;
+  workerViewThreadId=key;workerEpoch++;state.workerPollRequestToken++;state.workerStatusInFlight=null;state.workerTask=null;
+  workerSync=null;state.workerStateSyncAt=0;stopWorkerPoll();stopWorkerSupervisorSync();workerView?.close({restoreFocus:false});
+}
+function scheduleWorkerPoll(taskId,delay=1600){
+  stopWorkerPoll();if(!taskId)return;const epoch=workerEpoch;
+  state.workerPollTimer=window.setTimeout(()=>{state.workerPollTimer=null;if(epoch===workerEpoch)void refreshWorkerTask(taskId)},Math.max(500,Number(delay)||1600));
+}
+function stopWorkerSupervisorSync(){if(state.workerSupervisorPollTimer){window.clearTimeout(state.workerSupervisorPollTimer);state.workerSupervisorPollTimer=null}}
+function scheduleWorkerSupervisorSync(threadId,delay=1800){
+  const id=String(threadId||''),epoch=workerEpoch;if(!id||state.workerSupervisorPollTimer)return;
+  state.workerSupervisorPollTimer=window.setTimeout(async()=>{state.workerSupervisorPollTimer=null;if(epoch!==workerEpoch||!sameThread(id,state.currentThread?.id))return;await syncWorkerState(id);if(epoch===workerEpoch&&workerMcpModeEnabledForThread(id)&&(state.officialThreadActive||localWebTurnActive()))scheduleWorkerSupervisorSync(id)},delay);
+}
+function requestWorkerStatus(taskId,threadId,epoch=workerEpoch){
+  return workerRequests(JSON.stringify([epoch,threadId,taskId]),async()=>normalizeWorkerTask(await callDelegationWorkerTool('worker_status',{taskId:String(taskId)},threadId),threadId));
+}
+async function refreshWorkerTask(taskId){
+  const id=String(taskId||''),threadId=String(state.currentThread?.id||''),epoch=workerEpoch;
+  if(!id||!threadId||threadId!==workerViewThreadId)return;
+  if(state.workerStatusInFlight?.epoch===epoch)return state.workerStatusInFlight.promise;
+  const requestToken=++state.workerPollRequestToken;
+  const request={epoch,requestToken,promise:null};state.workerStatusInFlight=request;
+  request.promise=(async()=>{
+    try{
+      const task=await requestWorkerStatus(id,threadId,epoch);
+      if(epoch!==workerEpoch||!sameThread(threadId,state.currentThread?.id)||String(task?.taskId||'')!==id)return;
+      const current=shouldAcceptWorkerPoll({threadId,currentThreadId:state.currentThread?.id,taskId:id,currentTaskId:state.workerTask?.taskId,requestToken,currentRequestToken:state.workerPollRequestToken});
+      if(!current)return;acceptWorkerTask(task);
+      if(!workerTaskTerminal(task))scheduleWorkerPoll(id);
+    }catch(error){if(epoch===workerEpoch&&requestToken===state.workerPollRequestToken)scheduleWorkerPoll(id,3000);console.warn('Worker status refresh failed',error)}
+    finally{if(state.workerStatusInFlight===request)state.workerStatusInFlight=null}
+  })();return request.promise;
+}
+function renderWorkerModeToggle(){const node=$('workerModeToggle');if(!node)return;const officialActive=workerModeEnabledForThread(),mcpActive=workerMcpModeEnabledForThread(),active=officialActive||mcpActive,busy=Boolean(state.workerModeBusy&&state.currentThread?.id),visible=active||busy,stopsActive=mcpActive&&state.workerTask&&workerTaskForCurrentThread(state.workerTask)&&!workerTaskTerminal(state.workerTask);node.classList.toggle('hidden',!visible);node.disabled=Boolean(state.workerModeBusy);node.setAttribute('aria-hidden',String(!visible));node.setAttribute('aria-pressed',String(active));node.title=busy?tr('workerModeSyncing'):tr(stopsActive?'workerExitConfirm':'workerModeExit');const label=$('workerModeLabel');if(label)label.textContent=busy?tr('workerModeSyncing'):tr('workerModeLabel')}
+async function syncWorkerState(threadId=state.currentThread?.id){
+  const id=String(threadId||''),epoch=workerEpoch;
+  if(!id||id!==workerViewThreadId||!sameThread(id,state.currentThread?.id)||!workerMcpHostAvailable())return;
+  if(workerSync?.epoch===epoch)return workerSync.promise;
+  if(Date.now()-(state.workerStateSyncAt||0)<1200)return;
+  state.workerStateSyncAt=Date.now();
+  const pending={epoch,promise:null};workerSync=pending;
+  const valid=()=>epoch===workerEpoch&&id===workerViewThreadId&&sameThread(id,state.currentThread?.id);
+  pending.promise=(async()=>{
+    try{
+      const status=await callDelegationWorkerTool('delegation_status',{},id);if(!valid())return;
+      const mode=String(status?.mode||status?.session?.mode||'').toUpperCase();
+      if(mode==='WORKER'){setWorkerMcpModeLocal(id,true);if(workerModeEnabledForThread(id))setWorkerModeLocal(id,false)}
+      else if(['NATIVE','OFFICIAL_WORKER'].includes(mode)){
+        if(workerMcpModeEnabledForThread(id)){await clearThirdPartyMainInstructions(id);if(!valid())return}
+        setWorkerMcpModeLocal(id,false);
+        if(mode==='OFFICIAL_WORKER'){const selected=String(status?.session?.officialWorkerModelId||'');if(selected){state.workerModelByThread[id]=selected;writeWorkerModelStore()}state.workerReasoningByThread[id]=effortValue(status?.session?.officialWorkerReasoningEffort);writeWorkerReasoningStore();setWorkerModeLocal(id,true)}
+        else setWorkerModeLocal(id,false);
+      }
+      const active=normalizeWorkerTask(status?.activeWorker,id);
+      if(active?.taskId){acceptWorkerTask(active);if(!workerTaskTerminal(active))scheduleWorkerPoll(active.taskId)}
+      else if(state.workerTask?.taskId){await refreshWorkerTask(state.workerTask.taskId);if(!valid())return}
+      if(workerRecoveryEpoch!==epoch){
+        workerRecoveryEpoch=epoch;
+        const ids=Array.isArray(workerTaskIndex[id])?workerTaskIndex[id].slice(-24):[];
+        for(const taskId of ids){
+          if(!valid())return;if(taskId===active?.taskId)continue;
+          try{const task=await requestWorkerStatus(taskId,id,epoch);if(!valid())return;if(task?.taskId===taskId)acceptWorkerTask(task,{current:!active&&taskId===ids.at(-1)})}
+          catch(error){console.warn('Worker history recovery failed',error?.message||error)}
+        }
+      }
+      if(valid()){renderWorkerTask();renderWorkerModeToggle()}
+    }catch(error){console.warn('Worker state sync failed',error)}
+    finally{if(workerSync===pending)workerSync=null}
+  })();return pending.promise;
+}
+async function readWorkerConfiguration(threadId=state.currentThread?.id){return callDelegationWorkerTool('worker_catalog',{},threadId)}
+async function enableThirdPartyWorkerMode(threadId,configuration={}){
+  const id=String(threadId||''),profile=configuration?.profile||configuration?.session?.profile||{};
+  if(!id||!profile.providerId||!profile.modelId)throw new Error(tr('workerModeConfigure'));
+  if(!hasRequest('thread/settings/update'))throw new Error(tr('workerModeUnavailable'));
+  if(!workerMcpHostAvailable())throw new Error(tr('workerModeUnavailable'));
+  const value=await callDelegationWorkerTool('session_mode_set',{mode:'WORKER'},id),mode=String(value?.mode||value?.session?.mode||'').toUpperCase();
+  if(mode!=='WORKER')throw new Error(tr('workerModeSyncing'));
+  setWorkerMcpModeLocal(id,true);setWorkerModeLocal(id,false);state.workerTask=null;stopWorkerPoll();renderWorkerTask();
+}
+async function clearThirdPartyMainInstructions(threadId){const id=String(threadId||'');if(!id)return;if(!hasRequest('thread/settings/update'))throw new Error(tr('workerModeUnavailable'));const model=$('modelSelect')?.value||state.models?.[0]?.id||state.meta?.model||'gpt-5',effort=$('effortSelect')?.value||null,mode=planModeEnabledForThread(id)?'plan':'default';await rpc('thread/settings/update',{threadId:id,collaborationMode:buildCollaborationMode(mode,model,effort)})}
+async function disableThirdPartyWorkerMode(threadId,{silent=false}={}){
+  const id=String(threadId||'');if(!id||!workerMcpModeEnabledForThread(id))return true;
+  if(!requireWebWrite(id))return false;
+  if(!workerMcpHostAvailable())throw new Error(tr('workerModeUnavailable'));
+  const epoch=workerEpoch,status=await callDelegationWorkerTool('delegation_status',{},id);
+  const current=()=>epoch===workerEpoch&&sameThread(id,state.currentThread?.id);
+  if(!current())return false;
+  const active=normalizeWorkerTask(status?.activeWorker,id);
+  if(active?.taskId&&!workerTaskTerminal(active)){
+    acceptWorkerTask(active);scheduleWorkerPoll(active.taskId);
+    if(!await confirmWorkerModeExit()||!current())return false;
+  }
+  const value=await callDelegationWorkerTool('session_mode_set',{mode:'NATIVE'},id),mode=String(value?.mode||value?.session?.mode||'').toUpperCase();
+  if(mode!=='NATIVE')throw new Error(tr('workerModeSyncing'));
+  if(!current())return false; // Reconcile the old thread on revisit; don't use another Main's settings.
+  await clearThirdPartyMainInstructions(id);
+  setWorkerMcpModeLocal(id,false);
+  // Mode acknowledgement isn't a terminal task result. Keep the record and
+  // read authoritative status; don't synthesize cancellation or erase output.
+  if(current()&&active?.taskId)await refreshWorkerTask(active.taskId);
+  renderWorkerTask();if(!silent)toast(tr('workerModeDisabled'));return true;
+}
+let workerExitConfirmation;
+function confirmWorkerModeExit(){workerExitConfirmation??=createActionConfirmation({document,panel:$('workerExitModal'),cancel:$('cancelWorkerExit'),confirm:$('confirmWorkerExit'),background:[$('app')]});return workerExitConfirmation()}
+Object.assign(T.zh,{workerExitTitle:'退出并停止当前 Worker？',workerExitDescription:'退出 Worker 模式会停止当前任务（包括验证），并关闭后续委派。仅关闭详情面板不会停止任务。',workerExitContinue:'继续运行',workerExitConfirm:'退出并停止当前 Worker',workerExitFailed:'退出未完成；进度已保留，请刷新查看实际状态'});
+Object.assign(T.en,{workerExitTitle:'Exit and stop the current Worker?',workerExitDescription:'Exiting Worker mode stops its current task, including verification, and disables future delegation. Closing the details panel alone does not stop it.',workerExitContinue:'Continue running',workerExitConfirm:'Exit and stop current Worker',workerExitFailed:'Exit is incomplete; progress is retained. Refresh to check the actual state'});
+async function setOfficialWorkerMode(enabled){
+  closeComposerPalette();const id=String(state.currentThread?.id||'');if(!id){openNewThreadModal();state.newThreadResolver={worker:true,text:''};return}if(!requireWebWrite(id)||state.workerModeBusy)return;if(!hasRequest('turn/start')){toast(tr('workerModeUnavailable'),'warning');return}
+  state.workerModeBusy=true;renderWorkerModeToggle();
+  try {
+    if(enabled){
+      const configuration=await readWorkerConfiguration(id),preference=String(configuration?.workerModePreference||configuration?.session?.workerModePreference||'OFFICIAL_WORKER').toUpperCase();
+      if(preference==='WORKER'){await enableThirdPartyWorkerMode(id,configuration);toast(tr('workerModeEnabled'));return}
+      if(workerMcpModeEnabledForThread(id)&&!await disableThirdPartyWorkerMode(id,{silent:true}))return;
+      if(hasRequest('config/read'))await loadCodexConfig(true);
+      const configuredModel=String(configuration?.officialWorkerModelId||configuration?.session?.officialWorkerModelId||'').trim(),models=officialWorkerModels(),model=models.find(entry=>modelId(entry)===configuredModel)||officialWorkerModelForThread(id),workerModel=modelId(model),configuredEffort=effortValue(configuration?.officialWorkerReasoningEffort||configuration?.session?.officialWorkerReasoningEffort),supported=officialWorkerEfforts(model),workerEffort=supported.includes(configuredEffort)?configuredEffort:officialWorkerEffortForThread(id,model);
+      if(!workerModel||!supported.length&&configuredEffort)throw new Error(tr('workerModeConfigure'));
+      validateOfficialWorkerSettings(workerModel,workerEffort);
+      const value=await callDelegationWorkerTool('session_mode_set',{mode:'OFFICIAL_WORKER'},id);
+      if(String(value?.mode||value?.session?.mode||'').toUpperCase()!=='OFFICIAL_WORKER')throw new Error(tr('workerModeSyncing'));
+      state.workerModelByThread[id]=workerModel;state.workerReasoningByThread[id]=workerEffort;
+      writeWorkerModelStore();writeWorkerReasoningStore();setWorkerModeLocal(id,true);toast(tr('workerModeEnabled'));
+    }else{
+      const value=await callDelegationWorkerTool('session_mode_set',{mode:'NATIVE'},id);
+      if(String(value?.mode||value?.session?.mode||'').toUpperCase()!=='NATIVE')throw new Error(tr('workerModeSyncing'));
+      await clearThirdPartyMainInstructions(id);
+      setWorkerModeLocal(id,false);state.workerTask=null;stopWorkerPoll();renderWorkerTask();toast(tr('workerModeDisabled'));
+    }
+  }catch(error){toast(`${tr('sendFailed')}: ${error.message}`,'error')}
+  finally{state.workerModeBusy=false;renderWorkerModeToggle()}
+}
+async function setWorkerMode(enabled){if(enabled)return setOfficialWorkerMode(true);const id=String(state.currentThread?.id||'');if(!id||state.workerModeBusy)return;if(workerModeEnabledForThread(id))await setOfficialWorkerMode(false);if(workerMcpModeEnabledForThread(id)&&!state.workerModeBusy){let declined=false;state.workerModeBusy=true;renderWorkerModeToggle();try{declined=await disableThirdPartyWorkerMode(id)===false}catch(error){toast(`${tr('workerExitFailed')}: ${error.message}`,'error')}finally{state.workerModeBusy=false;renderWorkerModeToggle();if(declined&&sameThread(id,state.currentThread?.id))$('workerModeToggle')?.focus({preventScroll:true})}}}
+async function openWorkerPanel(){
+  closeComposerPalette();const id=String(state.currentThread?.id||'');if(!id){openNewThreadModal();toast(tr('workerModeUnavailable'),'warning');return}if(!workerMcpHostAvailable()){toast(tr('workerModeUnavailable'),'warning');return}const generation=state.navigationGeneration;try{const server=await resolveWorkerServerName(id),openMcpApp=typeof window.cwebOpenMcpApp==='function'?window.cwebOpenMcpApp:openStandaloneMcpApp,officialModels=officialWorkerModels().map(model=>({id:modelId(model),model:modelId(model),displayName:model.displayName||model.name||modelId(model),description:model.description||'',supportedReasoningEfforts:model.supportedReasoningEfforts||[],defaultReasoningEffort:model.defaultReasoningEffort||null,multiAgentVersion:model.multiAgentVersion||null}));if(generation!==state.navigationGeneration||!sameThread(id,state.currentThread?.id)||state.homeView)return;await openMcpApp({threadId:id,server,tool:'worker_panel',arguments:{officialWorkerModels:officialModels}})}catch(error){if(generation!==state.navigationGeneration||!sameThread(id,state.currentThread?.id))return;toast(`${tr('sendFailed')}: ${error.message}`,'error')}}
 /* Composer palette: slash actions call existing official methods; @ mentions
  * use official fuzzy file search and expose the official goal/plan/capability
  * surfaces without inventing a parallel protocol. */
@@ -1377,6 +1781,8 @@ const slashItems=()=>[
   composerMenuItem('archive',tr('composerArchive'),tr('composerArchiveHint'),'▱',()=>state.currentThread&&archiveThread(state.currentThread),{available:Boolean(state.currentThread?.id&&hasRequest('thread/archive'))}),
 ].filter(item=>item.available!==false);
 const mentionStaticItems=()=>[
+  composerMenuItem('worker',tr('workerLauncher'),tr('workerLauncherHint'),'⚙',()=>setWorkerMode(true),{available:hasRequest('turn/start')}),
+  composerMenuItem('worker-panel',tr('workerPanel'),tr('workerPanelHint'),'▦',()=>openWorkerPanel(),{available:workerMcpHostAvailable()}),
   composerMenuItem('files',tr('composerFiles'),tr('composerFilesHint'),'⌕',()=>composerPaletteState().mode='files',{available:hasRequest('fuzzyFileSearch')}),
   composerMenuItem('goal',tr('composerGoal'),tr('composerGoalHint'),'◎',()=>editThreadGoal(),{available:Boolean(state.currentThread?.id&&hasRequest('thread/goal/get')&&hasRequest('thread/goal/set'))}),
   composerMenuItem('plan',planModeEnabledForThread()?tr('composerPlanModeOff'):tr('composerPlanMode'),planModeEnabledForThread()?tr('composerPlanModeOffHint'):tr('composerPlanModeHint'),'☼',()=>toggleOfficialPlanMode(),{available:Boolean(state.currentThread?.id&&hasRequest('thread/settings/update'))}),
@@ -1469,6 +1875,23 @@ const clearSelectedThreadBeforePlanModeState=clearSelectedThread;
 clearSelectedThread=(threadId,options={})=>{const result=clearSelectedThreadBeforePlanModeState(threadId,options);renderPlanModeToggle();return result};
 $('planModeToggle')?.addEventListener('click',()=>{void toggleOfficialPlanMode()});
 renderPlanModeToggle();
+
+const renderThreadBeforeWorkerState=renderThread;
+renderThread=thread=>{const id=String(thread?.id||'');resetWorkerNavigation(id);const result=renderThreadBeforeWorkerState(thread);renderWorkerModeToggle();renderWorkerTask();void syncWorkerState(id);if(workerMcpModeEnabledForThread(id))scheduleWorkerSupervisorSync(id);return result};
+const selectThreadBeforeWorkerState=selectThread;
+selectThread=async(id,options={})=>{resetWorkerNavigation(id);return selectThreadBeforeWorkerState(id,options)};
+const clearSelectedThreadBeforeWorkerState=clearSelectedThread;
+clearSelectedThread=(id,options={})=>{const result=clearSelectedThreadBeforeWorkerState(id,options);if(!state.currentThread)resetWorkerNavigation('');return result};
+function observeWorkerActivity(message){const params=message?.params||{},id=String(params.threadId||params.thread?.id||params.turn?.threadId||'');if(!id||!sameThread(id,state.currentThread?.id))return;rememberWorkerToolReference(params.item,id);if(!workerMcpModeEnabledForThread(id))return;if(['turn/started','turn/completed','item/started','item/completed'].includes(message.method))scheduleWorkerSupervisorSync(id,600)}
+const renderToolBeforeWorkerReferences=renderTool;
+renderTool=item=>{rememberWorkerToolReference(item);return renderToolBeforeWorkerReferences(item)};
+const appendLiveBeforeWorkerActivity=appendLive;
+appendLive=message=>{observeNativeWorkerLifecycle(message);const result=appendLiveBeforeWorkerActivity(message);observeWorkerActivity(message);return result};
+const appendLiveLegacyBeforeWorkerActivity=appendLiveLegacy;
+appendLiveLegacy=message=>{observeNativeWorkerLifecycle(message);const result=appendLiveLegacyBeforeWorkerActivity(message);observeWorkerActivity(message);return result};
+$('workerModeToggle')?.addEventListener('click',()=>{void setWorkerMode(false)});
+$('closeWorkerDetail')?.addEventListener('click',closeWorkerDetail);
+renderWorkerModeToggle();
 
 /* Official account / quota / usage surface.  ChatGPT billing settings are
  * intentionally only linked out: App Server exposes account, rate-limit, and

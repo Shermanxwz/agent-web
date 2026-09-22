@@ -63,6 +63,13 @@ test('composer keeps workspace selection in the primary new-thread flow and supp
   assert.match(html, /id="historySearchBar"/);
   assert.match(html, /id="historySearchInput"/);
   assert.match(html, /id="officialPlanDock"/);
+  assert.match(html, /id="workerDock"/);
+  assert.match(html, /id="workerDetailPanel"/);
+  assert.match(html, /id="workerDetailBody"/);
+  assert.match(html, /id="workerModeToggle"/);
+  assert.doesNotMatch(html, /id="workerModelSelect"/);
+  assert.doesNotMatch(html, /id="workerEffortSelect"/);
+  assert.match(html, /id="workerModeToggle"/);
   assert.match(html, /id="autoScrollToggle"/);
   assert.match(html, /id="deliveryStatus"/);
   assert.match(html, /id="homeButton"/);
@@ -93,6 +100,38 @@ test('composer keeps workspace selection in the primary new-thread flow and supp
   assert.match(app, /thread\/compact\/start/);
   assert.match(app, /thread\/compacted/);
   assert.match(app, /thread\/tokenUsage\/updated/);
+  assert.match(app, /callDelegationWorkerTool/);
+  assert.match(app, /session_mode_set/);
+  assert.match(app, /readWorkerConfiguration/);
+  assert.match(app, /workerModePreference/);
+  assert.match(app, /worker_status/);
+  assert.match(app, /worker_cancel/);
+  assert.match(app, /composerMenuItem\('worker'/);
+  assert.match(app, /composerMenuItem\('worker-panel'/);
+  assert.match(app, /buildOfficialWorkerMainTurnParams/);
+  assert.match(app, /prepareOfficialWorkerTurn/);
+  assert.doesNotMatch(app, /keyPath:'agents\.default_subagent/);
+  assert.match(app, /function officialWorkerEfforts/);
+  assert.match(app, /function officialWorkerEffortForThread\(threadId/);
+  assert.doesNotMatch(app, /workerModeEnabledForThread\(threadId\)\?'ultra'/);
+  assert.match(app, /function setOfficialWorkerMode/);
+  assert.match(app, /officialWorkerModels:officialModels/);
+  assert.doesNotMatch(app, /workerModelSelect/);
+  assert.doesNotMatch(app, /workerEffortSelect/);
+  assert.match(app, /buildThirdPartyMainTurnParams/);
+  assert.match(app, /mainTurnStartParams/);
+  assert.doesNotMatch(app, /callDelegationWorkerTool\('worker_start'/);
+  // Only the explicit child detail guidance control may steer Worker directly;
+  // the composer remains Main-owned (also exercised in worker-integration).
+  assert.match(app, /onSteer:async\(task,text\)=>/);
+  assert.doesNotMatch(app.slice(app.indexOf('async function sendPrompt('), app.indexOf('async function steerPrompt(')), /callDelegationWorkerTool\('worker_steer'/);
+  assert.match(app, /\$\('send'\)\.onclick=\(\)=>sendPrompt\(\);/);
+  assert.match(app, /workerTaskTerminal/);
+  assert.match(app, /workerDetailPanel/);
+  assert.match(app, /clearThirdPartyMainInstructions/);
+  assert.match(app, /shouldAcceptWorkerPoll/);
+  assert.doesNotMatch(app, /worker-transcript/);
+  assert.match(app, /createWorkerActivityView/);
   assert.match(app, /modelContextWindow/);
   assert.match(app, /contextUsageSnapshot/);
   assert.match(app, /tokenUsageThreadId/);
@@ -400,6 +439,9 @@ test('MCP Apps host bridge covers stable server tool/resource proxy surfaces', (
   assert.match(host, /MCP_RPC_TIMEOUT_MS/);
   assert.match(host, /mcpServer\/resource\/read/);
   assert.match(host, /mcpServer\/tool\/call/);
+  assert.match(host, /openStandaloneMcpApp/);
+  assert.match(host, /window\.cwebOpenMcpApp/);
+  assert.match(host, /standaloneApps/);
 });
 
 test('legacy and v2 approval decision vocabularies remain separate', () => {

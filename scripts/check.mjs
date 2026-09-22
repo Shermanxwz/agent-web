@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -17,10 +18,20 @@ const rules=[
  {name:'no private ChatGPT backend',re:/chatgpt\.com\/backend-api/i,allow:['check.mjs']},
 ];
 const failures=[];
+for(const file of files.filter(file=>['.js','.mjs'].includes(path.extname(file)))){
+  const rel=path.relative(root,file),result=spawnSync(process.execPath,['--check',file],{encoding:'utf8'});
+  if(result.status!==0)failures.push(`JavaScript syntax error: ${rel}${result.stderr?`\n${result.stderr.trim()}`:''}`);
+}
+for(const file of files.filter(file=>file.startsWith(path.join(root,'public')+path.sep)&&file.endsWith('.js'))){
+  const source=fs.readFileSync(file,'utf8');
+  for(const match of source.matchAll(/\b(?:from\s*|import\s*)['"](\.\.?\/[^'"]+)['"]/g)){
+    if(!fs.existsSync(path.resolve(path.dirname(file),match[1])))failures.push(`Missing browser module import: ${path.relative(root,file)} -> ${match[1]}`);
+  }
+}
 for(const file of files){const rel=path.relative(root,file),text=fs.readFileSync(file,'utf8');for(const rule of rules){if(rule.allow.some(x=>rel.endsWith(x)))continue;if(rule.re.test(text))failures.push(`${rule.name}: ${rel}`);}}
 const required=[
  'src/schema-registry.mjs','src/codex-client.mjs','src/server.mjs','src/attachment-maintenance.mjs','src/dynamic-tool-host.mjs','scripts/official-interface-audit.mjs','scripts/runtime-smoke.mjs','scripts/gateway-smoke.mjs','scripts/proxy-env.mjs',
- 'public/index.html','public/app.js','public/plan-mode-state.js','public/history-compat.js','public/official-events.js','public/protocol-support.js','public/mcp-app-core.js','public/mcp-app-host.js','public/mcp-sandbox-proxy.js','public/mcp-app.css',
+ 'public/index.html','public/app.js','public/worker-integration.js','public/plan-mode-state.js','public/history-compat.js','public/official-events.js','public/protocol-support.js','public/mcp-app-core.js','public/mcp-app-host.js','public/mcp-sandbox-proxy.js','public/mcp-app.css',
  'README.md','README.zh-CN.md','SECURITY.md','ARCHITECTURE.md','docs/PRODUCTION_SEAL.md','docs/ARCHIVE_CONTRACT.md','docs/PROTOCOL_PARITY.md','docs/UPSTREAM_VALIDATION.md','docs/HOSTS.md','scripts/plan-mode-smoke.mjs',
  'deploy/codex-app-server-web.service','deploy/codex-official-app-server.service','scripts/source-manifest.mjs','SOURCE_MANIFEST.sha256'
 ];
@@ -46,12 +57,12 @@ const dynamicHost=fs.readFileSync(path.join(root,'src/dynamic-tool-host.mjs'),'u
 for(const needle of ['shell: false','MAX_REQUEST_BYTES','maxOutputBytes','timeoutMs','inheritEnv',"startsWith('CWEB_')",'data:image','data:audio','maxConcurrent','this.children','RESERVED_NAMESPACES'])if(!dynamicHost.includes(needle))failures.push(`Dynamic Tool Host hardening missing: ${needle}`);
 if(/shell:\s*true/.test(dynamicHost))failures.push('Dynamic Tool Host must never invoke a shell');
 const mcpHost=fs.readFileSync(path.join(root,'public/mcp-app-host.js'),'utf8'),mcpCore=fs.readFileSync(path.join(root,'public/mcp-app-core.js'),'utf8'),mcpProxy=fs.readFileSync(path.join(root,'public/mcp-sandbox-proxy.js'),'utf8');
-for(const needle of ['sandboxProxyDataUrl','mcpServer/resource/read','mcpServer/tool/call','mcpServerStatus/list','toolVisibleToApp','ui/initialize','ui/notifications/initialized','MAX_SESSION_REQUESTS','MAX_INVENTORY_CACHE','resources/templates/list'])if(!mcpHost.includes(needle))failures.push(`MCP Apps Host contract missing: ${needle}`);
+for(const needle of ['sandboxProxyUrl','mcpServer/resource/read','mcpServer/tool/call','mcpServerStatus/list','toolVisibleToApp','ui/initialize','ui/notifications/initialized','MAX_SESSION_REQUESTS','MAX_INVENTORY_CACHE','resources/templates/list'])if(!mcpHost.includes(needle))failures.push(`MCP Apps Host contract missing: ${needle}`);
 for(const needle of ['2026-01-26','text/html;profile=mcp-app',"object-src 'none'",'connectDomains','frameDomains','worker-src'])if(!mcpCore.includes(needle))failures.push(`MCP Apps security contract missing: ${needle}`);
 for(const needle of ['data:text/html;base64','sandbox-proxy-ready','sandbox-resource-ready','allow-scripts allow-same-origin allow-forms','EXPECTED_HOST_ORIGIN','MAX_RESOURCE_MESSAGE'])if(!mcpProxy.includes(needle))failures.push(`MCP sandbox proxy contract missing: ${needle}`);
 if(/allow-top-navigation|allow-popups|allow-downloads/.test(mcpProxy))failures.push('MCP sandbox must not grant popup/top-navigation/download escape capabilities');
 const security=fs.readFileSync(path.join(root,'src/security.mjs'),'utf8');
-for(const needle of ['maxSessions = 256','maxKeys = 4096','frame-src data:',"object-src 'none'",'canonicalExactOrigin'])if(!security.includes(needle))failures.push(`bounded/auth/sandbox security missing: ${needle}`);
+for(const needle of ['maxSessions = 256','maxKeys = 4096',"frame-src 'self' data:","object-src 'none'",'canonicalExactOrigin'])if(!security.includes(needle))failures.push(`bounded/auth/sandbox security missing: ${needle}`);
 const schema=fs.readFileSync(path.join(root,'src/schema-registry.mjs'),'utf8');
 for(const needle of ['generate-json-schema','generate-ts','OFFICIAL_PROTOCOL_EXPORT_DRIFT','_cweb-schema-manifest.json','assertJsonWireCoveredByTypeScript'])if(!schema.includes(needle))failures.push(`dual official protocol contract missing: ${needle}`);
 const protocolSeal=fs.readFileSync(path.join(root,'scripts/protocol-seal.mjs'),'utf8');

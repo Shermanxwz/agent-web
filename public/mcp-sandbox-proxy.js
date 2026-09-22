@@ -1,6 +1,6 @@
 const PROXY_SOURCE = String.raw`<!doctype html>
-<html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'"></head>
-<body style="margin:0"><script>
+<html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'none'"><style>html,body{height:100%;margin:0;overflow:hidden}</style></head>
+<body><script>
 'use strict';
 const HOST = window.parent;
 let view = null;
@@ -85,7 +85,7 @@ window.addEventListener('message',(event)=>{
   }
 });
 HOST.postMessage({jsonrpc:'2.0',method:'ui/notifications/sandbox-proxy-ready',params:{}},EXPECTED_HOST_ORIGIN||'*');
-<\/script></body></html>`;
+</script></body></html>`;
 
 export function sandboxProxyDataUrl(expectedHostOrigin = '') {
   const bytes = new TextEncoder().encode(PROXY_SOURCE);
@@ -97,6 +97,13 @@ export function sandboxProxyDataUrl(expectedHostOrigin = '') {
   try { parsed = new URL(expectedHostOrigin); } catch { parsed = null; }
   if (!parsed || !['http:', 'https:'].includes(parsed.protocol) || parsed.origin !== expectedHostOrigin) throw new Error('Invalid MCP Apps host origin');
   return `${base}#${encodeURIComponent(parsed.origin)}`;
+}
+
+export function sandboxProxyUrl(expectedHostOrigin = '') {
+  let parsed;
+  try { parsed = new URL(expectedHostOrigin); } catch { parsed = null; }
+  if (!parsed || !['http:', 'https:'].includes(parsed.protocol) || parsed.origin !== expectedHostOrigin) throw new Error('Invalid MCP Apps host origin');
+  return `/mcp-sandbox-proxy.html#${encodeURIComponent(parsed.origin)}`;
 }
 
 export { PROXY_SOURCE };

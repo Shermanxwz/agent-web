@@ -234,6 +234,12 @@ test('full HTTP gateway admits only methods exported by official schema', async(
   const login=await fetch(`${url}/api/login`,{method:'POST',headers:{'content-type':'application/json',origin},body:JSON.stringify({token})});
   assert.equal(login.status,200,logs); const cookie=login.headers.get('set-cookie').split(';',1)[0];
   assert.equal((await fetch(`${url}/healthz`)).status,200); assert.equal((await fetch(`${url}/readyz`)).status,200);
+  for(const asset of ['app.js','worker-integration.js','plan-mode-state.js']){
+    const response=await fetch(`${url}/${asset}`,{headers:{cookie}});
+    assert.equal(response.status,200,asset);
+    assert.match(response.headers.get('content-type'),/javascript/);
+    assert.equal(await response.text(),fs.readFileSync(path.join(root,'public',asset),'utf8'));
+  }
   const meta=await (await fetch(`${url}/api/meta`,{headers:{cookie}})).json(); assert.match(meta.runtime.bootId,/^[0-9a-f-]{36}$/); assert.equal(typeof meta.runtime.startedAt,'number'); assert.deepEqual(meta.capabilities.optOutNotificationMethods,[]); assert.equal(meta.protocolSupport.serverNotificationFallback,'official-event-log');
   const methods=await (await fetch(`${url}/api/methods`,{headers:{cookie}})).json(); assert.deepEqual(methods.requests.map(x=>x.method),['initialize','thread/list']);
   assert.equal(methods.requests.find(x=>x.method==='initialize').managed,true);

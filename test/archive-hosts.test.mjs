@@ -37,11 +37,18 @@ test('MCP Apps stable profile, resource validation and CSP are fail closed', () 
 });
 
 test('MCP Apps proxy preserves the stable double-iframe isolation profile', () => {
+  const proxyHtml = fs.readFileSync(path.join(process.cwd(), 'public', 'mcp-sandbox-proxy.html'), 'utf8');
+  const proxyRuntime = fs.readFileSync(path.join(process.cwd(), 'public', 'mcp-sandbox-proxy-runtime.js'), 'utf8');
   assert.match(PROXY_SOURCE, /sandbox-proxy-ready/);
   assert.match(PROXY_SOURCE, /sandbox-resource-ready/);
+  assert.match(PROXY_SOURCE, /html,body\{height:100%;margin:0;overflow:hidden\}/);
+  assert.match(proxyHtml, /html,body\{height:100%;margin:0;overflow:hidden\}/);
+  assert.match(proxyRuntime, /document\.body\.style\.height = '100%'/);
   assert.match(PROXY_SOURCE, /allow-scripts allow-same-origin allow-forms/);
   assert.match(PROXY_SOURCE, /EXPECTED_HOST_ORIGIN/);
   assert.match(PROXY_SOURCE, /MAX_RESOURCE_MESSAGE/);
+  assert.match(PROXY_SOURCE, /<\/script><\/body><\/html>$/);
+  assert.doesNotMatch(PROXY_SOURCE, /<\\\/script>/);
   assert.doesNotMatch(PROXY_SOURCE, /allow-top-navigation|allow-popups|allow-downloads/);
 });
 
