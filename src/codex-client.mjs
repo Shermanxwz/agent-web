@@ -1,5 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { spawn } from 'node:child_process';
+import { closeSync, constants as fsConstants, createWriteStream, fstatSync, ftruncateSync, lstatSync, openSync } from 'node:fs';
+import path from 'node:path';
 
 export class CodexRpcError extends Error {
   constructor(message, rpc) {
@@ -22,12 +24,28 @@ export function sanitizedCodexEnv(source = process.env) {
   return Object.fromEntries(Object.entries(source).filter(([key]) => !key.startsWith('CWEB_')));
 }
 
+function assertNoSymlinkedPath(pathname) {
+  const absolute = path.resolve(pathname);
+  const parsed = path.parse(absolute);
+  let current = parsed.root;
+  for (const segment of absolute.slice(parsed.root.length).split(path.sep).filter(Boolean)) {
+    current = path.join(current, segment);
+    try {
+      if (lstatSync(current).isSymbolicLink()) throw new Error(`diagnostic path contains a symbolic link: ${current}`);
+    } catch (error) {
+      if (error?.code === 'ENOENT') break;
+      throw error;
+    }
+  }
+}
+
 export class CodexAppServer extends EventEmitter {
   constructor({
     codexBin = 'codex', cwd, transport = 'stdio', serverUrl = 'ws://127.0.0.1:43999',
     experimental = false, capabilities = {}, timeoutMs = 600_000,
     maxPending = 64, maxServerRequests = maxPending, maxStdinBufferBytes = 4 * 1024 * 1024,
-    maxLineBytes = 32 * 1024 * 1024,
+    maxLineBytes = 32 * 1024 * 1024, env = null, launch = null, stderrPath = '', stderrMaxBytes = 2 * 1024 * 1024,
+    closeGraceMs = 4_000,
   }) {
     super();
     this.codexBin = codexBin;
@@ -41,6 +59,18 @@ export class CodexAppServer extends EventEmitter {
     this.maxServerRequests = maxServerRequests;
     this.maxStdinBufferBytes = maxStdinBufferBytes;
     this.maxLineBytes = maxLineBytes;
+    // `launch` is an optional process specification used by isolated
+    // runtimes (for example bubblewrap).  The default remains the historic
+    // direct `codex app-server --listen stdio://` launch.
+    this.environment = env && typeof env === 'object' ? sanitizedCodexEnv(env) : null;
+    this.launch = launch;
+    this.stderrPath = typeof stderrPath === 'string' ? stderrPath : '';
+    this.stderrMaxBytes = Number.isFinite(stderrMaxBytes) && stderrMaxBytes > 0 ? Math.floor(stderrMaxBytes) : 2 * 1024 * 1024;
+    this.closeGraceMs = Number.isFinite(closeGraceMs) && closeGraceMs >= 0 ? Math.floor(closeGraceMs) : 4_000;
+    this.stderrBytes = 0;
+    this.stderrStream = null;
+    this.stderrClosePromise = Promise.resolve();
+    this.closePromise = null;
     this.nextId = 1;
     this.pending = new Map();
     this.serverRequests = new Map();
@@ -88,13 +118,50 @@ export class CodexAppServer extends EventEmitter {
 
   async #startProcess() {
     const generation = ++this.generation;
-    const child = spawn(this.codexBin, ['app-server', '--listen', 'stdio://'], {
-      cwd: this.cwd,
-      stdio: ['pipe', 'pipe', 'pipe'],
-      env: sanitizedCodexEnv(),
-    });
+    let child;
+    if (!this.launch) {
+      child = spawn(this.codexBin, ['app-server', '--listen', 'stdio://'], {
+        cwd: this.cwd,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: this.environment || sanitizedCodexEnv(),
+      });
+    } else {
+      const launch = typeof this.launch === 'function'
+        ? await this.launch({ codexBin: this.codexBin, cwd: this.cwd, env: this.environment || sanitizedCodexEnv() })
+        : this.launch;
+      const command = launch.command || launch.file || this.codexBin;
+      const args = Array.isArray(launch.args) ? launch.args : ['app-server', '--listen', 'stdio://'];
+      const spawnOptions = launch.spawnOptions && typeof launch.spawnOptions === 'object' ? { ...launch.spawnOptions } : {};
+      delete spawnOptions.cwd;
+      delete spawnOptions.env;
+      delete spawnOptions.stdio;
+      child = spawn(command, args, {
+        ...spawnOptions,
+        cwd: launch.cwd || this.cwd,
+        stdio: ['pipe', 'pipe', 'pipe'],
+        env: sanitizedCodexEnv(launch.env || this.environment || sanitizedCodexEnv()),
+      });
+    }
     this.child = child;
     this.stdoutBuffer = Buffer.alloc(0);
+    if (this.stderrPath) {
+      let fd = null;
+      try {
+        assertNoSymlinkedPath(this.stderrPath);
+        fd = openSync(this.stderrPath, fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_APPEND | fsConstants.O_NOFOLLOW, 0o600);
+        const existing = fstatSync(fd);
+        if (existing.size >= this.stderrMaxBytes) ftruncateSync(fd, 0);
+        this.stderrStream = createWriteStream(null, { fd, autoClose: true });
+        this.stderrClosePromise = new Promise((resolve) => this.stderrStream.once('close', resolve));
+        this.stderrBytes = 0;
+        this.stderrStream.on('error', () => { /* diagnostics must not break RPC transport */ });
+      } catch {
+        if (fd !== null) {
+          try { closeSync(fd); } catch { /* diagnostics */ }
+        }
+        this.stderrStream = null;
+      }
+    }
 
     const failTransport = (error) => {
       if (this.child !== child || generation !== this.generation) return;
@@ -102,7 +169,21 @@ export class CodexAppServer extends EventEmitter {
       this.emit('transportError', { error, generation });
     };
     child.stdout.on('data', (chunk) => this.#onStdoutChunk(child, generation, chunk));
-    child.stderr.on('data', (chunk) => { if (this.child === child) this.emit('stderr', chunk.toString()); });
+    child.stderr.on('data', (chunk) => {
+      if (this.child !== child) return;
+      if (this.stderrStream?.writable) {
+        try {
+          const bytes = Buffer.from(chunk);
+          const remaining = this.stderrMaxBytes - this.stderrBytes;
+          if (remaining > 0) {
+            const bounded = bytes.length > remaining ? bytes.subarray(0, remaining) : bytes;
+            this.stderrStream.write(bounded);
+            this.stderrBytes += bounded.length;
+          }
+        } catch { /* closing diagnostics */ }
+      }
+      this.emit('stderr', chunk.toString());
+    });
     child.stdin.on('error', failTransport);
     child.once('error', failTransport);
     child.once('exit', (code, signal) => this.#onExit(child, generation, code, signal));
@@ -447,6 +528,7 @@ export class CodexAppServer extends EventEmitter {
       pendingMethods,
     };
     this.child = null;
+    this.#closeStderr();
     this.ready = null;
     this.initializeResult = null;
     this.stdoutBuffer = Buffer.alloc(0);
@@ -495,12 +577,40 @@ export class CodexAppServer extends EventEmitter {
       try { socket.close(1000, 'gateway shutdown'); } catch { /* ignore */ }
     }
     const child = this.child;
-    this.child = null;
-    if (child && child.exitCode === null && !child.killed) {
-      child.kill('SIGTERM');
-      const force = setTimeout(() => { if (child.exitCode === null) child.kill('SIGKILL'); }, 4_000);
-      force.unref();
-      child.once('exit', () => clearTimeout(force));
+    if (!child || child.exitCode !== null) {
+      this.closePromise = this.#closeStderr();
+      return;
     }
+    this.closePromise = new Promise((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(force);
+        Promise.resolve(this.stderrClosePromise).then(resolve, resolve);
+      };
+      const force = setTimeout(() => {
+        if (child.exitCode === null && child.signalCode === null) {
+          try { child.kill('SIGKILL'); } catch { /* process already gone */ }
+        }
+      }, this.closeGraceMs);
+      force.unref();
+      child.once('exit', finish);
+      child.once('error', finish);
+      try { child.kill('SIGTERM'); } catch { finish(); }
+    });
+  }
+
+  async closeAsync() {
+    if (!this.closed) this.close();
+    await (this.closePromise || Promise.resolve());
+  }
+
+  #closeStderr() {
+    const stream = this.stderrStream;
+    this.stderrStream = null;
+    if (!stream) return this.stderrClosePromise;
+    try { stream.end(); } catch { /* diagnostics */ }
+    return this.stderrClosePromise;
   }
 }

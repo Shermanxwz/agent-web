@@ -1,5 +1,7 @@
 # Official Codex App Server Web
 
+Project collections provide a collection → project → official conversation sidebar, configurable storage roots, shared base tools, scoped development state, usage, archive/restore and confirmed deletion. Collection and project settings include manually maintained custom instructions and memory, applied to the next official turn. Linux `bubblewrap` is required for the managed runtime; no VM or runtime npm dependency is added. See [Project collections](docs/PROJECT_COLLECTIONS.md) for lifecycle boundaries and real-runtime acceptance checks.
+
 [简体中文](README.zh-CN.md)
 
 A self-hosted Web host for the **official OpenAI Codex App Server protocol**. The browser never replaces the Codex runtime: the gateway launches the official `codex app-server`, derives the wire contract from that binary, and presents native Thread/Turn/Item UX plus a schema-driven surface for the remaining official methods.

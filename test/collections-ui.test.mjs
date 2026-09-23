@@ -1,0 +1,246 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  buildCollectionScopeUrl,
+  clearCollectionBrowserKeys,
+  collectionStoragePrefix,
+  formatCollectionBytes,
+  normalizeCollectionName,
+  readCollectionScope,
+  CollectionsController,
+  initCollectionsUI,
+} from '../public/collections.js';
+
+class FakeElement {
+  constructor(tagName) {
+    this.tagName=String(tagName||'div').toUpperCase();
+    this.children=[];
+    this.parentNode=null;
+    this.className='';
+    this.textContent='';
+    this.dataset={};
+    this.attributes={};
+    this.listeners=new Map();
+    this.disabled=false;
+    this.style={};
+  }
+  append(...nodes) { for(const node of nodes.filter(Boolean)){ if(node.parentNode)node.parentNode.removeChild(node); node.parentNode=this; this.children.push(node); } }
+  appendChild(node) { this.append(node); return node; }
+  replaceChildren(...nodes) { for(const child of this.children)child.parentNode=null; this.children=[]; this.append(...nodes); }
+  removeChild(node) { const index=this.children.indexOf(node); if(index>=0){this.children.splice(index,1);node.parentNode=null;} return node; }
+  remove() { this.parentNode?.removeChild(this); }
+  setAttribute(name,value) { this.attributes[name]=String(value); if(name==='id')this.id=String(value); }
+  addEventListener(type,handler) { this.listeners.set(type,handler); }
+  click() { if(!this.disabled)this.listeners.get('click')?.({stopPropagation(){}}); }
+  focus() { this.focused=true; }
+  get lastElementChild() { return this.children.at(-1)||null; }
+}
+
+function installBrowser(search='') {
+  const previous={window:globalThis.window,document:globalThis.document,requestAnimationFrame:globalThis.requestAnimationFrame};
+  const listeners=new Map(),root=new FakeElement('section'),body=new FakeElement('body');
+  const location={href:`https://example.test/${search}`,search,assign(value){this.assigned=String(value)},reload(){this.reloaded=true}};
+  const window={location,addEventListener(type,handler){listeners.set(type,handler)},listeners};
+  const document={documentElement:{lang:'zh-CN'},body,createElement(tag){return new FakeElement(tag)},getElementById(){return null}};
+  globalThis.window=window;globalThis.document=document;globalThis.requestAnimationFrame=callback=>callback();
+  return {root,window,restore(){if(previous.window===undefined)delete globalThis.window;else globalThis.window=previous.window;if(previous.document===undefined)delete globalThis.document;else globalThis.document=previous.document;if(previous.requestAnimationFrame===undefined)delete globalThis.requestAnimationFrame;else globalThis.requestAnimationFrame=previous.requestAnimationFrame;}};
+}
+
+function response(body,ok=true,status=ok?200:401) { return {ok,status,json:async()=>body}; }
+function settle() { return new Promise(resolve=>setImmediate(resolve)); }
+function allNodes(node) { return [node,...node.children.flatMap(allNodes)]; }
+
+test('collection URL scope preserves unrelated query state', () => {
+  const value=buildCollectionScopeUrl('https://example.test/?lang=zh#workspace','col-1','proj-2');
+  assert.equal(value,'https://example.test/?lang=zh&collection=col-1&project=proj-2#workspace');
+  assert.deepEqual(readCollectionScope('?lang=zh&collection=col-1&project=proj-2'),{collection:'col-1',project:'proj-2'});
+});
+
+test('clearing collection scope removes only managed query keys', () => {
+  assert.equal(buildCollectionScopeUrl('https://example.test/?collection=old&project=p&x=1','', ''),'https://example.test/?x=1');
+});
+
+test('collection names and usage display are bounded and human readable', () => {
+  assert.equal(normalizeCollectionName('  a   project  '),'a project');
+  assert.equal(formatCollectionBytes(0),'0 B');
+  assert.equal(formatCollectionBytes(1024*1024),'1.00 MB');
+  assert.equal(formatCollectionBytes(-1),'—');
+});
+
+test('collection browser cleanup is scoped to the deleted collection', () => {
+  const values=new Map([
+    [`${collectionStoragePrefix('one')}cweb_last_thread`,'x'],
+    [`${collectionStoragePrefix('two')}cweb_last_thread`,'y'],
+    ['cweb_lang','zh'],
+  ]);
+  const storage={get length(){return values.size;},key(index){return [...values.keys()][index]??null;},removeItem(key){values.delete(key);}};
+  assert.equal(clearCollectionBrowserKeys(storage,'one'),1);
+  assert.deepEqual([...values.keys()],[`${collectionStoragePrefix('two')}cweb_last_thread`,'cweb_lang']);
+});
+
+test('collection inventory retries after auth and reloads on app-ready', async () => {
+  const browser=installBrowser('?collection=col-1&project=proj-1');
+  let calls=0;
+  const fetchImpl=async()=>{calls+=1;return calls===1?response({error:'AUTH_REQUIRED'},false,401):response({root:'/srv/collections',collections:[{id:'col-1',name:'Demo',status:'active',projects:[]}],capabilities:{supported:true}})};
+  try {
+    const controller=initCollectionsUI({root:browser.root,fetchImpl,bridge:{setCollectionContext(){}}});
+    await settle();
+    assert.equal(calls,1);
+    assert.equal(controller.error.status,401);
+    browser.window.listeners.get('cweb:app-ready')();
+    await settle();
+    assert.equal(calls,2);
+    assert.equal(controller.data.collections[0].id,'col-1');
+    assert.equal(controller.error,null);
+  } finally { browser.restore(); }
+});
+
+test('usage always measures again instead of returning a stale cache entry', async () => {
+  const browser=installBrowser();
+  let calls=0;
+  const fetchImpl=async()=>{calls+=1;return response({bytes:calls*10,files:calls})};
+  try {
+    const controller=new CollectionsController({root:browser.root,fetchImpl});
+    controller.render=()=>{};
+    const collection={id:'col-1',name:'Demo'};
+    assert.deepEqual(await controller.usage(collection),{bytes:10,files:1});
+    assert.deepEqual(await controller.usage(collection),{bytes:20,files:2});
+    assert.equal(calls,2);
+    assert.deepEqual(controller.usageCache.get('col-1'),{bytes:20,files:2});
+  } finally { browser.restore(); }
+});
+
+test('deleting collections remain retryable when the backend is no longer busy', () => {
+  const browser=installBrowser();
+  try {
+    const controller=new CollectionsController({root:browser.root,fetchImpl:async()=>response({})});
+    controller.data={root:'',capabilities:{supported:true},collections:[{id:'col-1',name:'Demo',status:'deleting',busy:false,projects:[]}]};
+    controller.render();
+    let deleteButton=allNodes(browser.root).find(node=>node.tagName==='BUTTON'&&node.textContent==='继续删除');
+    assert.ok(deleteButton);
+    assert.equal(deleteButton.disabled,false);
+    controller.data.collections[0].busy=true;
+    controller.render();
+    deleteButton=allNodes(browser.root).find(node=>node.tagName==='BUTTON'&&node.textContent==='继续删除');
+    assert.equal(deleteButton.disabled,true);
+  } finally { browser.restore(); }
+});
+
+test('collection dialogs include actions and close by removing their overlay', () => {
+  const browser=installBrowser();
+  try {
+    const controller=new CollectionsController({root:browser.root,fetchImpl:async()=>response({})});
+    controller.openNameDialog({mode:'create'});
+    const nameOverlay=controller.dialog.overlay,nameForm=controller.dialog.form,nameActions=nameForm.children.find(node=>node.className==='modal-actions');
+    assert.ok(nameActions);
+    assert.deepEqual(nameActions.children.map(node=>node.textContent),['取消','创建']);
+    assert.doesNotThrow(()=>controller.closeDialog());
+    assert.equal(nameOverlay.parentNode,null);
+    controller.openRootDialog();
+    const rootActions=controller.dialog.form.children.find(node=>node.className==='modal-actions');
+    assert.ok(rootActions);
+    assert.deepEqual(rootActions.children.map(node=>node.textContent),['取消','保存']);
+    assert.doesNotThrow(()=>controller.closeDialog());
+  } finally { browser.restore(); }
+});
+
+test('memory editor loads on demand, clears only the draft, and saves its revision', async () => {
+  const browser=installBrowser('?collection=col-1&project=proj-1'),calls=[];
+  let resolvePatch;
+  const fetchImpl=async(path,options={})=>{
+    calls.push({path,options});
+    if(options.method==='PATCH')return new Promise(resolve=>{resolvePatch=()=>resolve(response({instructions:JSON.parse(options.body).instructions,revision:8,maxChars:8000}))});
+    return response({instructions:'Project background',revision:7,updatedAt:'now',maxChars:8000});
+  };
+  try {
+    const controller=new CollectionsController({root:browser.root,fetchImpl}),collection={id:'col-1',name:'Demo',status:'active'},project={id:'proj-1',name:'Web'};
+    controller.openMemoryDialog({collection,project});
+    assert.equal(calls.length,1);
+    assert.equal(calls[0].path,'/api/collections/col-1/projects/proj-1/memory');
+    await settle();
+    const textarea=allNodes(browser.window.document?.body||globalThis.document.body).find(node=>node.tagName==='TEXTAREA');
+    assert.equal(textarea.value,'Project background');
+    assert.equal(textarea.maxLength,8000);
+    assert.match(allNodes(globalThis.document.body).find(node=>node.className==='collection-memory-counter').textContent,/18 \/ 8000/);
+    const clear=allNodes(globalThis.document.body).find(node=>node.tagName==='BUTTON'&&node.textContent==='清空草稿');
+    clear.click();
+    assert.equal(textarea.value,'');
+    assert.equal(calls.length,1);
+    textarea.value='new project rules';
+    textarea.listeners.get('input')?.();
+    const save=allNodes(globalThis.document.body).find(node=>node.tagName==='BUTTON'&&node.textContent==='保存');
+    save.click();
+    await settle();
+    assert.equal(textarea.readOnly,true);
+    resolvePatch();
+    await settle();
+    assert.equal(calls.length,2);
+    assert.deepEqual(JSON.parse(calls[1].options.body),{instructions:'new project rules',revision:7});
+    assert.match(allNodes(globalThis.document.body).find(node=>node.tagName==='P'&&node.className.startsWith('collection-memory-status')).textContent,/已保存/);
+  } finally { browser.restore(); }
+});
+
+test('memory revision conflict preserves the draft and only the documented conflict code disables save', async () => {
+  const browser=installBrowser('?collection=col-1');
+  let patchCount=0;
+  const fetchImpl=async(path,options={})=>{
+    if(options.method==='PATCH'){
+      patchCount+=1;
+      return response(patchCount===1?{error:'MEMORY_REVISION_CONFLICT',message:'Memory changed'}:{error:'MEMORY_BUSY',message:'Memory is busy'},false,409);
+    }
+    return response({instructions:'Collection background',revision:3,maxChars:8000});
+  };
+  try {
+    const controller=new CollectionsController({root:browser.root,fetchImpl}),collection={id:'col-1',name:'Demo',status:'active'};
+    controller.openMemoryDialog({collection});
+    await settle();
+    const textarea=allNodes(globalThis.document.body).find(node=>node.tagName==='TEXTAREA');textarea.value='keep this draft';
+    const save=allNodes(globalThis.document.body).find(node=>node.tagName==='BUTTON'&&node.textContent==='保存');
+    save.click();
+    await settle();
+    assert.equal(textarea.value,'keep this draft');
+    assert.equal(save.disabled,true);
+    assert.match(allNodes(globalThis.document.body).find(node=>node.tagName==='P'&&node.className.startsWith('collection-memory-status')).textContent,/当前编辑内容已保留/);
+    controller.closeDialog();
+    controller.openMemoryDialog({collection});
+    await settle();
+    const secondTextarea=allNodes(globalThis.document.body).find(node=>node.tagName==='TEXTAREA');secondTextarea.value='retry draft';
+    const secondSave=allNodes(globalThis.document.body).find(node=>node.tagName==='BUTTON'&&node.textContent==='保存');
+    secondSave.click();
+    await settle();
+    assert.equal(secondTextarea.value,'retry draft');
+    assert.match(allNodes(globalThis.document.body).find(node=>node.tagName==='P'&&node.className.startsWith('collection-memory-status')).textContent,/Memory is busy/);
+    assert.equal(secondSave.disabled,false);
+  } finally { browser.restore(); }
+});
+
+test('archived memory can be viewed but cannot be edited or saved', async () => {
+  const browser=installBrowser('?collection=col-1');
+  const fetchImpl=async()=>response({instructions:'Archive notes',revision:1,maxChars:8000});
+  try {
+    const controller=new CollectionsController({root:browser.root,fetchImpl});
+    controller.openMemoryDialog({collection:{id:'col-1',name:'Demo',status:'archived'}});
+    await settle();
+    const textarea=allNodes(globalThis.document.body).find(node=>node.tagName==='TEXTAREA'),save=allNodes(globalThis.document.body).find(node=>node.tagName==='BUTTON'&&node.textContent==='保存');
+    assert.equal(textarea.readOnly,true);
+    assert.equal(save.disabled,true);
+    assert.equal(textarea.value,'Archive notes');
+  } finally { browser.restore(); }
+});
+
+test('project memory settings has its own action and does not select the project', async () => {
+  const browser=installBrowser('?collection=col-1');
+  const fetchImpl=async()=>response({instructions:'',revision:1,maxChars:8000});
+  try {
+    const controller=new CollectionsController({root:browser.root,fetchImpl});
+    controller.expanded.add('col-1');
+    controller.data={root:'',capabilities:{supported:true},collections:[{id:'col-1',name:'Demo',status:'active',projects:[{id:'proj-1',name:'Web',path:'/srv/demo/web'}]}]};
+    controller.render();
+    const settings=allNodes(browser.root).find(node=>node.className==='collection-project-settings');
+    assert.ok(settings);
+    settings.click();
+    assert.equal(browser.window.location.assigned,undefined);
+    await settle();
+    assert.equal(allNodes(globalThis.document.body).find(node=>node.tagName==='TEXTAREA').value,'');
+  } finally { browser.restore(); }
+});

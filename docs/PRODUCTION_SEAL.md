@@ -59,4 +59,6 @@ Handlers use absolute executable/cwd paths, `shell:false`, stdin JSON, minimal e
 
 ## Deployment
 
+Managed project collections additionally require a working Linux bubblewrap namespace and the lifecycle checks documented in [Project collections](PROJECT_COLLECTIONS.md). Their acceptance report must identify the actual installed official runtime and distinguish protocol-only checks from a real model development turn. The collection test verifies project creation, scoped events/history, file writes, archive/restore, gateway restart and confirmed deletion; it does not claim that external deployments or cloud-service writes can be rolled back. A complete source release still requires a regenerated source manifest and all existing protocol and regression checks.
+
 Use the supplied systemd user-service installer or equivalent supervision. For remote access, terminate HTTPS/authentication on a trusted reverse proxy or use a private tunnel; do not expose an unauthenticated raw port.

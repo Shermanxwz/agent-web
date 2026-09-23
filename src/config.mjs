@@ -44,6 +44,8 @@ export const config = Object.freeze({
   workspace: path.resolve(process.env.CWEB_WORKSPACE || process.cwd()),
   stateDir: path.resolve(process.env.CWEB_STATE_DIR || path.join(stateHome, 'codex-app-server-web')),
   configDir: path.resolve(process.env.CWEB_CONFIG_DIR || path.join(configHome, 'codex-app-server-web')),
+  collectionRoot: path.resolve(process.env.CWEB_COLLECTION_ROOT || path.join(home, 'CodexProjects')),
+  collectionMaxActive: integer('CWEB_COLLECTION_MAX_ACTIVE', 3, 1, 32),
   requireAuth: bool('CWEB_REQUIRE_AUTH', true),
   // Negotiate experimental pagination when the installed runtime exports it.
   // The browser checks the actual schema and falls back to stable reads if

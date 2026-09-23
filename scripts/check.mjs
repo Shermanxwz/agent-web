@@ -9,10 +9,10 @@ const textExt = new Set(['.mjs','.js','.json','.md','.html','.css','.sh','.servi
 const files=[];
 function walk(dir){for(const ent of fs.readdirSync(dir,{withFileTypes:true})){if(skip.has(ent.name))continue;const full=path.join(dir,ent.name);if(ent.isDirectory())walk(full);else if(textExt.has(path.extname(ent.name))||['LICENSE','.gitignore'].includes(ent.name))files.push(full);}}
 walk(root);
-const docAllow=['README.md','README.zh-CN.md','SECURITY.md','ARCHITECTURE.md','PRODUCTION_SEAL.md','ARCHIVE_CONTRACT.md','PROTOCOL_PARITY.md','UPSTREAM_VALIDATION.md','HOSTS.md','check.mjs'];
+const docAllow=['README.md','README.zh-CN.md','SECURITY.md','ARCHITECTURE.md','PRODUCTION_SEAL.md','ARCHIVE_CONTRACT.md','PROTOCOL_PARITY.md','UPSTREAM_VALIDATION.md','HOSTS.md','PROJECT_COLLECTIONS.md','check.mjs'];
 const rules=[
- {name:'no direct auth.json access',re:/\bauth\.json\b/i,allow:docAllow},
- {name:'no direct config.toml mutation',re:/\bconfig\.toml\b/i,allow:docAllow},
+ {name:'no direct auth.json access',re:/\bauth\.json\b/i,allow:[...docAllow,'src/collection-runtime.mjs','test/collection-runtime.test.mjs','scripts/collections-smoke.mjs']},
+ {name:'no direct config.toml mutation',re:/\bconfig\.toml\b/i,allow:[...docAllow,'src/collection-runtime.mjs','test/collection-runtime.test.mjs','scripts/collections-smoke.mjs']},
  {name:'no Codex install/upgrade in product',re:/(npm\s+install\s+-g\s+@openai\/codex|codex\s+(upgrade|update)|installCodex|upgradeCodex)/i,allow:[...docAllow,'ci.yml']},
  {name:'no process-wide Codex kill',re:/(pkill|killall)[^\n]*codex/i,allow:[...docAllow,'non-interference.test.mjs']},
  {name:'no private ChatGPT backend',re:/chatgpt\.com\/backend-api/i,allow:['check.mjs']},
@@ -30,6 +30,7 @@ for(const file of files.filter(file=>file.startsWith(path.join(root,'public')+pa
 }
 for(const file of files){const rel=path.relative(root,file),text=fs.readFileSync(file,'utf8');for(const rule of rules){if(rule.allow.some(x=>rel.endsWith(x)))continue;if(rule.re.test(text))failures.push(`${rule.name}: ${rel}`);}}
 const required=[
+ 'src/collection-store.mjs','src/collection-runtime.mjs','src/collection-host.mjs','public/collections.js','public/collections.css','docs/PROJECT_COLLECTIONS.md','scripts/collections-smoke.mjs',
  'src/schema-registry.mjs','src/codex-client.mjs','src/server.mjs','src/attachment-maintenance.mjs','src/dynamic-tool-host.mjs','scripts/official-interface-audit.mjs','scripts/runtime-smoke.mjs','scripts/gateway-smoke.mjs','scripts/proxy-env.mjs',
  'public/index.html','public/app.js','public/worker-integration.js','public/plan-mode-state.js','public/history-compat.js','public/official-events.js','public/protocol-support.js','public/mcp-app-core.js','public/mcp-app-host.js','public/mcp-sandbox-proxy.js','public/mcp-app.css',
  'README.md','README.zh-CN.md','SECURITY.md','ARCHITECTURE.md','docs/PRODUCTION_SEAL.md','docs/ARCHIVE_CONTRACT.md','docs/PROTOCOL_PARITY.md','docs/UPSTREAM_VALIDATION.md','docs/HOSTS.md','scripts/plan-mode-smoke.mjs',
@@ -50,6 +51,11 @@ if(fs.existsSync(path.join(root,'test','local-browser-mcp.test.mjs')))failures.p
 for(const script of ['test','check','audit:official','smoke:runtime','smoke:gateway','smoke:plan-mode','seal','seal:core','seal:protocol','manifest:verify'])if(!pkg.scripts?.[script])failures.push(`package script missing: ${script}`);
 const server=fs.readFileSync(path.join(root,'src/server.mjs'),'utf8');
 for(const needle of ["'METHOD_NOT_IN_OFFICIAL_SCHEMA'","'NOTIFICATION_NOT_IN_OFFICIAL_SCHEMA'","'INVALID_PARAMS_OBJECT'","'INVALID_JSON_OBJECT'","'INVALID_METHOD'","'INVALID_RESPONSE_ERROR'",'jsonObjectBody','methodEnvelope','registry.getServerRequest','registry.getServerNotification','INITIALIZE_IS_MANAGED_BY_GATEWAY','scheduleCodexRestart','CWEB_PUBLIC_ORIGIN','server.headersTimeout','server.requestTimeout',"message.method === 'currentTime/read'",'dynamicToolHost.canHandle','MCP_APPS_EXTENSION','MCP_APPS_MIME','mcpAppsDoubleIframeSandbox: true','properties?.dynamicTools',"eventFrame('heartbeat'",'SSE_FRAME_SAFETY_MARGIN','sseEventMaxBytes','bytes > config.sseMaxBufferBytes','AUTONOMOUS_MODE_UNSUPPORTED','autonomousExecutionEnabled','danger-full-access','EXPERIMENTAL_ONLY_CLIENT_REQUESTS','EXPERIMENTAL_METHOD_DISABLED',"'plugin/list'","'plugin/read'","'plugin/install'","'plugin/uninstall'",'uploadAttachment','/api/attachments','fs/createDirectory','ATTACHMENT_RETENTION_DAYS','pruneTrackedAttachmentArtifacts'])if(!server.includes(needle))failures.push(`server contract missing: ${needle}`);
+const collectionRuntime=fs.readFileSync(path.join(root,'src/collection-runtime.mjs'),'utf8');
+for(const needle of ['--ro-bind','--unshare-pid','--die-with-parent','--cap-drop','sqlite_home','log_dir','CODEX_HOME','CODEX_SQLITE_HOME','NPM_CONFIG_CACHE','PIP_CACHE_DIR','COLLECTION_ISOLATION_UNAVAILABLE'])if(!collectionRuntime.includes(needle))failures.push(`collection runtime boundary missing: ${needle}`);
+if(/\b(?:copyFile|cp|readFile)(?:Sync)?\s*\(/.test(collectionRuntime))failures.push('collection runtime must mount shared configuration read-only, never read/copy its contents');
+const collectionHost=fs.readFileSync(path.join(root,'src/collection-host.mjs'),'utf8');
+for(const needle of ['AsyncLocalStorage','beginDelete','finishDelete','closeAsync','lease.done','COLLECTION_BUSY'])if(!collectionHost.includes(needle))failures.push(`collection lifecycle boundary missing: ${needle}`);
 const client=fs.readFileSync(path.join(root,'src/codex-client.mjs'),'utf8');
 for(const needle of ['stdio://','sanitizedCodexEnv()','maxPending','maxServerRequests','maxStdinBufferBytes','maxLineBytes','serverRequestsCleared','CODEX_RPC_ABORTED','signal.addEventListener'])if(!client.includes(needle))failures.push(`Codex client hardening missing: ${needle}`);
 if(/env:\s*\{\s*\.\.\.process\.env\s*\}/.test(client))failures.push('Codex child must not inherit raw Web process environment');

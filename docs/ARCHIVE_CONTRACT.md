@@ -49,7 +49,7 @@ MCP Apps and Dynamic Tools are client-host responsibilities delegated by officia
 
 ## Non-interference rule
 
-The repository does not directly own Codex credentials/config/session files, install or upgrade Codex, call private ChatGPT backend endpoints, or kill unrelated Codex processes.
+The ordinary workspace does not directly own Codex credentials/config/session files. Managed project collections explicitly own their separate official state directory and remove it only after stopping the collection runtime. Shared official credentials/configuration are mounted read-only, never parsed or copied by the gateway. Neither mode installs or upgrades Codex, calls private ChatGPT backend endpoints, or kills unrelated Codex processes. See [Project collections](PROJECT_COLLECTIONS.md) for the opt-in storage and process lifecycle.
 
 ## Verification limitation
 

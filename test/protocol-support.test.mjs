@@ -382,7 +382,8 @@ test('runtime server advertises the implemented MCP Apps profile and gates Dynam
   assert.match(server, /return existing\.promise/);
   assert.match(server, /OFFICIAL_PLAN_REPLAY_TTL_MS/);
   assert.match(server, /activeOfficialPlanNotifications/);
-  assert.match(server, /activePlans: activeOfficialPlanNotifications\(\)/);
+  assert.match(server, /const activePlans = activeOfficialPlanNotifications\(\)/);
+  assert.match(server, /activePlans, codexReady:/);
   assert.match(server, /mcpAppsDoubleIframeSandbox:\s*true/);
   assert.match(server, /CWEB_DYNAMIC_TOOLS_FILE requires CWEB_EXPERIMENTAL=1/);
   assert.match(server, /AUTONOMOUS_MODE_UNSUPPORTED/);

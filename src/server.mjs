@@ -4,7 +4,10 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
-import { config } from './config.mjs';
+import { config as hostConfig } from './config.mjs';
+import { CollectionHost, collectionContext, runtimeState, scopedConfig, scopeError } from './collection-host.mjs';
+import { applyCollectionMemory } from './collection-memory.mjs';
+const config = scopedConfig(hostConfig);
 import {
   ATTACHMENT_DIRECTORY,
   ATTACHMENT_RETENTION_DAYS,
@@ -181,13 +184,25 @@ const clientCapabilities = {
   ...(config.notificationOptOut.length ? { optOutNotificationMethods: config.notificationOptOut } : {}),
 };
 
-const codex = new CodexAppServer({
+const codexOptions = {
   codexBin: config.codexBin, cwd: config.workspace, experimental: config.experimental,
   transport: config.codexTransport, serverUrl: config.codexServerUrl,
   capabilities: clientCapabilities, timeoutMs: config.rpcTimeoutMs, maxPending: config.maxPendingRpc,
   maxServerRequests: config.maxPendingRpc, maxStdinBufferBytes: config.maxStdinBufferBytes,
   maxLineBytes: config.maxJsonlLineBytes,
-});
+};
+const defaultCodex = new CodexAppServer(codexOptions);
+const defaultScope = { client: defaultCodex, state: runtimeState() };
+const scopeState = () => (collectionContext.getStore() || defaultScope).state;
+const codex = new Proxy({}, { get(_target, key) {
+  const client = collectionContext.getStore()?.client || defaultCodex;
+  const value = client[key];
+  return typeof value === 'function' ? value.bind(client) : value;
+} });
+const scopedMap = (key) => new Proxy({}, { get(_target, property) {
+  const map = scopeState()[key];
+  return typeof map[property] === 'function' ? map[property].bind(map) : map[property];
+} });
 
 // Sign the browser session with the private CWEB_TOKEN so a normal service
 // restart does not invalidate the page's SSE cookie. The token never enters
@@ -212,7 +227,7 @@ const sseEventMaxBytes = Math.max(1024, Math.min(
   config.eventMaxBytes,
   config.sseMaxBufferBytes - SSE_FRAME_SAFETY_MARGIN,
 ));
-const turnStartDedupe = new Map();
+const turnStartDedupe = scopedMap('dedupe');
 // `turn/plan/updated` is an event snapshot, not a persisted Turn item. Keep
 // only the currently active snapshots so a fresh Web tab can reconstruct the
 // official plan after an SSE reconnect without replaying arbitrary history.
@@ -220,13 +235,10 @@ const OFFICIAL_PLAN_REPLAY_TTL_MS = 2 * 60 * 60 * 1000;
 const OFFICIAL_PLAN_REPLAY_MAX = 256;
 const OFFICIAL_PLAN_REPLAY_BYTES = 512 * 1024;
 const OFFICIAL_PLAN_TERMINAL_METHODS = new Set(['turn/completed', 'turn/failed', 'turn/error', 'turn/interrupted', 'turn/aborted', 'turn/cancelled', 'turn/canceled', 'turn/stopped']);
-const activeOfficialPlans = new Map();
-let fatalCodexError = null;
-let restartTimer = null;
-let restartAttempt = 0;
+const activeOfficialPlans = scopedMap('plans');
 let eventSequence = 0;
-const runtimeBootId = randomUUID();
-const runtimeStartedAt = Date.now();
+const runtimeBootId = defaultScope.state.bootId;
+const runtimeStartedAt = defaultScope.state.startedAt;
 const MACHINE_ONLY_SERVER_REQUESTS = new Set(PLATFORM_ONLY_SERVER_REQUESTS);
 
 function turnStartDedupeKey(method, params) {
@@ -398,6 +410,130 @@ function eventFrame(type, payload) {
   return { event: compact, frame: `id: ${compact.sequence}\ndata: ${JSON.stringify(compact)}\n\n` };
 }
 
+// A collection runtime is shared by every project in that collection.  The
+// official child therefore emits one event stream for all projects, while an
+// SSE connection represents one project.  Keep runtime lifecycle signals
+// visible to the whole collection, but require an attributable thread for
+// protocol data.  An event without a known owner is deliberately dropped from
+// collection pages; forwarding it would be a cross-project data leak.
+const COLLECTION_RUNTIME_EVENTS = new Set([
+  'codexReady', 'codexExit', 'codexError', 'codexRestartFailed',
+  'collectionStopped', 'webRestarting', 'heartbeat',
+]);
+const COLLECTION_THREAD_EVENTS = new Set([
+  'notification', 'serverRequest', 'serverRequestUnsupported',
+  'serverRequestRejected', 'serverRequestHostError', 'serverRequestAutoHandled',
+  'protocolMismatch',
+]);
+const COLLECTION_GLOBAL_NOTIFICATIONS = new Set(['account/updated', 'account/rateLimits/updated']);
+const REQUEST_OWNER_MAX = 4096;
+
+function messageThreadId(value) {
+  const params = value?.params && typeof value.params === 'object' ? value.params : null;
+  const payload = value?.payload && typeof value.payload === 'object' ? value.payload : null;
+  const payloadParams = payload?.params && typeof payload.params === 'object' ? payload.params : null;
+  const candidates = [
+    value?.threadId, params?.threadId, params?.thread?.id,
+    params?.turn?.threadId, params?.turn?.thread?.id,
+    params?.item?.threadId, params?.item?.thread?.id, params?.item?.turn?.threadId,
+    payload?.threadId, payloadParams?.threadId, payloadParams?.thread?.id,
+    payloadParams?.turn?.threadId, payloadParams?.turn?.thread?.id,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+  }
+  return '';
+}
+
+function messageCwd(value) {
+  const params = value?.params && typeof value.params === 'object' ? value.params : null;
+  const payload = value?.payload && typeof value.payload === 'object' ? value.payload : null;
+  const payloadParams = payload?.params && typeof payload.params === 'object' ? payload.params : null;
+  const candidates = [
+    value?.cwd, params?.cwd, params?.thread?.cwd, params?.turn?.cwd,
+    params?.item?.cwd, params?.item?.thread?.cwd,
+    payload?.cwd, payloadParams?.cwd, payloadParams?.thread?.cwd,
+    payloadParams?.turn?.cwd, payloadParams?.item?.cwd,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+  }
+  return '';
+}
+
+function resolvedPath(value) {
+  if (typeof value !== 'string' || !value.trim()) return '';
+  try { return path.resolve(value); } catch { return ''; }
+}
+
+function runtimeScope(scope) { return scope?.runtime || scope || null; }
+
+function threadPathMap(scope) {
+  const runtime = runtimeScope(scope);
+  return runtime?.threads || scope?.threads || null;
+}
+
+function collectionEventProjectPath(scope, value) {
+  const threadId = messageThreadId(value);
+  const threads = threadPathMap(scope);
+  if (threadId && typeof threads?.get === 'function') {
+    const mapped = resolvedPath(threads.get(threadId));
+    if (mapped) return mapped;
+  }
+  return resolvedPath(messageCwd(value));
+}
+
+function requestOwnerMap(scope) {
+  const runtime = runtimeScope(scope);
+  if (!runtime) return null;
+  if (!(runtime.requestOwners instanceof Map)) runtime.requestOwners = new Map();
+  return runtime.requestOwners;
+}
+
+function requestOwnerPath(scope, message) {
+  const id = String(message?.id ?? '');
+  const owners = requestOwnerMap(scope);
+  // Prefer the current request's explicit thread/cwd over a remembered id.
+  // Official runtimes may reuse numeric request ids after a restart.
+  const owner = collectionEventProjectPath(scope, message);
+  if (id && owner) {
+    owners.set(id, owner);
+    while (owners.size > REQUEST_OWNER_MAX) owners.delete(owners.keys().next().value);
+    return owner;
+  }
+  const remembered = id && owners?.get(id);
+  if (remembered) return remembered;
+  return owner;
+}
+
+function notificationOwnerPath(scope, message) {
+  const params = message?.params || {};
+  if (message?.method === 'serverRequest/resolved') {
+    const direct = collectionEventProjectPath(scope, message);
+    if (direct) return direct;
+    const requestId = params.requestId ?? params.id;
+    if (requestId !== undefined) return requestOwnerMap(scope)?.get(String(requestId)) || '';
+  }
+  return collectionEventProjectPath(scope, message);
+}
+
+function collectionEventPayload(type, payload, client, scope) {
+  if (!client.collectionId) return payload;
+  if (type === 'controlChanged' || COLLECTION_RUNTIME_EVENTS.has(type)) return payload;
+  if (type === 'serverRequestsCleared') {
+    const ids = Array.isArray(payload?.ids) ? payload.ids : [];
+    const owners = requestOwnerMap(scope);
+    const visible = ids.filter((id) => owners?.get(String(id)) === client.projectPath);
+    return visible.length ? { ...payload, ids: visible } : undefined;
+  }
+  if (!COLLECTION_THREAD_EVENTS.has(type)) return undefined;
+  if (type === 'notification' && COLLECTION_GLOBAL_NOTIFICATIONS.has(payload?.method)) return payload;
+  const owner = type === 'serverRequest'
+    ? requestOwnerPath(scope, payload)
+    : notificationOwnerPath(scope, payload);
+  return owner && client.projectPath && owner === client.projectPath ? payload : undefined;
+}
+
 function removeSseClient(res, { destroy = false } = {}) {
   const client = sseClients.get(res);
   if (client?.drainListener) {
@@ -465,20 +601,34 @@ function writeSse(res, frame) {
 }
 
 function pushEvent(type, payload) {
-  const { frame } = eventFrame(type, payload);
-  for (const res of [...sseClients.keys()]) writeSse(res, frame);
+  const scope = collectionContext.getStore();
+  const id = scope?.collection?.id || '';
+  let sharedFrame = null;
+  for (const [res, client] of sseClients) {
+    if (type !== 'controlChanged' && client.collectionId !== id) continue;
+    const visiblePayload = collectionEventPayload(type, payload, client, scope);
+    if (visiblePayload === undefined) continue;
+    if (visiblePayload === payload) {
+      sharedFrame ||= eventFrame(type, payload).frame;
+      writeSse(res, sharedFrame);
+    } else {
+      writeSse(res, eventFrame(type, visiblePayload).frame);
+    }
+  }
 }
 
 function rejectUnknownServerRequest(message) {
   try { codex.respondError(message.id, { code: -32601, message: `Server request is not present in the loaded official schema: ${message.method}` }); }
   catch { /* child may already be gone */ }
+  requestOwnerMap(collectionContext.getStore())?.delete(String(message.id));
 }
 
 function rejectMachineOnlyServerRequest(message) {
   try {
     codex.respondError(message.id, { code: -32601, message: `Codex App Server Web does not advertise or implement the platform-only client capability required by ${message.method}` });
   } catch { /* child may already be gone */ }
-  pushEvent('serverRequestUnsupported', { method: message.method, reason: 'platform-only-client-capability' });
+  pushEvent('serverRequestUnsupported', { method: message.method, reason: 'platform-only-client-capability', threadId: messageThreadId(message) || null });
+  requestOwnerMap(collectionContext.getStore())?.delete(String(message.id));
 }
 
 function rejectDynamicToolRequest(message, reason) {
@@ -495,8 +645,9 @@ function rejectDynamicToolRequest(message, reason) {
   // a protocol card in the human-facing timeline. Configured-but-unregistered
   // tools remain auditable; an entirely unconfigured host stays invisible.
   if (configured) pushEvent('serverRequestUnsupported', {
-    method: message.method, reason, message: detail, namespace, tool,
+    method: message.method, reason, message: detail, namespace, tool, threadId: messageThreadId(message) || null,
   });
+  requestOwnerMap(collectionContext.getStore())?.delete(String(message.id));
   return true;
 }
 
@@ -505,14 +656,17 @@ async function autoHandleServerRequest(message) {
     if (!config.experimental) return false;
     codex.respond(message.id, { currentTimeAt: Math.floor(Date.now() / 1000) });
     pushEvent('serverRequestAutoHandled', { method: message.method });
+    requestOwnerMap(collectionContext.getStore())?.delete(String(message.id));
     return true;
   }
   if (message.method === 'item/tool/call') {
+    if (collectionContext.getStore()?.collection) return rejectDynamicToolRequest(message, 'collection-host-tools-disabled');
     if (dynamicToolHost.canHandle(message.params)) {
       const result = await dynamicToolHost.handle(message.params);
       if (result) codex.respond(message.id, result);
       else return false;
-      pushEvent('serverRequestAutoHandled', { method: message.method, tool: message.params?.tool || null, namespace: message.params?.namespace || null });
+      pushEvent('serverRequestAutoHandled', { method: message.method, tool: message.params?.tool || null, namespace: message.params?.namespace || null, threadId: messageThreadId(message) || null });
+      requestOwnerMap(collectionContext.getStore())?.delete(String(message.id));
       return true;
     }
     return rejectDynamicToolRequest(message, dynamicToolHost.size ? 'dynamic-tool-not-registered' : 'dynamic-tool-host-unconfigured');
@@ -520,9 +674,12 @@ async function autoHandleServerRequest(message) {
   return false;
 }
 
-codex.on('serverRequest', (message) => {
+function bindCodexEvents(client, scope) {
+  const on = (event, handler) => client.on(event, (...args) => collectionContext.run(scope, () => handler(...args)));
+on('serverRequest', (message) => {
+  if (collectionContext.getStore()?.collection) requestOwnerPath(scope, message);
   if (!registry.getServerRequest(message.method)) {
-    pushEvent('protocolMismatch', { direction: 'serverRequest', method: message.method });
+    pushEvent('protocolMismatch', { direction: 'serverRequest', method: message.method, threadId: messageThreadId(message) || null });
     rejectUnknownServerRequest(message);
     return;
   }
@@ -532,52 +689,82 @@ codex.on('serverRequest', (message) => {
     const bytes = Buffer.byteLength(JSON.stringify(message));
     if (bytes > sseEventMaxBytes) {
       try { codex.respondError(message.id, { code: -32602, message: `Server request exceeds Web client safety limit (${bytes} bytes)` }); } catch { /* ignore */ }
-      pushEvent('serverRequestRejected', { method: message.method, reason: 'too-large', bytes });
+      pushEvent('serverRequestRejected', { method: message.method, reason: 'too-large', bytes, threadId: messageThreadId(message) || null });
+      requestOwnerMap(scope)?.delete(String(message.id));
       return;
     }
     pushEvent('serverRequest', message);
   }).catch((error) => {
     try { codex.respondError(message.id, { code: -32000, message: 'Gateway host failed to handle server request' }); } catch { /* ignore */ }
-    pushEvent('serverRequestHostError', { method: message.method, message: error.message });
+    pushEvent('serverRequestHostError', { method: message.method, message: error.message, threadId: messageThreadId(message) || null });
+    requestOwnerMap(scope)?.delete(String(message.id));
   });
 });
 
-codex.on('notification', (message) => {
+on('notification', (message) => {
   if (!registry.getServerNotification(message.method)) {
     // Keep the schema mismatch observable for diagnostics, but let the Web
     // client receive the bounded notification as a generic work event. This
     // keeps newer official protocol additions forward-compatible without
     // turning each new notification into a maintenance deny-list entry.
-    pushEvent('protocolMismatch', { direction: 'serverNotification', method: message.method, accepted: true });
+    pushEvent('protocolMismatch', { direction: 'serverNotification', method: message.method, accepted: true, threadId: messageThreadId(message) || null });
   }
   observeOfficialPlanLifecycle(message);
   pushEvent('notification', message);
+  if (message.method === 'serverRequest/resolved') {
+    const requestId = message.params?.requestId ?? message.params?.id;
+    if (requestId !== undefined) requestOwnerMap(scope)?.delete(String(requestId));
+  }
 });
-codex.on('stderr', (line) => { const text = String(line).trim(); if (text) console.error(`[codex] ${text.slice(0, 4000)}`); });
-codex.on('protocolError', (value) => pushEvent('protocolError', value));
-codex.on('transportError', ({ error }) => console.error(`[codex] transport error: ${error?.code || 'unknown'} ${error?.message || error}`));
-codex.on('serverRequestsCleared', (value) => pushEvent('serverRequestsCleared', value));
-codex.on('startError', ({ error, generation, pid, pendingMethods }) => {
+on('stderr', (line) => {
+  const text = String(line).trim();
+  if (!text) return;
+  const scope = collectionContext.getStore();
+  if (!scope?.collection) console.error(`[codex] ${text.slice(0, 4000)}`);
+});
+on('protocolError', (value) => pushEvent('protocolError', value));
+on('transportError', ({ error }) => console.error(`[codex] transport error: ${error?.code || 'unknown'} ${error?.message || error}`));
+on('serverRequestsCleared', (value) => {
+  pushEvent('serverRequestsCleared', value);
+  const owners = requestOwnerMap(scope);
+  for (const id of value?.ids || []) owners?.delete(String(id));
+});
+on('startError', ({ error, generation, pid, pendingMethods }) => {
   console.error(`[codex] start failed pid=${pid ?? 'unknown'} generation=${generation} code=${error?.code || 'unknown'} pending=${(pendingMethods || []).join(',') || 'none'}: ${error?.message || error}`);
 });
-codex.on('exit', (value) => {
+on('exit', (value) => {
   activeOfficialPlans.clear();
+  requestOwnerMap(scope)?.clear();
   console.error(`[codex] child exited pid=${value.pid ?? 'unknown'} code=${value.code ?? 'null'} signal=${value.signal ?? 'null'} killed=${value.killed ? 'yes' : 'no'} pending=${(value.pendingMethods || []).join(',') || 'none'}`);
   pushEvent('codexExit', value);
 });
-codex.on('ready', (initialize) => { fatalCodexError = null; restartAttempt = 0; pushEvent('codexReady', { initialize }); });
-codex.on('crash', (error) => { activeOfficialPlans.clear(); fatalCodexError = error.message; pushEvent('codexError', { message: error.message, code: error.code || null }); scheduleCodexRestart(); });
+on('ready', (initialize) => { scopeState().fatalCodexError = null; scopeState().restartAttempt = 0; pushEvent('codexReady', { initialize }); });
+on('crash', (error) => { activeOfficialPlans.clear(); requestOwnerMap(scope)?.clear(); scopeState().fatalCodexError = error.message; pushEvent('codexError', { message: error.message, code: error.code || null }); scheduleCodexRestart(); });
+
+}
+bindCodexEvents(defaultCodex, defaultScope);
+
+const collections = new CollectionHost({ config: hostConfig, codexOptions, wire: bindCodexEvents,
+  onStop(scope) {
+    collectionContext.run(scope, () => pushEvent('collectionStopped', { id: scope.collection.id }));
+    for (const [res, client] of sseClients) if (client.collectionId === scope.collection.id) {
+      removeSseClient(res); res.end();
+    }
+  },
+});
+await collections.init();
 
 function scheduleCodexRestart() {
-  if (restartTimer) return;
-  const delay = Math.min(config.restartMaxDelayMs, 1_000 * (2 ** Math.min(restartAttempt, 5)));
-  restartAttempt += 1;
-  restartTimer = setTimeout(async () => {
-    restartTimer = null;
+  if (collectionContext.getStore()?.closing || collectionContext.getStore()?.runtime?.closing) return;
+  if (scopeState().restartTimer) return;
+  const delay = Math.min(config.restartMaxDelayMs, 1_000 * (2 ** Math.min(scopeState().restartAttempt, 5)));
+  scopeState().restartAttempt += 1;
+  scopeState().restartTimer = setTimeout(async () => {
+    scopeState().restartTimer = null;
     try { await codex.start(); }
-    catch (error) { fatalCodexError = error.message; pushEvent('codexRestartFailed', { message: error.message, attempt: restartAttempt }); scheduleCodexRestart(); }
+    catch (error) { scopeState().fatalCodexError = error.message; pushEvent('codexRestartFailed', { message: error.message, attempt: scopeState().restartAttempt }); scheduleCodexRestart(); }
   }, delay);
-  restartTimer.unref();
+  scopeState().restartTimer.unref();
 }
 
 function authenticated(req) { return !config.requireAuth || sessions.has(parseCookies(req).cweb_session); }
@@ -661,7 +848,7 @@ function methodEnvelope(body) {
 
 function managedParams(method, params) {
   const value = jsonObjectParams(method, params);
-  if (method === 'thread/start' && dynamicToolHost.size) {
+  if (method === 'thread/start' && dynamicToolHost.size && !collectionContext.getStore()?.collection) {
     if (value.dynamicTools !== undefined) {
       const error = new Error('thread/start.dynamicTools is managed by CWEB_DYNAMIC_TOOLS_FILE on this gateway');
       error.status = 409; error.code = 'DYNAMIC_TOOLS_MANAGED_BY_GATEWAY'; throw error;
@@ -731,6 +918,9 @@ async function uploadAttachment(req, res) {
   }
 
   const workspace = encodedAttachmentHeader(req, 'X-CWEB-Workspace');
+  if (collectionContext.getStore()?.collection && path.resolve(workspace) !== config.workspace) {
+    throw scopeError('ATTACHMENT_PROJECT_MISMATCH', '附件必须写入当前项目。', 403);
+  }
   const batchId = encodedAttachmentHeader(req, 'X-CWEB-Batch');
   const fileId = encodedAttachmentHeader(req, 'X-CWEB-File');
   const originalName = encodedAttachmentHeader(req, 'X-CWEB-Filename', { maxLength: 1024 });
@@ -743,7 +933,7 @@ async function uploadAttachment(req, res) {
     throw error;
   }
 
-  trackedAttachmentWorkspaces.add(path.resolve(workspace));
+  if (!collectionContext.getStore()?.collection) trackedAttachmentWorkspaces.add(path.resolve(workspace));
   try { rememberAttachmentWorkspace(config.stateDir, workspace); } catch (error) { console.error(`Could not record attachment workspace: ${error.message}`); }
 
   const stagingRoot = attachmentStagingDirectory(config.stateDir);
@@ -767,8 +957,8 @@ async function uploadAttachment(req, res) {
         storedName: path.basename(filePath),
         type: String(req.headers['content-type'] || 'application/octet-stream').split(';', 1)[0].slice(0, 128),
         bytes: stat.size,
-        retentionDays: ATTACHMENT_RETENTION_DAYS,
-        expiresAt: Date.now() + (ATTACHMENT_RETENTION_DAYS * 24 * 60 * 60 * 1000),
+        retentionDays: collectionContext.getStore()?.collection ? null : ATTACHMENT_RETENTION_DAYS,
+        expiresAt: collectionContext.getStore()?.collection ? null : Date.now() + (ATTACHMENT_RETENTION_DAYS * 24 * 60 * 60 * 1000),
         directory: ATTACHMENT_DIRECTORY,
         officialMethods: requiredMethods,
       },
@@ -821,13 +1011,14 @@ async function api(req, res, url) {
 
   if (pathname === '/api/meta' && req.method === 'GET') {
     let initializeResult = codex.initializeResult;
-    try { initializeResult = await codex.start(); } catch (error) { fatalCodexError = error.message; scheduleCodexRestart(); }
+    try { initializeResult = await codex.start(); } catch (error) { scopeState().fatalCodexError = error.message; scheduleCodexRestart(); }
     const control = controlSnapshot();
     const autonomous = autonomousPolicySupport();
     return json(res, 200, {
       app: 'codex-app-server-web', version: APP_VERSION, workspace: config.workspace,
-      runtime: { bootId: runtimeBootId, startedAt: runtimeStartedAt },
-      status: codex.isReady() && !fatalCodexError ? 'ready' : 'degraded', error: fatalCodexError,
+      collection: collectionContext.getStore()?.collection || null, project: collectionContext.getStore()?.project || null,
+      runtime: { bootId: scopeState().bootId, startedAt: scopeState().startedAt },
+      status: codex.isReady() && !scopeState().fatalCodexError ? 'ready' : 'degraded', error: scopeState().fatalCodexError,
       schema: registry.summary(), initializeResult, access: { profile: config.accessProfile }, control,
       autonomous: { enabled: control.autonomousMode, effective: control.effectiveAutonomousMode, ...autonomous },
       protocolSupport: protocolSupportSummary(),
@@ -836,13 +1027,13 @@ async function api(req, res, url) {
         extensions: { 'openai/form': {}, ...(config.mcpAppsEnabled ? { [MCP_APPS_EXTENSION]: { mimeTypes: [MCP_APPS_MIME] } } : {}) },
         optOutNotificationMethods: config.notificationOptOut, requestAttestation: false,
         mcpAppsHost: config.mcpAppsEnabled, mcpAppPermissions: config.mcpAppPermissions,
-        dynamicToolHost: { enabled: dynamicToolHost.size > 0, tools: dynamicToolHost.size, experimentalRequired: true },
+        dynamicToolHost: { enabled: !collectionContext.getStore()?.collection && dynamicToolHost.size > 0, tools: collectionContext.getStore()?.collection ? 0 : dynamicToolHost.size, experimentalRequired: true },
         currentTimeHost: config.experimental && Boolean(registry.getServerRequest('currentTime/read')),
         platformOnlyServerRequests: [...MACHINE_ONLY_SERVER_REQUESTS],
         autonomousExecution: { supported: autonomous.supported, effective: control.effectiveAutonomousMode },
         fileUploads: {
           supported: Boolean(registry.getRequest('fs/createDirectory') && registry.getRequest('fs/writeFile')),
-          retentionDays: ATTACHMENT_RETENTION_DAYS,
+          retentionDays: collectionContext.getStore()?.collection ? null : ATTACHMENT_RETENTION_DAYS,
           directory: ATTACHMENT_DIRECTORY,
           sizeLimit: null,
           officialMethods: ['fs/createDirectory', 'fs/writeFile'],
@@ -873,16 +1064,28 @@ async function api(req, res, url) {
   if (pathname === '/api/events' && req.method === 'GET') {
     res.writeHead(200, secureHeaders({ 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache, no-transform', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' }));
     try { res.socket?.setNoDelay?.(true); } catch { /* ignore */ }
-    const client = { res, queue: [], queuedBytes: 0, blocked: false, drainListener: null };
+    const scope = collectionContext.getStore();
+    const client = {
+      res,
+      collectionId: scope?.collection?.id || '',
+      projectPath: resolvedPath(scope?.project?.path || ''),
+      scope,
+      queue: [], queuedBytes: 0, blocked: false, drainListener: null,
+    };
     sseClients.set(res, client);
-    const connected = eventFrame('connected', { pendingServerRequests: codex.pendingServerRequests().filter((item) => !MACHINE_ONLY_SERVER_REQUESTS.has(item.method)), activePlans: activeOfficialPlanNotifications(), codexReady: codex.isReady(), eventSequence, runtimeBootId, runtimeStartedAt });
+    const pendingServerRequests = codex.pendingServerRequests()
+      .filter((item) => !MACHINE_ONLY_SERVER_REQUESTS.has(item.method))
+      .filter((item) => collectionEventPayload('serverRequest', item, client, scope) !== undefined);
+    const activePlans = activeOfficialPlanNotifications()
+      .filter((item) => collectionEventPayload('notification', item, client, scope) !== undefined);
+    const connected = eventFrame('connected', { pendingServerRequests, activePlans, codexReady: codex.isReady(), eventSequence, runtimeBootId: scopeState().bootId, runtimeStartedAt: scopeState().startedAt });
     writeSse(res, connected.frame);
     // Comments keep proxies alive but are invisible to EventSource.onmessage.
     // Send a bounded gateway heartbeat as data as well, so every browser can
     // detect a half-open SSE socket without turning transport bookkeeping into
     // a human-facing conversation event.
     const heartbeat = setInterval(() => {
-      const { frame } = eventFrame('heartbeat', { runtimeBootId });
+      const { frame } = eventFrame('heartbeat', { runtimeBootId: scopeState().bootId });
       if (!writeSse(res, frame)) clearInterval(heartbeat);
     }, 15_000);
     heartbeat.unref?.();
@@ -904,7 +1107,16 @@ async function api(req, res, url) {
     }
     let result;
     const disconnect = body.method === 'turn/start' || body.method === 'turn/steer' ? null : requestDisconnectSignal(req, res);
-    try { result = await requestOfficial(body.method, managedParams(body.method, body.params), disconnect?.signal); }
+    try {
+      const params = managedParams(body.method, body.params);
+      await guardCollectionRequest(body.method, params);
+      result = await requestOfficial(body.method, params, disconnect?.signal);
+      const scope = collectionContext.getStore();
+      if (scope?.collection && ['thread/start', 'thread/resume', 'thread/fork'].includes(body.method) && result?.thread?.id) {
+        scope.threads.set(result.thread.id, scope.project.path);
+        while (scope.threads.size > 4096) scope.threads.delete(scope.threads.keys().next().value);
+      }
+    }
     catch (error) {
       // A thread owned by another official client is still perfectly readable.
       // Treat every active-writer collision as an explicit read-only conflict
@@ -938,6 +1150,14 @@ async function api(req, res, url) {
     const body = jsonObjectBody(await readJson(req, config.bodyLimit));
     const pending = codex.pendingServerRequests().find((item) => String(item.id) === String(body.id));
     if (!pending) return json(res, 404, { error: 'SERVER_REQUEST_NOT_PENDING' });
+    const scope = collectionContext.getStore();
+    if (scope?.collection) {
+      const owner = requestOwnerPath(scope, pending);
+      const projectPath = resolvedPath(scope.project?.path || '');
+      if (!owner || !projectPath || owner !== projectPath) {
+        return json(res, 403, { error: 'SERVER_REQUEST_PROJECT_MISMATCH' });
+      }
+    }
     if (!registry.getServerRequest(pending.method)) return json(res, 409, { error: 'SERVER_REQUEST_NOT_IN_OFFICIAL_SCHEMA' });
     if (MACHINE_ONLY_SERVER_REQUESTS.has(pending.method)) return json(res, 409, { error: 'PLATFORM_ONLY_SERVER_REQUEST', method: pending.method });
     if (!controlState.webWriteEnabled) return rejectWebWrite(res, `respond:${pending.method}`);
@@ -949,9 +1169,121 @@ async function api(req, res, url) {
       // compatibility shorthand for an empty object used by older clients.
       codex.respond(body.id, Object.hasOwn(body, 'result') ? body.result : {});
     }
+    // Keep the owner until the official serverRequest/resolved or transport
+    // cleanup event arrives.  Other tabs in the same project still need that
+    // notification to clear their approval card.
     return json(res, 200, { ok: true });
   }
   return json(res, 404, { error: 'NOT_FOUND' });
+}
+
+async function collectionApi(req, res, url) {
+  if (!requireAuth(req, res)) return;
+  const parts = url.pathname.split('/').filter(Boolean);
+  if (parts[1] !== 'collections') return json(res, 404, { error: 'NOT_FOUND' });
+  if (req.method !== 'GET') {
+    if (!requireOrigin(req, res)) return;
+    if (!controlState.webWriteEnabled || config.accessProfile === 'read') return rejectWebWrite(res, 'collections/manage');
+  }
+  if (parts.length === 2 && req.method === 'GET') return json(res, 200, await collections.list());
+  if (parts.length === 2 && req.method === 'POST') {
+    const capability = await collections.capabilities();
+    if (!capability.supported) return json(res, 503, { error: 'COLLECTION_ISOLATION_UNAVAILABLE', message: capability.message });
+    const body = jsonObjectBody(await readJson(req, 64 * 1024));
+    return json(res, 201, { collection: await collections.store.create({ name: body.name }) });
+  }
+  if (parts.length === 3 && parts[2] === 'settings' && req.method === 'PATCH') {
+    const body = jsonObjectBody(await readJson(req, 64 * 1024));
+    await collections.store.setRoot(body.root);
+    return json(res, 200, await collections.list());
+  }
+  const id = parts[2];
+  const projectMemory = parts.length === 6 && parts[3] === 'projects' && parts[5] === 'memory';
+  if (id && ((parts.length === 4 && parts[3] === 'memory') || projectMemory)) {
+    const projectId = projectMemory ? parts[4] : null;
+    if (req.method === 'GET') return json(res, 200, await collections.store.getMemory(id, projectId));
+    if (req.method === 'PATCH') {
+      const body = jsonObjectBody(await readJson(req, 64 * 1024));
+      return json(res, 200, await collections.exclusive(id, () => collections.store.setMemory(id, projectId,
+        { instructions: body.instructions, revision: body.revision })));
+    }
+    return json(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+  }
+  if (!id || parts.length > 4) return json(res, 404, { error: 'NOT_FOUND' });
+  if (parts.length === 3 && req.method === 'PATCH') {
+    const body = jsonObjectBody(await readJson(req, 64 * 1024));
+    return json(res, 200, { collection: await collections.exclusive(id, () => collections.store.rename(id, body.name)) });
+  }
+  if (parts.length === 3 && req.method === 'DELETE') {
+    const body = jsonObjectBody(await readJson(req, 64 * 1024));
+    return json(res, 200, await collections.delete(id, body.confirmName));
+  }
+  if (parts[3] === 'usage' && req.method === 'GET') return json(res, 200, await collections.store.usage(id));
+  if (parts[3] === 'projects' && req.method === 'POST') {
+    const body = jsonObjectBody(await readJson(req, 64 * 1024));
+    return json(res, 201, { project: await collections.exclusive(id, () => collections.store.addProject(id, { name: body.name })) });
+  }
+  if (parts[3] === 'archive' && req.method === 'POST') return json(res, 200, { collection: await collections.archive(id) });
+  if (parts[3] === 'unarchive' && req.method === 'POST') return json(res, 200, { collection: await collections.exclusive(id, () => collections.store.unarchive(id)) });
+  return json(res, 404, { error: 'NOT_FOUND' });
+}
+
+async function guardCollectionRequest(method, params) {
+  const scope = collectionContext.getStore();
+  if (!scope?.collection) return;
+  const { project } = scope;
+  const descriptor = registry.getRequest(method);
+  const properties = descriptor?.paramsSchema?.properties || {};
+  // The OS namespace already confines the entire collection, including caches
+  // outside a project's cwd. Tell the official runtime when isolation is
+  // external rather than trying to create a nested Linux sandbox. Explicit
+  // read-only and named permission profiles retain their stricter semantics.
+  if (properties.sandbox && !params.permissions && params.sandbox !== 'read-only') params.sandbox = 'danger-full-access';
+  if (properties.sandboxPolicy && !params.permissions && !params.permissionProfile && params.sandboxPolicy?.type !== 'readOnly') {
+    const policies = descriptor.rootSchema?.definitions?.SandboxPolicy?.oneOf || [];
+    const external = policies.some((policy) => policy.properties?.type?.enum?.includes('externalSandbox'));
+    if (external) params.sandboxPolicy = { type: 'externalSandbox', networkAccess: 'enabled' };
+    else params.sandboxPolicy = { type: 'dangerFullAccess' };
+  }
+  if (method === 'thread/list') {
+    if (!properties.cwd) throw scopeError('COLLECTION_THREAD_FILTER_UNAVAILABLE', '当前官方版本不支持按项目读取会话。', 503);
+    params.cwd = project.path;
+    delete params.projectId;
+  }
+  if (['thread/start', 'thread/resume', 'thread/fork'].includes(method)) {
+    if (params.path || params.history) throw scopeError('COLLECTION_THREAD_IMPORT_UNSUPPORTED', '请通过项目内的官方会话 ID 继续开发。', 400);
+    params.cwd = project.path;
+    delete params.projectId;
+    if (properties.projectId && registry.getRequest('project/create')) {
+      const official = await codex.request('project/create', { idempotencyKey: project.id,
+        name: project.name, roots: [{ path: project.path }], metadata: { collectionId: scope.collection.id, webProjectId: project.id } });
+      if (!official.project?.id) throw scopeError('OFFICIAL_PROJECT_INVALID', '官方项目创建结果缺少标识。', 502);
+      params.projectId = official.project.id;
+    }
+    delete params.dynamicTools;
+  }
+  if (method === 'command/exec' && !params.cwd) params.cwd = project.path;
+  const threadIds = [...new Set([
+    ...(typeof params.threadId === 'string' ? [params.threadId] : []),
+    ...(Array.isArray(params.threadIds) ? params.threadIds : []),
+  ])];
+  for (const threadId of threadIds) {
+    let cwd = scope.threads.get(threadId);
+    if (!cwd) {
+      const value = await codex.request('thread/read', { threadId, includeTurns: false });
+      cwd = path.resolve(value.thread?.cwd || '/');
+      scope.threads.set(threadId, cwd);
+      while (scope.threads.size > 4096) scope.threads.delete(scope.threads.keys().next().value);
+    }
+    if (cwd !== project.path) {
+      throw scopeError('THREAD_PROJECT_MISMATCH', '此会话属于其他项目，请切换到对应项目。', 403);
+    }
+  }
+  if (method === 'turn/start' || method === 'turn/steer') {
+    const shared = await collections.store.getMemory(scope.collection.id);
+    const local = await collections.store.getMemory(scope.collection.id, project.id);
+    applyCollectionMemory({ method, params, descriptor, shared, local });
+  }
 }
 
 function errorStatus(error) {
@@ -980,7 +1312,16 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     if (url.pathname === '/healthz') return json(res, 200, { status: 'ok' });
     if (url.pathname === '/readyz') return json(res, codex.isReady() ? 200 : 503, { status: codex.isReady() ? 'ready' : 'not-ready' });
-    if (url.pathname.startsWith('/api/')) return await api(req, res, url);
+    if (url.pathname.startsWith('/api/collections')) return await collectionApi(req, res, url);
+    if (url.pathname.startsWith('/api/')) {
+      const collectionId = url.searchParams.get('collection');
+      if (collectionId && !['/api/login', '/api/session', '/api/logout'].includes(url.pathname)) {
+        if (!requireAuth(req, res)) return;
+        const scope = await collections.context(collectionId, url.searchParams.get('project'));
+        return await collections.run(scope, req, res, () => api(req, res, url));
+      }
+      return await api(req, res, url);
+    }
     if (serveStatic(req, res, url.pathname)) return;
     res.writeHead(404, secureHeaders({ 'Content-Type': 'text/plain; charset=utf-8' })); res.end('Not found');
   } catch (error) {
@@ -1007,12 +1348,15 @@ server.listen(config.port, config.host, async () => {
   console.log(`Official transport: ${config.codexTransport}${config.codexTransport === 'websocket' ? ` ${config.codexServerUrl}` : ''}`);
   console.log(`MCP Apps Host: ${config.mcpAppsEnabled ? 'enabled' : 'disabled'}; Dynamic Tool Host: ${dynamicToolHost.size} configured`);
   try { await codex.start(); }
-  catch (error) { fatalCodexError = error.message; console.error(`Codex App Server failed: ${error.message}`); scheduleCodexRestart(); }
+  catch (error) { scopeState().fatalCodexError = error.message; console.error(`Codex App Server failed: ${error.message}`); scheduleCodexRestart(); }
 });
 
-function shutdown(signal) {
+let shuttingDown = false;
+async function shutdown(signal) {
+  if (shuttingDown) return;
+  shuttingDown = true;
   console.log(`Shutting down (${signal})`);
-  if (restartTimer) clearTimeout(restartTimer);
+  if (scopeState().restartTimer) clearTimeout(scopeState().restartTimer);
   clearInterval(attachmentMaintenanceTimer);
   pushEvent('webRestarting', { reason: 'service-shutdown', runtimeBootId });
   for (const res of [...sseClients.keys()]) {
@@ -1020,11 +1364,14 @@ function shutdown(signal) {
     try { res.end(); } catch { try { res.destroy(); } catch { /* ignore */ } }
   }
   dynamicToolHost.close();
-  server.close(() => process.exit(0));
+  server.close();
   server.closeAllConnections?.();
   server.closeIdleConnections?.();
   codex.close();
-  const force = setTimeout(() => process.exit(0), 5_000); force.unref();
+  const force = setTimeout(() => process.exit(1), 12_000); force.unref();
+  await collections.close();
+  clearTimeout(force);
+  process.exit(0);
 }
 process.on('SIGINT', () => shutdown('SIGINT'));
 process.on('SIGTERM', () => shutdown('SIGTERM'));

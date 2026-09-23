@@ -9,6 +9,7 @@
   <link rel="icon" href="/favicon.png" type="image/png" sizes="1254x1254">
   <link rel="apple-touch-icon" href="/favicon.png">
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/collections.css">
 </head>
 <body>
   <div id="app" class="shell">
@@ -38,6 +39,8 @@
         <span aria-hidden="true">⌕</span>
         <input id="threadSearch" data-i18n-placeholder="searchThreads" placeholder="搜索会话" autocomplete="off">
       </label>
+
+      <section id="collectionsSection" class="collections-section" aria-label="项目集合"></section>
 
       <div class="section-label">
         <span id="threadSectionLabel" data-i18n="recents">最近</span>
@@ -92,6 +95,7 @@
               <span id="statusLine">—</span>
               <span id="contextIndicator" class="context-indicator hidden" role="status"></span>
               <span class="sep">·</span>
+              <span id="collectionContextBadge" class="collection-context-badge hidden" role="status"></span>
               <span id="workspaceHeader" class="workspace-header">—</span>
             </div>
           </div>
@@ -313,7 +317,7 @@
       <div class="modal-head">
         <div>
           <h2 data-i18n="newThread">新建会话</h2>
-          <p class="muted" data-i18n="workspaceHelp">选择 Codex 工作目录。必须是 App Server 主机上的绝对路径。</p>
+          <p id="newThreadHelp" class="muted" data-i18n="workspaceHelp">选择 Codex 工作目录。必须是 App Server 主机上的绝对路径。</p>
         </div>
         <button id="closeNewThread" class="icon-button" type="button">×</button>
       </div>
@@ -348,5 +352,6 @@
   <div id="toastRegion" class="toast-region" aria-live="polite"></div>
 
   <script type="module" src="/app.js"></script>
+  <script type="module" src="/collections.js"></script>
 </body>
 </html>

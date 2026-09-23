@@ -34,7 +34,9 @@ A Dynamic Tool executable itself is trusted operator code. The host does not cla
 
 ## Codex non-interference
 
-The gateway never directly reads or writes Codex `auth.json`, `config.toml` or rollout/session files. It does not install/upgrade Codex, and it never uses process-wide kill commands. All `CWEB_*` variables are stripped from the Codex App Server environment.
+The gateway never parses or writes the ordinary Codex `auth.json`, `config.toml` or rollout/session files. Managed collection runtimes use read-only mounts of shared credentials/configuration and own independent official state directories. Collection deletion removes the complete owned directory only after stopping its runtime. The acceptance script compares shared file hashes without printing their contents. Neither mode installs/upgrades Codex or uses process-wide kill commands. All `CWEB_*` variables are stripped from Codex subprocess environments.
+
+Collection isolation confines direct filesystem writes and descendant processes using Linux bubblewrap. The gateway's saved project memory and diagnostics are hidden from the developer namespace by a private temporary mount. It is a single-user lifecycle boundary: host files remain readable, non-`CWEB_*` gateway environment variables are inherited, and network services remain reachable. Remote service changes, external MCP effects and writes through host administration APIs are not rolled back. Gateway-side Dynamic Tools are disabled for collections. See [Project collections](docs/PROJECT_COLLECTIONS.md) for the precise cleanup contract.
 
 Platform-only `account/chatgptAuthTokens/refresh` and `attestation/generate` are rejected from the browser boundary rather than emulated.
 

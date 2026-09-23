@@ -1,0 +1,182 @@
+import os from 'node:os';
+import path from 'node:path';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { randomUUID } from 'node:crypto';
+import { CollectionStore } from './collection-store.mjs';
+import { createCollectionRuntime, getCapabilities } from './collection-runtime.mjs';
+
+export const collectionContext = new AsyncLocalStorage();
+
+export function runtimeState() {
+  return { fatalCodexError: null, restartTimer: null, restartAttempt: 0,
+    bootId: randomUUID(), startedAt: Date.now(), plans: new Map(), dedupe: new Map() };
+}
+
+function failure(code, message, status = 409) {
+  return Object.assign(new Error(message), { code, status });
+}
+
+// The registry owns identities; this host owns live processes and request
+// leases. A deleting collection cannot acquire another process or write lease.
+export class CollectionHost {
+  constructor({ config, codexOptions, wire, onStop, runtimeFactory = createCollectionRuntime, capabilityProbe = getCapabilities }) {
+    this.config = config;
+    this.options = codexOptions;
+    this.wire = wire;
+    this.onStop = onStop;
+    this.runtimeFactory = runtimeFactory;
+    this.capabilityProbe = capabilityProbe;
+    this.store = new CollectionStore({ stateDir: config.stateDir, defaultRoot: config.collectionRoot });
+    this.runtimes = new Map();
+    this.operations = new Map();
+    this.closing = false;
+  }
+
+  async init() { await this.store.init(); }
+
+  async capabilities() { return this.capabilityProbe(); }
+
+  async list() {
+    const inventory = await this.store.list();
+    return { ...inventory, capabilities: await this.capabilities(),
+      collections: inventory.collections.map((item) => ({ ...item,
+        running: Boolean(this.runtimes.get(item.id)?.client?.isReady()),
+        busy: this.operations.has(item.id),
+      })) };
+  }
+
+  async exclusive(id, fn) {
+    if (this.operations.has(id)) throw failure('COLLECTION_BUSY', '该集合正在执行其他管理操作，请稍后重试。');
+    const operation = Promise.resolve().then(fn);
+    this.operations.set(id, operation);
+    try { return await operation; }
+    finally { if (this.operations.get(id) === operation) this.operations.delete(id); }
+  }
+
+  async context(collectionId, projectId) {
+    if (this.closing) throw failure('GATEWAY_STOPPING', '服务正在重启。', 503);
+    if (this.operations.has(collectionId)) throw failure('COLLECTION_BUSY', '集合正在归档或删除，请稍后重试。');
+    let collection = await this.store.get(collectionId);
+    let project = collection.projects.find((item) => item.id === projectId);
+    if (!project) throw failure('PROJECT_NOT_FOUND', '请先选择集合中的一个项目。', 404);
+    let scope = this.runtimes.get(collectionId);
+    if (!scope) {
+      const capability = await this.capabilities();
+      if (!capability.supported) throw failure('COLLECTION_ISOLATION_UNAVAILABLE', capability.message || '此设备不支持所需的系统隔离。', 503);
+      // A complete archive/delete may have happened during the capability
+      // probe. Re-read authoritative state before publishing a live runtime.
+      collection = await this.store.get(collectionId);
+      project = collection.projects.find((item) => item.id === projectId);
+      if (!project) throw failure('PROJECT_NOT_FOUND', '请先选择集合中的一个项目。', 404);
+      // Recheck after awaits: concurrent tabs may have created this runtime.
+      if (this.operations.has(collectionId) || this.closing) throw failure('COLLECTION_BUSY', '集合状态已改变，请刷新后重试。');
+      scope = this.runtimes.get(collectionId);
+      if (!scope) {
+        if (this.runtimes.size >= this.config.collectionMaxActive) {
+          throw failure('COLLECTION_RUNTIME_LIMIT', `同时运行的集合已达到 ${this.config.collectionMaxActive} 个。请先归档不使用的集合。`, 429);
+        }
+        scope = { collection, state: runtimeState(), requests: new Set(), threads: new Map(), closing: false, client: null };
+        this.runtimes.set(collectionId, scope);
+        scope.starting = this.start(scope);
+      }
+    }
+    await scope.starting;
+    if (scope.closing || this.operations.has(collectionId)) throw failure('COLLECTION_BUSY', '集合已停止接受新的开发操作。');
+    return { ...scope, collection, runtime: scope, project };
+  }
+
+  async start(scope) {
+    try {
+      scope.client = await this.runtimeFactory({ collection: scope.collection,
+        codexOptions: { ...this.options, cwd: scope.collection.projectsPath || path.join(scope.collection.path, 'projects') },
+        sourceCodexHome: path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), '.codex')),
+      });
+      this.wire(scope.client, scope);
+    } catch (error) {
+      if (this.runtimes.get(scope.collection.id) === scope) this.runtimes.delete(scope.collection.id);
+      throw error;
+    }
+  }
+
+  async run(scope, req, res, fn) {
+    const runtime = scope.runtime;
+    if (runtime.closing || this.operations.has(scope.collection.id)) throw failure('COLLECTION_BUSY', '集合已停止接受新的开发操作。');
+    let release;
+    const lease = { req, res, done: new Promise((resolve) => { release = resolve; }) };
+    runtime.requests.add(lease);
+    try { return await collectionContext.run(scope, fn); }
+    finally { runtime.requests.delete(lease); release(); }
+  }
+
+  async stop(id) {
+    const scope = this.runtimes.get(id);
+    if (!scope) return;
+    scope.closing = true;
+    clearTimeout(scope.state.restartTimer);
+    this.onStop?.(scope);
+    const leases = [...scope.requests];
+    for (const lease of leases) { lease.req.destroy(); lease.res.destroy(); }
+    try {
+      await scope.starting;
+      if (scope.client?.closeAsync) await scope.client.closeAsync();
+      else if (scope.client) throw failure('COLLECTION_STOP_UNSUPPORTED', '运行环境无法确认进程已退出，未删除任何文件。', 503);
+      await Promise.all(leases.map((lease) => lease.done));
+    } catch (error) {
+      // Retain the handle so retry/shutdown can still reap the process.
+      throw error;
+    }
+    scope.state.plans.clear(); scope.state.dedupe.clear();
+    this.runtimes.delete(id);
+  }
+
+  async archive(id) {
+    return this.exclusive(id, async () => {
+      await this.store.get(id);
+      await this.stop(id);
+      return this.store.archive(id);
+    });
+  }
+
+  async delete(id, confirmName) {
+    return this.exclusive(id, async () => {
+      try { await this.store.beginDelete(id, confirmName); }
+      catch (error) {
+        // A lost successful HTTP response must remain safely retryable without
+        // retaining deleted names or a growing tombstone history.
+        if (error.code === 'COLLECTION_NOT_FOUND' && /^c-[0-9a-f-]{36}$/i.test(id)) {
+          return { deleted: true, id, bytesFreed: 0, alreadyAbsent: true };
+        }
+        throw error;
+      }
+      try {
+        await this.stop(id);
+        return await this.store.finishDelete(id);
+      } catch (error) {
+        if (this.store.markDeleteFailed) await this.store.markDeleteFailed(id, error);
+        throw error;
+      }
+    });
+  }
+
+  async close() {
+    this.closing = true;
+    // Management operations already in progress must finish before shutdown.
+    await Promise.allSettled([...this.operations.values()]);
+    const results = await Promise.allSettled([...this.runtimes.keys()].map((id) => this.stop(id)));
+    for (const result of results) if (result.status === 'rejected') console.error(`Collection shutdown failed: ${result.reason.message}`);
+  }
+}
+
+export function scopedConfig(base) {
+  return new Proxy({}, { get(_target, key) {
+    const scope = collectionContext.getStore();
+    if (scope?.collection) {
+      if (key === 'workspace') return scope.project?.path || scope.collection.path;
+      if (key === 'stateDir') return path.join(scope.collection.path, '.gateway');
+      if (key === 'codexTransport') return 'stdio';
+    }
+    return base[key];
+  } });
+}
+
+export function scopeError(code, message, status = 409) { return failure(code, message, status); }
