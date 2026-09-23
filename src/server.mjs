@@ -1228,6 +1228,46 @@ async function collectionApi(req, res, url) {
   return json(res, 404, { error: 'NOT_FOUND' });
 }
 
+const COLLECTION_PROJECT_METHODS = new Set([
+  'project/list', 'project/read', 'project/create', 'project/import',
+  'project/update', 'project/move', 'project/delete',
+]);
+
+function scopedOfficialProjectCache(scope) {
+  const runtime = runtimeScope(scope);
+  if (!(runtime.officialProjects instanceof Map)) runtime.officialProjects = new Map();
+  return runtime.officialProjects;
+}
+
+async function scopedOfficialProjectId(scope, project) {
+  const webProjectId = String(project?.id || '');
+  if (!webProjectId) throw scopeError('COLLECTION_PROJECT_SCOPE_UNAVAILABLE', '当前集合项目缺少可用标识。', 503);
+  const cache = scopedOfficialProjectCache(scope);
+  const cached = cache.get(webProjectId);
+  if (cached) return cached;
+  if (!registry.getRequest('project/create')) {
+    throw scopeError('COLLECTION_PROJECT_SCOPE_UNAVAILABLE', '当前官方版本不支持集合项目映射。', 503);
+  }
+  const official = await codex.request('project/create', {
+    idempotencyKey: webProjectId,
+    name: project.name,
+    roots: [{ path: project.path }],
+    metadata: { collectionId: scope.collection.id, webProjectId },
+  });
+  const officialProjectId = typeof official?.project?.id === 'string' ? official.project.id : '';
+  if (!officialProjectId) throw scopeError('OFFICIAL_PROJECT_INVALID', '官方项目创建结果缺少标识。', 502);
+  cache.set(webProjectId, officialProjectId);
+  return officialProjectId;
+}
+
+function projectContainsPath(projectPath, candidatePath) {
+  const root = resolvedPath(projectPath);
+  const candidate = resolvedPath(candidatePath);
+  if (!root || !candidate) return false;
+  const relative = path.relative(root, candidate);
+  return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
+}
+
 async function guardCollectionRequest(method, params) {
   const scope = collectionContext.getStore();
   if (!scope?.collection) return;
@@ -1255,17 +1295,26 @@ async function guardCollectionRequest(method, params) {
     params.cwd = project.path;
     delete params.projectId;
     if (properties.projectId && registry.getRequest('project/create')) {
-      const official = await codex.request('project/create', { idempotencyKey: project.id,
-        name: project.name, roots: [{ path: project.path }], metadata: { collectionId: scope.collection.id, webProjectId: project.id } });
-      if (!official.project?.id) throw scopeError('OFFICIAL_PROJECT_INVALID', '官方项目创建结果缺少标识。', 502);
-      params.projectId = official.project.id;
+      params.projectId = await scopedOfficialProjectId(scope, project);
     }
     delete params.dynamicTools;
   }
-  if (method === 'command/exec' && !params.cwd) params.cwd = project.path;
+  if ((method === 'turn/start' || method === 'thread/settings/update') && properties.cwd) params.cwd = project.path;
+  if (method === 'command/exec' && properties.cwd) {
+    if (params.cwd === undefined || params.cwd === null || params.cwd === '') params.cwd = project.path;
+    else {
+      const requestedCwd = resolvedPath(params.cwd);
+      if (!projectContainsPath(project.path, requestedCwd)) {
+        throw scopeError('COMMAND_PROJECT_CWD_MISMATCH', '命令工作目录必须位于当前项目目录内。', 403);
+      }
+      params.cwd = requestedCwd;
+    }
+  }
   const threadIds = [...new Set([
     ...(typeof params.threadId === 'string' ? [params.threadId] : []),
     ...(Array.isArray(params.threadIds) ? params.threadIds : []),
+    ...(method === 'thread/list' && typeof params.ancestorThreadId === 'string' ? [params.ancestorThreadId] : []),
+    ...(method === 'thread/list' && typeof params.parentThreadId === 'string' ? [params.parentThreadId] : []),
   ])];
   for (const threadId of threadIds) {
     let cwd = scope.threads.get(threadId);
@@ -1277,6 +1326,52 @@ async function guardCollectionRequest(method, params) {
     }
     if (cwd !== project.path) {
       throw scopeError('THREAD_PROJECT_MISMATCH', '此会话属于其他项目，请切换到对应项目。', 403);
+    }
+  }
+  if (method === 'thread/metadata/update' && Object.hasOwn(params, 'projectId')) {
+    const officialProjectId = await scopedOfficialProjectId(scope, project);
+    if (params.projectId === null || params.projectId === '') params.projectId = officialProjectId;
+    else if (params.projectId !== officialProjectId) {
+      throw scopeError('PROJECT_PROJECT_MISMATCH', '此项目元数据属于其他项目，请切换到对应项目。', 403);
+    }
+  }
+  if (COLLECTION_PROJECT_METHODS.has(method)) {
+    if (method === 'project/list') {
+      throw scopeError('COLLECTION_PROJECT_LIST_UNAVAILABLE', '集合项目只能通过网页项目路由读取，不能跨项目列出官方项目。', 403);
+    }
+    if (method === 'project/import') {
+      throw scopeError('COLLECTION_PROJECT_IMPORT_UNSUPPORTED', '集合内项目必须使用当前网页项目的官方项目映射。', 400);
+    }
+    if (method === 'project/delete') {
+      throw scopeError('COLLECTION_PROJECT_DELETE_UNSUPPORTED', '请通过集合删除流程移除项目及其运行时数据。', 400);
+    }
+    if (method === 'project/create') {
+      // project/create is still an official request, but its identity and root
+      // are owned by the current Web project.  This keeps a raw RPC caller from
+      // creating an unscoped project in the collection runtime.
+      params.idempotencyKey = String(project.id);
+      params.name = project.name;
+      params.roots = [{ path: project.path }];
+      const metadata = params.metadata && typeof params.metadata === 'object' && !Array.isArray(params.metadata)
+        ? params.metadata : {};
+      params.metadata = { ...metadata, collectionId: String(scope.collection.id), webProjectId: String(project.id) };
+    } else {
+      const officialProjectId = await scopedOfficialProjectId(scope, project);
+      if (params.projectId !== officialProjectId) {
+        throw scopeError('PROJECT_PROJECT_MISMATCH', '此项目操作属于其他项目，请切换到对应项目。', 403);
+      }
+      if (method === 'project/update' && Object.hasOwn(params, 'name')) params.name = project.name;
+      if (method === 'project/update' && Object.hasOwn(params, 'roots')) params.roots = [{ path: project.path }];
+      if (method === 'project/update' && Object.hasOwn(params, 'metadata')) {
+        const metadata = params.metadata && typeof params.metadata === 'object' && !Array.isArray(params.metadata)
+          ? params.metadata : {};
+        params.metadata = { ...metadata, collectionId: String(scope.collection.id), webProjectId: String(project.id) };
+      }
+      if (method === 'project/move' && params.beforeProjectId !== undefined
+          && params.beforeProjectId !== null && params.beforeProjectId !== ''
+          && params.beforeProjectId !== officialProjectId) {
+        throw scopeError('PROJECT_PROJECT_MISMATCH', '项目排序目标属于其他项目，请切换到对应项目。', 403);
+      }
     }
   }
   if (method === 'turn/start' || method === 'turn/steer') {

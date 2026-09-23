@@ -1,5 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
+import fs from 'node:fs/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { CollectionStore } from './collection-store.mjs';
@@ -27,6 +28,37 @@ async function waitForStop(promise, phase, timeoutMs) {
       }),
     ]);
   } finally { clearTimeout(timer); }
+}
+
+function referencesCollection(target, collectionPath) {
+  const pathname = target.endsWith(' (deleted)') ? target.slice(0, -10) : target;
+  return pathname === collectionPath || pathname.startsWith(`${collectionPath}${path.sep}`);
+}
+
+// Stopping the owned namespace does not close file descriptors opened by a
+// separate host process. Refuse to unlink while a visible process still holds
+// a collection path, so a successful response does not conceal retained disk
+// blocks or an active working directory. This is a pre-delete guard, not a
+// claim that external processes or filesystem snapshots are under our control.
+async function assertNoExternalReferences(collectionPath) {
+  if (process.platform !== 'linux') return;
+  let canonical;
+  try { canonical = await fs.realpath(collectionPath); }
+  catch (error) { if (error.code === 'ENOENT') return; throw error; }
+  const pids = (await fs.readdir('/proc')).filter((entry) => /^[0-9]+$/.test(entry));
+  for (const pid of pids) {
+    const directory = `/proc/${pid}`;
+    const links = ['cwd', 'root'];
+    const descriptors = await fs.readdir(`${directory}/fd`).catch(() => []);
+    links.push(...descriptors.map((descriptor) => `fd/${descriptor}`));
+    for (const link of links) {
+      const target = await fs.readlink(`${directory}/${link}`).catch(() => '');
+      if (referencesCollection(target, canonical)) {
+        throw failure('COLLECTION_OPEN_REFERENCES',
+          `集合仍被设备上的进程 ${pid} 使用。请关闭该进程后重试，集合文件尚未删除。`);
+      }
+    }
+  }
 }
 
 // The registry owns identities; this host owns live processes and request
@@ -154,7 +186,8 @@ export class CollectionHost {
 
   async delete(id, confirmName) {
     return this.exclusive(id, async () => {
-      try { await this.store.beginDelete(id, confirmName); }
+      let collection;
+      try { collection = await this.store.beginDelete(id, confirmName); }
       catch (error) {
         // A lost successful HTTP response must remain safely retryable without
         // retaining deleted names or a growing tombstone history.
@@ -165,6 +198,7 @@ export class CollectionHost {
       }
       try {
         await this.stop(id);
+        await assertNoExternalReferences(collection.path);
         return await this.store.finishDelete(id);
       } catch (error) {
         if (this.store.markDeleteFailed) await this.store.markDeleteFailed(id, error);

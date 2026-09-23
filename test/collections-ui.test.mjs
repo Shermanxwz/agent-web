@@ -22,6 +22,8 @@ class FakeElement {
     this.attributes={};
     this.listeners=new Map();
     this.disabled=false;
+    this.hidden=false;
+    this.tabIndex=0;
     this.style={};
   }
   append(...nodes) { for(const node of nodes.filter(Boolean)){ if(node.parentNode)node.parentNode.removeChild(node); node.parentNode=this; this.children.push(node); } }
@@ -30,9 +32,24 @@ class FakeElement {
   removeChild(node) { const index=this.children.indexOf(node); if(index>=0){this.children.splice(index,1);node.parentNode=null;} return node; }
   remove() { this.parentNode?.removeChild(this); }
   setAttribute(name,value) { this.attributes[name]=String(value); if(name==='id')this.id=String(value); }
-  addEventListener(type,handler) { this.listeners.set(type,handler); }
+  getAttribute(name) { return this.attributes[name]??null; }
+  addEventListener(type,handler) {
+    const previous=this.listeners.get(type);
+    this.listeners.set(type,previous?event=>{previous(event);handler(event)}:handler);
+  }
   click() { if(!this.disabled)this.listeners.get('click')?.({stopPropagation(){}}); }
-  focus() { this.focused=true; }
+  querySelectorAll(selector) {
+    const selectors=String(selector||'').split(',').map(value=>value.trim()).filter(Boolean);
+    return allNodes(this).slice(1).filter(node=>selectors.some(value=>{
+      if(value==='button'||value==='input'||value==='select'||value==='textarea'||value==='summary')return node.tagName===value.toUpperCase();
+      if(value==='a[href]')return node.tagName==='A'&&node.attributes.href!==undefined;
+      if(value==='[tabindex]')return node.attributes.tabindex!==undefined;
+      return false;
+    }));
+  }
+  getClientRects() { return this.parentNode?[{}]:[]; }
+  focus() { this.focused=true; if(globalThis.document)globalThis.document.activeElement=this; }
+  get isConnected() { return Boolean(this.parentNode); }
   get lastElementChild() { return this.children.at(-1)||null; }
 }
 
@@ -41,9 +58,9 @@ function installBrowser(search='') {
   const listeners=new Map(),root=new FakeElement('section'),body=new FakeElement('body');
   const location={href:`https://example.test/${search}`,search,assign(value){this.assigned=String(value)},reload(){this.reloaded=true}};
   const window={location,addEventListener(type,handler){listeners.set(type,handler)},listeners};
-  const document={documentElement:{lang:'zh-CN'},body,createElement(tag){return new FakeElement(tag)},getElementById(){return null}};
+  const document={documentElement:{lang:'zh-CN'},body,activeElement:null,createElement(tag){return new FakeElement(tag)},getElementById(){return null}};
   globalThis.window=window;globalThis.document=document;globalThis.requestAnimationFrame=callback=>callback();
-  return {root,window,restore(){if(previous.window===undefined)delete globalThis.window;else globalThis.window=previous.window;if(previous.document===undefined)delete globalThis.document;else globalThis.document=previous.document;if(previous.requestAnimationFrame===undefined)delete globalThis.requestAnimationFrame;else globalThis.requestAnimationFrame=previous.requestAnimationFrame;}};
+  return {root,body,window,restore(){if(previous.window===undefined)delete globalThis.window;else globalThis.window=previous.window;if(previous.document===undefined)delete globalThis.document;else globalThis.document=previous.document;if(previous.requestAnimationFrame===undefined)delete globalThis.requestAnimationFrame;else globalThis.requestAnimationFrame=previous.requestAnimationFrame;}};
 }
 
 function response(body,ok=true,status=ok?200:401) { return {ok,status,json:async()=>body}; }
@@ -95,6 +112,27 @@ test('collection inventory retries after auth and reloads on app-ready', async (
   } finally { browser.restore(); }
 });
 
+test('collection inventory keeps existing data visible and surfaces refresh errors', async () => {
+  const browser=installBrowser();
+  let calls=0;
+  const fetchImpl=async()=>{
+    calls+=1;
+    return calls===1
+      ? response({root:'/srv/collections',collections:[{id:'col-1',name:'Demo',status:'active',projects:[]}],capabilities:{supported:true}})
+      : response({error:'STATE_UNAVAILABLE',message:'集合状态暂时不可用'},false,503);
+  };
+  try {
+    const controller=initCollectionsUI({root:browser.root,fetchImpl,bridge:{setCollectionContext(){}}});
+    await settle();
+    assert.equal(controller.data.collections[0].id,'col-1');
+    await controller.load({silent:true});
+    assert.equal(controller.error.status,503);
+    assert.ok(allNodes(browser.root).some(node=>node.textContent==='集合状态暂时不可用'));
+    assert.ok(allNodes(browser.root).some(node=>node.tagName==='BUTTON'&&node.textContent==='重试'));
+    assert.ok(allNodes(browser.root).some(node=>node.dataset.collectionId==='col-1'));
+  } finally { browser.restore(); }
+});
+
 test('usage always measures again instead of returning a stale cache entry', async () => {
   const browser=installBrowser();
   let calls=0;
@@ -141,6 +179,27 @@ test('collection dialogs include actions and close by removing their overlay', (
     assert.ok(rootActions);
     assert.deepEqual(rootActions.children.map(node=>node.textContent),['取消','保存']);
     assert.doesNotThrow(()=>controller.closeDialog());
+  } finally { browser.restore(); }
+});
+
+test('collection dialogs expose labels, trap Tab, and restore focus on Escape', () => {
+  const browser=installBrowser();
+  try {
+    const opener=new FakeElement('button');browser.body.append(opener);opener.focus();
+    const controller=new CollectionsController({root:browser.root,fetchImpl:async()=>response({})});
+    controller.openNameDialog({mode:'create'});
+    const overlay=controller.dialog.overlay,controls=overlay.querySelectorAll('button, input, select, textarea, a[href], summary, [tabindex]');
+    assert.equal(overlay.getAttribute('role'),'dialog');
+    const titleId=overlay.getAttribute('aria-labelledby'),descriptionId=overlay.getAttribute('aria-describedby');
+    assert.ok(titleId&&descriptionId);
+    assert.equal(allNodes(overlay).find(node=>node.id===titleId)?.tagName,'H2');
+    assert.equal(allNodes(overlay).find(node=>node.id===descriptionId)?.tagName,'P');
+    const first=controls[0],last=controls.at(-1);assert.ok(first&&last);
+    last.focus();let prevented=false;
+    overlay.listeners.get('keydown')({key:'Tab',shiftKey:false,preventDefault(){prevented=true},stopPropagation(){}});
+    assert.equal(prevented,true);assert.equal(globalThis.document.activeElement,first);
+    overlay.listeners.get('keydown')({key:'Escape',preventDefault(){},stopPropagation(){}});
+    assert.equal(controller.dialog,null);assert.equal(globalThis.document.activeElement,opener);
   } finally { browser.restore(); }
 });
 

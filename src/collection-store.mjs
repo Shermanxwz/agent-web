@@ -21,6 +21,11 @@ const O_NOFOLLOW = fsConstants.O_NOFOLLOW || 0;
 const O_DIRECTORY = fsConstants.O_DIRECTORY || 0;
 const MEMORY_DIRECTORY_FLAGS = fsConstants.O_RDONLY | O_NOFOLLOW | O_DIRECTORY;
 const MEMORY_FILE_FLAGS = fsConstants.O_RDONLY | O_NOFOLLOW;
+const CREATE_INTENT_PREFIX = '.collection-create-';
+const CREATE_INTENT_SUFFIX = '.json';
+const CREATE_INTENT_VERSION = 1;
+const CREATE_INTENT_MAX_BYTES = 64 * 1024;
+const DURABLE_DIRECTORY_UNSUPPORTED = new Set(['EINVAL', 'ENOTSUP', 'EOPNOTSUPP']);
 // Usage is an observational scan and is bounded so a malformed or enormous
 // tree cannot monopolize the service. Deletion deliberately uses an unlimited
 // preflight and is therefore not blocked by this reporting limit.
@@ -40,6 +45,7 @@ function httpStatusForCode(code) {
   if (code === 'COLLECTION_NOT_FOUND' || code === 'PROJECT_NOT_FOUND' || code?.endsWith('_NOT_FOUND')) return 404;
   if (code === 'DELETE_CONFIRMATION_REQUIRED' || code?.startsWith('INVALID_')) return 400;
   if (code === 'REGISTRY_INVALID' || code === 'REGISTRY_WRITE_FAILED') return 500;
+  if (code === 'REGISTRY_COMMIT_UNCERTAIN') return 503;
   if (code === 'ROOT_UNAVAILABLE' || code === 'STATE_UNAVAILABLE' || code === 'STATE_REPLACED' || code === 'PATH_REPLACED') return 503;
   if (code === 'MEMORY_PATH_UNSAFE' || code === 'MEMORY_READ_FAILED' || code === 'MEMORY_WRITE_FAILED') return 503;
   return 409;
@@ -190,6 +196,38 @@ function parseIdentity(value, label) {
   };
 }
 
+function createIntentPath(stateDir, id) {
+  return path.join(stateDir, `${CREATE_INTENT_PREFIX}${id}${CREATE_INTENT_SUFFIX}`);
+}
+
+function decodeCreateIntent(value) {
+  if (!value || typeof value !== 'object' || value.version !== CREATE_INTENT_VERSION) return null;
+  const id = String(value.id || '');
+  if (!COLLECTION_ID.test(id)) return null;
+  const name = normalizeName(value.name, '集合名称');
+  const rootPath = asAbsolute(value.rootPath, 'creation root');
+  const collectionPath = asAbsolute(value.collectionPath, 'creation collection');
+  if (path.dirname(collectionPath) !== rootPath || path.basename(collectionPath) !== id) return null;
+  const rootIdentity = parseIdentity(value.rootIdentity, 'creation root');
+  const collectionIdentity = value.collectionIdentity == null ? null : parseIdentity(value.collectionIdentity, 'creation collection');
+  return { version: CREATE_INTENT_VERSION, id, name, rootPath, collectionPath, rootIdentity, collectionIdentity };
+}
+
+async function syncDirectoryDurably(directory) {
+  let handle;
+  try {
+    handle = await fs.open(directory, MEMORY_DIRECTORY_FLAGS);
+    await handle.sync();
+  } catch (error) {
+    // A few filesystems do not support fsync on directory descriptors. The
+    // file fsync and atomic rename still provide the strongest portable
+    // guarantee available there; surface every other failure.
+    if (!DURABLE_DIRECTORY_UNSUPPORTED.has(error?.code)) throw error;
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
 function errorRecord(error, bytesFreed = undefined) {
   const record = {
     code: typeof error?.code === 'string' ? error.code : 'DELETE_FAILED',
@@ -282,6 +320,13 @@ export class CollectionStore {
     await this._ensureStateDirectory(true);
     const registry = await this._readRegistry();
     if (!registry) {
+      // The registry is created before the first collection can be created.
+      // A later missing registry therefore cannot be assumed to describe a
+      // fresh installation: replacing it with an empty one could orphan
+      // registered collections. Refuse to initialize when collection-owned
+      // recovery evidence is present, while allowing the gateway's other
+      // state files to coexist in this directory.
+      await this._assertFreshState();
       const rootIdentity = await this._validateRoot(this.defaultRoot, { allowCreate: true, label: 'defaultRoot' });
       this._root = this.defaultRoot;
       this._rootIdentity = rootIdentity;
@@ -291,6 +336,10 @@ export class CollectionStore {
       return;
     }
 
+    // Recovery may delete only an intent that is absent from a trusted
+    // registry. Keep this boundary explicit: malformed, partially decoded or
+    // replaced registries must fail closed before any orphan cleanup runs.
+    let registryTrusted = false;
     if (registry.version !== REGISTRY_VERSION || !Array.isArray(registry.collections)) {
       throw failure('REGISTRY_INVALID', '项目集合注册表版本或结构无效。');
     }
@@ -302,6 +351,7 @@ export class CollectionStore {
     this._rootIdentity = rootIdentity;
     this._collections = registry.collections.map((item, index) => this._decodeCollection(item, index));
     this._assertNoNestedCollectionRoots(this._root, { allowCurrentRoot: true });
+    registryTrusted = true;
     // A removable/custom mount may be unavailable during service startup. Keep
     // the registry loaded so list() can report the condition and an explicit
     // create/get/delete operation can return a precise storage error. Never
@@ -311,7 +361,33 @@ export class CollectionStore {
     } catch (error) {
       this._rootError = errorRecord(error);
     }
+    if (registryTrusted) await this._recoverCreateIntents();
     this._initialized = true;
+  }
+
+  async _assertFreshState() {
+    let stateEntries;
+    try { stateEntries = await fs.readdir(this.stateDir); }
+    catch (error) { throw failure('REGISTRY_INVALID', '注册表缺失且状态目录无法确认。', { cause: error.code }); }
+    if (stateEntries.some((name) => name.startsWith(CREATE_INTENT_PREFIX))) {
+      throw failure('REGISTRY_INVALID', '注册表缺失且存在未完成的项目集合状态。');
+    }
+
+    let rootStat;
+    try { rootStat = await fs.lstat(this.defaultRoot); }
+    catch (error) {
+      if (isMissing(error)) return;
+      throw failure('REGISTRY_INVALID', '注册表缺失且默认根目录无法确认。', { cause: error.code });
+    }
+    if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) {
+      throw failure('REGISTRY_INVALID', '注册表缺失且默认根目录不是受保护的普通目录。');
+    }
+    let rootEntries;
+    try { rootEntries = await fs.readdir(this.defaultRoot); }
+    catch (error) { throw failure('REGISTRY_INVALID', '注册表缺失且默认根目录无法确认。', { cause: error.code }); }
+    if (rootEntries.some((name) => COLLECTION_ID.test(name))) {
+      throw failure('REGISTRY_INVALID', '注册表缺失且默认根目录包含项目集合目录。');
+    }
   }
 
   _enqueue(task) {
@@ -503,6 +579,141 @@ export class CollectionStore {
     catch (error) { throw failure('REGISTRY_INVALID', '项目集合注册表不是有效 JSON。', { cause: error.message }); }
   }
 
+  async _writeCreateIntent(intent) {
+    await this._assertStateIdentity();
+    const target = createIntentPath(this.stateDir, intent.id);
+    const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`;
+    let handle;
+    try {
+      handle = await fs.open(temporary, 'wx', 0o600);
+      await handle.writeFile(`${JSON.stringify({
+        version: CREATE_INTENT_VERSION,
+        id: intent.id,
+        name: intent.name,
+        rootPath: intent.rootPath,
+        rootIdentity: clone(intent.rootIdentity),
+        collectionPath: intent.collectionPath,
+        collectionIdentity: clone(intent.collectionIdentity),
+      })}\n`, 'utf8');
+      await handle.sync();
+      await handle.close();
+      handle = undefined;
+      await fs.rename(temporary, target);
+      try { await fs.chmod(target, 0o600); } catch { /* best effort */ }
+      await syncDirectoryDurably(this.stateDir);
+    } catch (error) {
+      if (handle) await handle.close().catch(() => {});
+      await fs.unlink(temporary).catch(() => {});
+      throw failure('REGISTRY_WRITE_FAILED', '项目集合创建意图写入失败。', { cause: error.code || error.message });
+    }
+  }
+
+  async _removeCreateIntent(id) {
+    await this._assertStateIdentity();
+    const target = createIntentPath(this.stateDir, id);
+    let stat;
+    try { stat = await fs.lstat(target); }
+    catch (error) {
+      if (isMissing(error)) return false;
+      throw failure('REGISTRY_WRITE_FAILED', '项目集合创建意图无法读取。', { cause: error.code });
+    }
+    if (stat.isSymbolicLink() || !stat.isFile()) {
+      throw failure('STATE_REPLACED', '项目集合创建意图不是受保护的普通文件。');
+    }
+    await fs.unlink(target);
+    await syncDirectoryDurably(this.stateDir);
+    return true;
+  }
+
+  async _readCreateIntent(file, id) {
+    let stat;
+    try { stat = await fs.lstat(file); }
+    catch (error) {
+      if (isMissing(error)) return null;
+      return undefined;
+    }
+    if (stat.isSymbolicLink() || !stat.isFile() || stat.size > CREATE_INTENT_MAX_BYTES || (stat.mode & 0o077)) return undefined;
+    let value;
+    try { value = JSON.parse(await fs.readFile(file, 'utf8')); }
+    catch { return undefined; }
+    let intent;
+    try { intent = decodeCreateIntent(value); }
+    catch { return undefined; }
+    if (!intent || intent.id !== id) return undefined;
+    return intent;
+  }
+
+  async _recoverCreateIntents() {
+    let entries;
+    try { entries = await fs.readdir(this.stateDir, { withFileTypes: true }); }
+    catch { return; }
+    const registered = new Set(this._collections.map((collection) => collection.id));
+    for (const entry of entries) {
+      if (!entry.name.startsWith(CREATE_INTENT_PREFIX) || !entry.name.endsWith(CREATE_INTENT_SUFFIX)) continue;
+      const id = entry.name.slice(CREATE_INTENT_PREFIX.length, -CREATE_INTENT_SUFFIX.length);
+      if (!COLLECTION_ID.test(id) || !entry.isFile() || entry.isSymbolicLink()) continue;
+      const file = path.join(this.stateDir, entry.name);
+      const intent = await this._readCreateIntent(file, id);
+      if (!intent) continue;
+
+      // A successful registry commit can be followed by a crash before the
+      // intent cleanup. It is safe to discard that stale intent without
+      // touching the collection itself.
+      if (registered.has(intent.id)) {
+        await this._removeCreateIntent(intent.id).catch(() => {});
+        continue;
+      }
+
+      // The intent owns one exact root identity and one direct child path. If
+      // a mount was replaced, went offline, or gained a symlink, leave both
+      // the intent and data for an operator/retry instead of deleting a path
+      // that may now belong to someone else.
+      let rootIdentity;
+      try { rootIdentity = await this._readDirectoryIdentity(intent.rootPath, '创建根目录', { access: true }); }
+      catch { continue; }
+      if (!sameIdentity(rootIdentity, intent.rootIdentity)) continue;
+
+      let targetStat;
+      try { targetStat = await fs.lstat(intent.collectionPath); }
+      catch (error) {
+        if (isMissing(error)) await this._removeCreateIntent(intent.id).catch(() => {});
+        continue;
+      }
+      if (targetStat.isSymbolicLink() || !targetStat.isDirectory()) continue;
+
+      let collectionIdentity;
+      try { collectionIdentity = await this._readDirectoryIdentity(intent.collectionPath, '未登记集合目录', { access: true }); }
+      catch { continue; }
+      if (intent.collectionIdentity && !sameIdentity(collectionIdentity, intent.collectionIdentity)) continue;
+
+      // A crash before the post-mkdir identity update leaves no trustworthy
+      // directory identity. Only an untouched empty directory is removable
+      // in that phase; any content requires the persisted identity update.
+      if (!intent.collectionIdentity) {
+        let children;
+        try { children = await fs.readdir(intent.collectionPath); }
+        catch { continue; }
+        if (children.length) continue;
+      }
+
+      const collection = {
+        id: intent.id,
+        name: intent.name,
+        path: intent.collectionPath,
+        _guard: {
+          rootPath: intent.rootPath,
+          rootIdentity: clone(intent.rootIdentity),
+          collectionIdentity: clone(intent.collectionIdentity || collectionIdentity),
+          projects: {},
+        },
+      };
+      let removed = false;
+      try { removed = await this._removeUnregisteredCollection(collection); }
+      catch { /* preserve the intent for a safe retry */ }
+      if (removed) await this._removeCreateIntent(intent.id).catch(() => {});
+    }
+  }
+
   _registryValue() {
     return {
       version: REGISTRY_VERSION,
@@ -530,6 +741,7 @@ export class CollectionStore {
     await this._assertStateIdentity();
     const temporary = path.join(this.stateDir, `.${REGISTRY_FILE}.${process.pid}.${randomUUID()}.tmp`);
     let handle;
+    let renamed = false;
     try {
       handle = await fs.open(temporary, 'wx', 0o600);
       await handle.writeFile(`${JSON.stringify(this._registryValue(), null, 2)}\n`, 'utf8');
@@ -537,12 +749,32 @@ export class CollectionStore {
       await handle.close();
       handle = undefined;
       await fs.rename(temporary, this.registryPath);
+      renamed = true;
       try { await fs.chmod(this.registryPath, 0o600); } catch { /* best effort */ }
+      try {
+        await this._syncRegistryDirectory();
+      } catch (error) {
+        // The atomic rename already made this registry version visible. A
+        // directory fsync failure therefore leaves the durable state
+        // uncertain; callers must preserve data that the new registry may
+        // already reference instead of treating this as an ordinary write
+        // failure and rolling it back.
+        const uncertain = failure('REGISTRY_COMMIT_UNCERTAIN', '项目集合注册表提交状态无法确认。', {
+          cause: error.code || error.message,
+        });
+        uncertain.committed = true;
+        throw uncertain;
+      }
     } catch (error) {
       if (handle) await handle.close().catch(() => {});
       await fs.unlink(temporary).catch(() => {});
+      if (renamed && error?.committed === true) throw error;
       throw failure('REGISTRY_WRITE_FAILED', '项目集合注册表写入失败。', { cause: error.code || error.message });
     }
+  }
+
+  async _syncRegistryDirectory() {
+    await syncDirectoryDurably(this.stateDir);
   }
 
   async _find(id) {
@@ -771,24 +1003,38 @@ export class CollectionStore {
       const id = idForCollection();
       const collectionPath = path.join(this._root, id);
       if (!isPathInside(this._root, collectionPath)) throw failure('PATH_REPLACED', '集合路径不在当前根目录内。');
-      try { await fs.mkdir(collectionPath, { mode: 0o700 }); }
-      catch (error) { throw failure('COLLECTION_CREATE_FAILED', '项目集合目录创建失败。', { cause: error.code }); }
-      const collectionIdentity = await this._readDirectoryIdentity(collectionPath, '集合目录', { access: true });
-      const collection = {
+      const intent = {
+        version: CREATE_INTENT_VERSION,
         id,
         name: collectionName,
-        path: collectionPath,
-        status: 'active',
-        createdAt: new Date().toISOString(),
-        projects: [],
-        _guard: {
-          rootPath: this._root,
-          rootIdentity: clone(this._rootIdentity),
-          collectionIdentity,
-          projects: {},
-        },
+        rootPath: this._root,
+        rootIdentity: clone(this._rootIdentity),
+        collectionPath,
+        collectionIdentity: null,
       };
+      await this._writeCreateIntent(intent);
+      let directoryCreated = false;
+      let collection = null;
       try {
+        await fs.mkdir(collectionPath, { mode: 0o700 });
+        directoryCreated = true;
+        const collectionIdentity = await this._readDirectoryIdentity(collectionPath, '集合目录', { access: true });
+        intent.collectionIdentity = collectionIdentity;
+        await this._writeCreateIntent(intent);
+        collection = {
+          id,
+          name: collectionName,
+          path: collectionPath,
+          status: 'active',
+          createdAt: new Date().toISOString(),
+          projects: [],
+          _guard: {
+            rootPath: this._root,
+            rootIdentity: clone(this._rootIdentity),
+            collectionIdentity,
+            projects: {},
+          },
+        };
         for (const parts of Object.values(PUBLIC_DIRECTORY_NAMES)) {
           const target = path.join(collectionPath, ...parts);
           await fs.mkdir(target, { recursive: false, mode: 0o700 });
@@ -796,9 +1042,30 @@ export class CollectionStore {
         }
         this._collections.push(collection);
         await this._writeRegistry();
+        await this._removeCreateIntent(id).catch(() => {});
       } catch (error) {
-        this._collections = this._collections.filter((item) => item !== collection);
-        await this._removeUnregisteredCollection(collection).catch(() => {});
+        // Once _writeRegistry has renamed the new registry, its collection
+        // entry may already be durable even if the following directory fsync
+        // failed. Keep the in-memory record, directory and intent intact so a
+        // later restart can reconcile either committed state safely.
+        const commitUncertain = error?.committed === true;
+        if (!commitUncertain && collection) this._collections = this._collections.filter((item) => item !== collection);
+        let removed = !directoryCreated && !commitUncertain;
+        if (!commitUncertain && directoryCreated && intent.collectionIdentity) {
+          const cleanup = collection || {
+            id,
+            name: collectionName,
+            path: collectionPath,
+            _guard: {
+              rootPath: intent.rootPath,
+              rootIdentity: clone(intent.rootIdentity),
+              collectionIdentity: clone(intent.collectionIdentity),
+              projects: {},
+            },
+          };
+          removed = await this._removeUnregisteredCollection(cleanup).catch(() => false);
+        }
+        if (!commitUncertain && removed) await this._removeCreateIntent(id).catch(() => {});
         if (error instanceof CollectionStoreError) throw error;
         throw failure('COLLECTION_CREATE_FAILED', '项目集合初始化失败。', { cause: error.code || error.message });
       }
@@ -811,10 +1078,11 @@ export class CollectionStore {
       await this._assertDirectoryIdentity(collection._guard.rootPath, collection._guard.rootIdentity, '集合根目录', { access: true });
       await this._assertDirectoryIdentity(collection.path, collection._guard.collectionIdentity, '集合目录', { access: true });
     } catch {
-      return;
+      return false;
     }
     const scanned = await this._scanTree(collection.path, collection._guard.collectionIdentity, { allowRoot: true, maxEntries: Infinity, maxDepth: Infinity });
     await this._deleteScannedTree(scanned, collection);
+    return true;
   }
 
   async addProject(id, { name } = {}) {
@@ -839,6 +1107,9 @@ export class CollectionStore {
       collection._guard.projects[projectId] = identity;
       try { await this._writeRegistry(); }
       catch (error) {
+        // The registry rename may have committed this project already. Do not
+        // remove its directory or roll back memory on an uncertain commit.
+        if (error?.committed === true) throw error;
         collection.projects = collection.projects.filter((item) => item !== project);
         delete collection._guard.projects[projectId];
         await fs.rmdir(projectPath).catch(() => {});

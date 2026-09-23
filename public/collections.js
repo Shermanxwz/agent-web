@@ -1,3 +1,5 @@
+import { createOverlayFocus } from './overlay-focus.js';
+
 /* The project collection surface is intentionally independent from app.js.
  * It owns only collection management requests and delegates the live official
  * runtime to the small bridge exposed by app.js. */
@@ -56,6 +58,7 @@ export class CollectionsController {
     this.actionErrors=new Map();
     this.retryActions=new Map();
     this.dialog=null;
+    this.dialogSequence=0;
     this.reloadPending=false;
     this.loadInFlight=null;
     this.bound=false;
@@ -210,9 +213,21 @@ export class CollectionsController {
     const normal=this.button(this.t('普通工作区','Regular workspace'),'collections-normal-workspace',()=>this.leaveCollections(),{disabled:!this.scope().collection});normal.setAttribute('aria-current',String(!this.scope().collection));section.append(normal);
     if(this.data.capabilities?.supported===false){section.append(make('div','collections-note',this.data.capabilities.message||this.t('当前后端未启用项目集合。','Collections are unavailable on this server.')));return;}
     if(this.loading&&!this.data.collections.length){section.append(make('div','collections-state',this.t('正在读取集合…','Loading collections…')));return;}
-    if(this.error&&!this.data.collections.length){const box=make('div','collections-state error');box.append(make('div','',this.error.message));box.append(this.button(this.t('重试','Retry'),'collections-retry',()=>void this.load()));section.append(box);return;}
-    if(!this.data.collections.length){section.append(make('div','collections-state',this.t('还没有项目集合','No project collections yet')));return;}
+    if(!this.data.collections.length){
+      if(this.error)section.append(this.renderLoadError());
+      else section.append(make('div','collections-state',this.t('还没有项目集合','No project collections yet')));
+      return;
+    }
+    if(this.error)section.append(this.renderLoadError());
     const list=make('div','collections-list');for(const collection of this.data.collections)list.append(this.renderCollection(collection));section.append(list);
+  }
+
+  renderLoadError() {
+    const box=make('div','collections-state error');
+    box.setAttribute('role','alert');
+    box.append(make('div','',this.error?.message||this.t('集合列表刷新失败。','Could not refresh collections.')));
+    box.append(this.button(this.t('重试','Retry'),'collections-retry',()=>void this.load()));
+    return box;
   }
 
   renderCollection(collection) {
@@ -232,9 +247,32 @@ export class CollectionsController {
     return card;
   }
 
-  closeDialog() { if(this.dialog){this.dialog.overlay?.remove();this.dialog=null;} }
+  closeDialog() {
+    if(!this.dialog)return;
+    const dialog=this.dialog;
+    this.dialog=null;
+    dialog.focus?.close();
+    dialog.overlay?.remove();
+  }
   dialogShell(title,description) {
-    this.closeDialog();const overlay=make('div','modal collection-modal');overlay.setAttribute('role','dialog');overlay.setAttribute('aria-modal','true');const form=make('form','modal-card collection-modal-card');const head=make('div','modal-head');const copy=make('div','');copy.append(make('h2','',title));if(description)copy.append(make('p','muted',description));const close=this.button('×','icon-button',()=>this.closeDialog(),{title:this.t('关闭','Close')});head.append(copy,close);form.append(head);overlay.append(form);overlay.addEventListener('click',event=>{if(event.target===overlay)this.closeDialog()});document.body.append(overlay);this.dialog={overlay,form};return form;
+    this.closeDialog();
+    const overlay=make('div','modal collection-modal');
+    overlay.setAttribute('role','dialog');
+    overlay.setAttribute('aria-modal','true');
+    const sequence=++this.dialogSequence,titleId=`collection-dialog-title-${sequence}`,descriptionId=`collection-dialog-description-${sequence}`;
+    overlay.setAttribute('aria-labelledby',titleId);
+    if(description)overlay.setAttribute('aria-describedby',descriptionId);
+    const form=make('form','modal-card collection-modal-card');
+    const head=make('div','modal-head'),copy=make('div',''),heading=make('h2','',title);
+    heading.setAttribute('id',titleId);
+    copy.append(heading);
+    if(description){const detail=make('p','muted',description);detail.setAttribute('id',descriptionId);copy.append(detail)}
+    const close=this.button('×','icon-button',()=>this.closeDialog(),{title:this.t('关闭','Close')});
+    head.append(copy,close);form.append(head);overlay.append(form);
+    const focus=createOverlayFocus({document,panel:overlay,background:[document.getElementById?.('app')].filter(Boolean),initialFocus:close,media:{matches:true}});
+    overlay.addEventListener('keydown',event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();this.closeDialog()}});
+    overlay.addEventListener('click',event=>{if(event.target===overlay)this.closeDialog()});
+    document.body.append(overlay);this.dialog={overlay,form,focus};focus.open();return form;
   }
   openNameDialog({mode,collection=null}) {
     const isCreate=mode==='create',isProject=mode==='project',title=isCreate?this.t('新建项目集合','New project collection'):isProject?this.t('添加项目','Add project'):this.t('重命名项目集合','Rename project collection');const form=this.dialogShell(title,isProject?this.t('项目会归属于当前集合。','The project will belong to this collection.'):this.t('名称会显示在项目侧栏中。','This name appears in the project sidebar.'));const label=make('label','collection-form-label',this.t('名称','Name')),input=document.createElement('input');input.required=true;input.maxLength=160;input.autocomplete='off';input.value=isCreate||isProject?'':text(collection?.name||'');label.append(input);form.append(label);const error=make('p','error');form.append(error);const actions=make('div','modal-actions');actions.append(this.button(this.t('取消','Cancel'),'secondary-button',()=>this.closeDialog()),this.button(isCreate?this.t('创建','Create'):this.t('保存','Save'),'primary-button',async()=>{const value=normalizeCollectionName(input.value);if(!value){error.textContent=this.t('请输入名称。','Enter a name.');input.focus();return}const submit=actions.lastElementChild;submit.disabled=true;error.textContent='';let result;try{result=isCreate?await this.create(value):isProject?await this.addProject(collection,value):await this.rename(collection,value);if(result){this.closeDialog();}else{const id=encodeURIComponent(String(collection?.id||'')),key=isCreate?'create':isProject?`project:${id}`:`rename:${id}`;error.textContent=this.actionErrors.get(key)?.message||this.t('操作失败，请重试。','The operation failed. Try again.');submit.disabled=false;}}catch(e){error.textContent=e.message;submit.disabled=false;}}));form.append(actions);form.addEventListener('submit',event=>{event.preventDefault();actions.lastElementChild.click()});requestAnimationFrame(()=>input.focus());

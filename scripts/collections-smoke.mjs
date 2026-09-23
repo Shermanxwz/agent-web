@@ -334,6 +334,15 @@ try {
   assert.ok(freeBeforeProbe > freeWithProbe, 'Writing the probe did not consume filesystem free blocks');
   record('owned-files-cache-and-processes-present-before-delete');
   await request(`/api/collections/${a.collection.id}`, { method: 'DELETE', value: { confirmName: 'wrong' }, expected: 400 });
+  const heldFile = await fs.open(probeFile, 'r');
+  try {
+    const refused = (await request(`/api/collections/${a.collection.id}`, {
+      method: 'DELETE', value: { confirmName: a.collection.name }, expected: 409,
+    })).body;
+    assert.equal(refused.error, 'COLLECTION_OPEN_REFERENCES');
+    await fs.access(probeFile);
+    record('external-open-file-blocks-delete');
+  } finally { await heldFile.close(); }
   const deletion = (await request(`/api/collections/${a.collection.id}`, { method: 'DELETE', value: { confirmName: a.collection.name } })).body;
   assert.equal(deletion.deleted, true); owned.delete(a.collection.id);
   assert.ok(deletion.bytesFreed >= Number(allocatedProbeBytes), 'Deleted file inventory omitted the allocated cache probe');

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { spawn } from 'node:child_process';
 import { CollectionHost, collectionContext, scopedConfig } from '../src/collection-host.mjs';
 
 async function setup(t, options = {}) {
@@ -83,6 +84,33 @@ test('failed process stop preserves collection and can be retried without affect
   await fs.access(collection.path);
   assert.equal((await host.list()).collections.length, 1);
   fail = false;
+  assert.equal((await host.delete(collection.id, collection.name)).deleted, true);
+});
+
+test('deletion refuses an external open file until its handle is closed', { skip: process.platform !== 'linux' }, async (t) => {
+  const { host, collection, project } = await setup(t);
+  const ownedFile = path.join(project.path, 'held.bin');
+  await fs.writeFile(ownedFile, Buffer.alloc(1024 * 1024));
+  const handle = await fs.open(ownedFile, 'r');
+  t.after(() => handle.close().catch(() => {}));
+  await assert.rejects(host.delete(collection.id, collection.name), { code: 'COLLECTION_OPEN_REFERENCES' });
+  assert.equal((await host.list()).collections[0].status, 'delete_failed');
+  await fs.access(ownedFile);
+  await handle.close();
+  assert.equal((await host.delete(collection.id, collection.name)).deleted, true);
+  await assert.rejects(fs.access(collection.path), { code: 'ENOENT' });
+});
+
+test('deletion refuses an external process whose working directory is inside the collection', { skip: process.platform !== 'linux' }, async (t) => {
+  const { host, collection, project } = await setup(t);
+  const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { cwd: project.path, stdio: 'ignore' });
+  await new Promise((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject); });
+  t.after(() => { if (child.exitCode === null) child.kill('SIGTERM'); });
+  await assert.rejects(host.delete(collection.id, collection.name), { code: 'COLLECTION_OPEN_REFERENCES' });
+  await fs.access(project.path);
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  child.kill('SIGTERM');
+  await exited;
   assert.equal((await host.delete(collection.id, collection.name)).deleted, true);
 });
 

@@ -30,11 +30,33 @@ if (args[0] === '--version') { console.log('codex-cli 9.9.9-collection-boundary'
 if (args[0] === 'app-server' && args[1] === 'generate-json-schema') {
   const out = args[args.indexOf('--out') + 1];
   const request = (method, ref) => ({ title: method, properties: { id: {}, method: { enum: [method] }, params: { $ref: '#/definitions/' + ref } }, required: ['id', 'method', 'params'] });
+  const fields = (names) => Object.fromEntries(names.map((name) => [name, {}]));
   const req = { definitions: {
     InitializeParams: { type: 'object', properties: { clientInfo: { type: 'object' }, capabilities: { type: 'object' } } },
-    ThreadStartParams: { type: 'object', properties: { cwd: { type: 'string' } } },
-    ThreadListParams: { type: 'object', properties: { cwd: { type: 'string' } } },
-  }, oneOf: [request('initialize', 'InitializeParams'), request('thread/start', 'ThreadStartParams'), request('thread/list', 'ThreadListParams')] };
+    ThreadStartParams: { type: 'object', properties: fields(['cwd', 'projectId']) },
+    ThreadReadParams: { type: 'object', properties: fields(['threadId', 'includeTurns']) },
+    ThreadListParams: { type: 'object', properties: fields(['cwd', 'projectId', 'ancestorThreadId', 'parentThreadId']) },
+    TurnStartParams: { type: 'object', properties: fields(['threadId', 'input', 'cwd']) },
+    ThreadSettingsUpdateParams: { type: 'object', properties: fields(['threadId', 'cwd']) },
+    ThreadMetadataUpdateParams: { type: 'object', properties: fields(['threadId', 'projectId']) },
+    CommandExecParams: { type: 'object', properties: fields(['command', 'cwd']) },
+    ProjectListParams: { type: 'object', properties: fields(['cursor', 'limit', 'sortDirection', 'sortKey']) },
+    ProjectReadParams: { type: 'object', properties: fields(['projectId']) },
+    ProjectCreateParams: { type: 'object', properties: fields(['idempotencyKey', 'name', 'roots', 'metadata']) },
+    ProjectImportParams: { type: 'object', properties: fields(['idempotencyKey', 'name', 'roots', 'metadata', 'threads']) },
+    ProjectUpdateParams: { type: 'object', properties: fields(['projectId', 'name', 'roots', 'metadata']) },
+    ProjectMoveParams: { type: 'object', properties: fields(['projectId', 'beforeProjectId']) },
+    ProjectDeleteParams: { type: 'object', properties: fields(['projectId']) },
+  }, oneOf: [
+    request('initialize', 'InitializeParams'), request('thread/start', 'ThreadStartParams'),
+    request('thread/read', 'ThreadReadParams'), request('thread/list', 'ThreadListParams'),
+    request('turn/start', 'TurnStartParams'), request('thread/settings/update', 'ThreadSettingsUpdateParams'),
+    request('thread/metadata/update', 'ThreadMetadataUpdateParams'), request('command/exec', 'CommandExecParams'),
+    request('project/list', 'ProjectListParams'), request('project/read', 'ProjectReadParams'),
+    request('project/create', 'ProjectCreateParams'), request('project/import', 'ProjectImportParams'),
+    request('project/update', 'ProjectUpdateParams'), request('project/move', 'ProjectMoveParams'),
+    request('project/delete', 'ProjectDeleteParams'),
+  ] };
   const empty = { definitions: {}, oneOf: [] };
   const note = { definitions: {}, oneOf: [
     { title: 'Thread/name/updatedNotification', properties: { method: { enum: ['thread/name/updated'] }, params: { type: 'object' } }, required: ['method', 'params'] },
@@ -50,7 +72,7 @@ if (args[0] === 'app-server' && args[1] === 'generate-json-schema') {
 if (args[0] === 'app-server' && args[1] === 'generate-ts') {
   const out = args[args.indexOf('--out') + 1];
   require('node:fs').mkdirSync(out, { recursive: true });
-  require('node:fs').writeFileSync(require('node:path').join(out, 'ClientRequest.ts'), 'export type ClientRequest = { "method": "initialize" } | { "method": "thread/start" } | { "method": "thread/list" };');
+  require('node:fs').writeFileSync(require('node:path').join(out, 'ClientRequest.ts'), 'export type ClientRequest = { "method": "initialize" } | { "method": "thread/start" } | { "method": "thread/read" } | { "method": "thread/list" } | { "method": "turn/start" } | { "method": "thread/settings/update" } | { "method": "thread/metadata/update" } | { "method": "command/exec" } | { "method": "project/list" } | { "method": "project/read" } | { "method": "project/create" } | { "method": "project/import" } | { "method": "project/update" } | { "method": "project/move" } | { "method": "project/delete" };');
   require('node:fs').writeFileSync(require('node:path').join(out, 'ClientNotification.ts'), 'export type ClientNotification = never;');
   require('node:fs').writeFileSync(require('node:path').join(out, 'ServerRequest.ts'), 'export type ServerRequest = { "method": "item/commandExecution/requestApproval" };');
   require('node:fs').writeFileSync(require('node:path').join(out, 'ServerNotification.ts'), 'export type ServerNotification = { "method": "thread/name/updated" } | { "method": "serverRequest/resolved" };');
@@ -59,17 +81,32 @@ if (args[0] === 'app-server' && args[1] === 'generate-ts') {
 if (args[0] !== 'app-server') process.exit(2);
 const readlineInterface = readline.createInterface({ input: process.stdin });
 const projects = new Map();
+const threads = new Map();
+const officialProjects = new Map();
 let nextThread = 0;
 function send(value) { process.stdout.write(JSON.stringify(value) + '\\n'); }
+function projectFor(params) {
+  const key = String(params?.idempotencyKey || '');
+  let id = officialProjects.get(key);
+  if (!id) { id = 'official-' + key; officialProjects.set(key, id); }
+  return { id, name: params?.name || '', roots: params?.roots || [], metadata: params?.metadata || null };
+}
 readlineInterface.on('line', (line) => {
   const message = JSON.parse(line);
   if (message.method === 'initialize') return send({ id: message.id, result: { codexHome: '/fake', platformFamily: 'unix', platformOs: 'linux' } });
   if (message.method === 'initialized') return;
+  if (message.method === 'project/create') return send({ id: message.id, result: { project: projectFor(message.params) } });
   if (message.method === 'thread/start') {
     const cwd = String(message.params.cwd || '');
     let threadId = projects.get(cwd);
     if (!threadId) { threadId = 'thread-' + (++nextThread); projects.set(cwd, threadId); }
-    return send({ id: message.id, result: { thread: { id: threadId, cwd, turns: [] } } });
+    const thread = { id: threadId, cwd, projectId: message.params.projectId || null, turns: [] };
+    threads.set(threadId, thread);
+    return send({ id: message.id, result: { thread } });
+  }
+  if (message.method === 'thread/read') {
+    const thread = threads.get(String(message.params?.threadId || ''));
+    return send({ id: message.id, result: { thread: thread || { id: message.params?.threadId || '', cwd: '/', turns: [] } } });
   }
   if (message.method === 'thread/list') {
     send({ id: message.id, result: { data: [...projects.values()].map((id) => ({ id, preview: id })) } });
@@ -79,7 +116,7 @@ readlineInterface.on('line', (line) => {
     }, 20);
     return;
   }
-  if (message.id !== undefined) send({ id: message.id, result: {} });
+  if (message.id !== undefined) send({ id: message.id, result: { echo: message.params || {} } });
 });
 `, { mode: 0o755 });
   fs.chmodSync(file, 0o755);
@@ -274,6 +311,69 @@ test('collection SSE and approvals stay isolated between projects', { timeout: 6
   assert.equal(ownResponse.response.status, 200);
   const otherOwnResponse = await request('/api/respond', { method: 'POST', collection: collection, project: projectB, body: { id: approvalB.payload.id, result: {} } });
   assert.equal(otherOwnResponse.response.status, 200);
+
+  // The official protocol exposes cwd and project identity on several
+  // methods.  A collection runtime is shared by its Web projects, so every
+  // one of those fields must be scoped before the request reaches Codex.
+  const turn = await rpc(scopeA, 'turn/start', { threadId: threadA.id, input: [], cwd: projectB.path });
+  assert.equal(turn.response.status, 200);
+  assert.equal(turn.result.echo.cwd, projectA.path);
+  const settings = await rpc(scopeA, 'thread/settings/update', { threadId: threadA.id, cwd: projectB.path });
+  assert.equal(settings.response.status, 200);
+  assert.equal(settings.result.echo.cwd, projectA.path);
+  const foreignMetadata = await rpc(scopeA, 'thread/metadata/update', { threadId: threadA.id, projectId: threadB.projectId });
+  assert.equal(foreignMetadata.response.status, 403);
+  assert.equal(foreignMetadata.body.error, 'PROJECT_PROJECT_MISMATCH');
+  const ownMetadata = await rpc(scopeA, 'thread/metadata/update', { threadId: threadA.id, projectId: threadA.projectId });
+  assert.equal(ownMetadata.response.status, 200);
+  assert.equal(ownMetadata.result.echo.projectId, threadA.projectId);
+  const clearedMetadata = await rpc(scopeA, 'thread/metadata/update', { threadId: threadA.id, projectId: '' });
+  assert.equal(clearedMetadata.response.status, 200);
+  assert.equal(clearedMetadata.result.echo.projectId, threadA.projectId);
+  const rawCreate = await rpc(scopeA, 'project/create', {
+    idempotencyKey: 'foreign-idempotency-key', name: 'Foreign project', roots: [{ path: projectB.path }],
+    metadata: { collectionId: 'foreign-collection', webProjectId: 'foreign-project' },
+  });
+  assert.equal(rawCreate.response.status, 200);
+  assert.equal(rawCreate.result.project.id, threadA.projectId);
+  assert.equal(rawCreate.result.project.name, projectA.name);
+  assert.deepEqual(rawCreate.result.project.roots, [{ path: projectA.path }]);
+  assert.deepEqual(rawCreate.result.project.metadata, { collectionId: collection.id, webProjectId: projectA.id });
+  const foreignRead = await rpc(scopeA, 'project/read', { projectId: threadB.projectId });
+  assert.equal(foreignRead.response.status, 403);
+  assert.equal(foreignRead.body.error, 'PROJECT_PROJECT_MISMATCH');
+  const ownRead = await rpc(scopeA, 'project/read', { projectId: threadA.projectId });
+  assert.equal(ownRead.response.status, 200);
+  const update = await rpc(scopeA, 'project/update', { projectId: threadA.projectId, name: 'Foreign name', roots: [{ path: projectB.path }] });
+  assert.equal(update.response.status, 200);
+  assert.equal(update.result.echo.name, projectA.name);
+  assert.deepEqual(update.result.echo.roots, [{ path: projectA.path }]);
+  const metadataUpdate = await rpc(scopeA, 'project/update', {
+    projectId: threadA.projectId, metadata: { collectionId: 'foreign-collection', webProjectId: 'foreign-project' },
+  });
+  assert.equal(metadataUpdate.response.status, 200);
+  assert.deepEqual(metadataUpdate.result.echo.metadata, { collectionId: collection.id, webProjectId: projectA.id });
+  const foreignMove = await rpc(scopeA, 'project/move', { projectId: threadA.projectId, beforeProjectId: threadB.projectId });
+  assert.equal(foreignMove.response.status, 403);
+  assert.equal(foreignMove.body.error, 'PROJECT_PROJECT_MISMATCH');
+  const foreignDelete = await rpc(scopeA, 'project/delete', { projectId: threadB.projectId });
+  assert.equal(foreignDelete.response.status, 400);
+  assert.equal(foreignDelete.body.error, 'COLLECTION_PROJECT_DELETE_UNSUPPORTED');
+  const list = await rpc(scopeA, 'project/list');
+  assert.equal(list.response.status, 403);
+  assert.equal(list.body.error, 'COLLECTION_PROJECT_LIST_UNAVAILABLE');
+  const imported = await rpc(scopeA, 'project/import', { idempotencyKey: 'foreign', name: 'Foreign', roots: [{ path: projectB.path }] });
+  assert.equal(imported.response.status, 400);
+  assert.equal(imported.body.error, 'COLLECTION_PROJECT_IMPORT_UNSUPPORTED');
+  const foreignCommand = await rpc(scopeA, 'command/exec', { command: ['pwd'], cwd: projectB.path });
+  assert.equal(foreignCommand.response.status, 403);
+  assert.equal(foreignCommand.body.error, 'COMMAND_PROJECT_CWD_MISMATCH');
+  const ownCommand = await rpc(scopeA, 'command/exec', { command: ['pwd'], cwd: projectA.path });
+  assert.equal(ownCommand.response.status, 200);
+  assert.equal(ownCommand.result.echo.cwd, projectA.path);
+  const foreignParent = await rpc(scopeA, 'thread/list', { parentThreadId: threadB.id });
+  assert.equal(foreignParent.response.status, 403);
+  assert.equal(foreignParent.body.error, 'THREAD_PROJECT_MISMATCH');
   eventsA.cancel(); eventsB.cancel();
   if (child.exitCode === null && child.signalCode === null) {
     child.kill('SIGTERM');

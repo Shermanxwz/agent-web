@@ -19,6 +19,27 @@ async function cleanup(dir) {
   await fs.rm(dir, { recursive: true, force: true });
 }
 
+async function writeCreateIntent({ stateDir, root, id, name = 'crashed collection', rootIdentity, collectionIdentity = null }) {
+  const registry = JSON.parse(await fs.readFile(path.join(stateDir, 'collections.json'), 'utf8'));
+  const targetRootIdentity = rootIdentity || registry.rootIdentity;
+  const target = path.join(root, id);
+  await fs.writeFile(path.join(stateDir, `.collection-create-${id}.json`), `${JSON.stringify({
+    version: 1,
+    id,
+    name,
+    rootPath: root,
+    rootIdentity: targetRootIdentity,
+    collectionPath: target,
+    collectionIdentity,
+  })}\n`, { mode: 0o600 });
+  return target;
+}
+
+async function directoryIdentity(target) {
+  const stat = await fs.lstat(target);
+  return { dev: String(stat.dev), ino: String(stat.ino) };
+}
+
 test('creates an isolated collection and returns projects from addProject', async (t) => {
   const { dir, store } = await fixture();
   t.after(() => cleanup(dir));
@@ -38,6 +59,62 @@ test('creates an isolated collection and returns projects from addProject', asyn
   assert.equal(project.name, '前端');
   assert.equal(path.dirname(project.path), collection.projectsPath);
   assert.equal((await store.get(collection.id)).projects[0].id, project.id);
+});
+
+test('preserves a collection when registry rename is followed by an uncertain directory sync', async (t) => {
+  const { dir, stateDir, store } = await fixture();
+  t.after(() => cleanup(dir));
+
+  const syncRegistryDirectory = store._syncRegistryDirectory.bind(store);
+  let fail = true;
+  store._syncRegistryDirectory = async () => {
+    if (fail) {
+      fail = false;
+      const error = new Error('simulated directory fsync failure');
+      error.code = 'EIO';
+      throw error;
+    }
+    return syncRegistryDirectory();
+  };
+
+  await assert.rejects(store.create({ name: '提交状态待确认' }), (error) => (
+    error.code === 'REGISTRY_COMMIT_UNCERTAIN'
+      && error.status === 503
+      && error.committed === true
+  ));
+
+  const registry = JSON.parse(await fs.readFile(path.join(stateDir, 'collections.json'), 'utf8'));
+  assert.equal(registry.collections.length, 1);
+  const collection = registry.collections[0];
+  assert.equal((await fs.stat(collection.path)).isDirectory(), true);
+  assert.equal((await store.list()).collections[0].id, collection.id);
+  assert.equal((await fs.stat(path.join(stateDir, `.collection-create-${collection.id}.json`))).isFile(), true);
+});
+
+test('preserves a project when its registry commit becomes uncertain', async (t) => {
+  const { dir, stateDir, store } = await fixture();
+  t.after(() => cleanup(dir));
+  const collection = await store.create({ name: '项目提交状态待确认' });
+
+  const syncRegistryDirectory = store._syncRegistryDirectory.bind(store);
+  store._syncRegistryDirectory = async () => {
+    const error = new Error('simulated directory fsync failure');
+    error.code = 'EIO';
+    throw error;
+  };
+
+  await assert.rejects(store.addProject(collection.id, { name: '保留项目' }), (error) => (
+    error.code === 'REGISTRY_COMMIT_UNCERTAIN'
+      && error.status === 503
+      && error.committed === true
+  ));
+
+  const current = await store.get(collection.id);
+  assert.equal(current.projects.length, 1);
+  assert.equal((await fs.stat(current.projects[0].path)).isDirectory(), true);
+  const registry = JSON.parse(await fs.readFile(path.join(stateDir, 'collections.json'), 'utf8'));
+  assert.equal(registry.collections[0].projects.length, 1);
+  await syncRegistryDirectory();
 });
 
 test('persists root changes while retaining old collection paths after restart', async (t) => {
@@ -181,6 +258,139 @@ test('detects root identity replacement after a restart', async (t) => {
   await restarted.init();
   const inventory = await restarted.list();
   assert.equal(inventory.error.code, 'PATH_REPLACED');
+});
+
+test('reclaims only an owned crash intent and leaves an unmarked user directory', async (t) => {
+  const { dir, stateDir, root } = await fixture();
+  t.after(() => cleanup(dir));
+  const orphanId = 'c-aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+  const orphan = await writeCreateIntent({ stateDir, root, id: orphanId, collectionIdentity: null });
+  await fs.mkdir(orphan);
+  await fs.writeFile(path.join(orphan, 'partial.txt'), 'owned partial create');
+  const registry = JSON.parse(await fs.readFile(path.join(stateDir, 'collections.json'), 'utf8'));
+  const orphanIdentity = await directoryIdentity(orphan);
+  await fs.writeFile(path.join(stateDir, `.collection-create-${orphanId}.json`), `${JSON.stringify({
+    version: 1,
+    id: orphanId,
+    name: 'crashed collection',
+    rootPath: root,
+    rootIdentity: registry.rootIdentity,
+    collectionPath: orphan,
+    collectionIdentity: orphanIdentity,
+  })}\n`, { mode: 0o600 });
+  const userId = 'c-bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const userDirectory = path.join(root, userId);
+  await fs.mkdir(userDirectory);
+  await fs.writeFile(path.join(userDirectory, 'keep.txt'), 'user data');
+
+  const restarted = new CollectionStore({ stateDir, defaultRoot: root });
+  await restarted.init();
+  await assert.rejects(fs.access(orphan), { code: 'ENOENT' });
+  await assert.rejects(fs.access(path.join(stateDir, `.collection-create-${orphanId}.json`)), { code: 'ENOENT' });
+  assert.equal(await fs.readFile(path.join(userDirectory, 'keep.txt'), 'utf8'), 'user data');
+  assert.deepEqual((await restarted.list()).collections, []);
+});
+
+test('does not reclaim an intent when the target identity is not yet durable and contains data', async (t) => {
+  const { dir, stateDir, root } = await fixture();
+  t.after(() => cleanup(dir));
+  const id = 'c-cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const target = await writeCreateIntent({ stateDir, root, id });
+  await fs.mkdir(target);
+  await fs.writeFile(path.join(target, 'operator-data.txt'), 'preserve');
+
+  const restarted = new CollectionStore({ stateDir, defaultRoot: root });
+  await restarted.init();
+  assert.equal(await fs.readFile(path.join(target, 'operator-data.txt'), 'utf8'), 'preserve');
+  await fs.access(path.join(stateDir, `.collection-create-${id}.json`));
+});
+
+test('keeps a pending create when the recorded root identity was replaced', async (t) => {
+  const { dir, stateDir, root } = await fixture();
+  t.after(() => cleanup(dir));
+  const registry = JSON.parse(await fs.readFile(path.join(stateDir, 'collections.json'), 'utf8'));
+  const id = 'c-dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const target = await writeCreateIntent({ stateDir, root, id, rootIdentity: registry.rootIdentity });
+  await fs.mkdir(target);
+  await fs.writeFile(path.join(target, 'preserve.txt'), 'old mount');
+  const offlineRoot = `${root}.offline`;
+  await fs.rename(root, offlineRoot);
+  await fs.mkdir(root);
+
+  const restarted = new CollectionStore({ stateDir, defaultRoot: root });
+  await restarted.init();
+  assert.equal(await fs.readFile(path.join(offlineRoot, id, 'preserve.txt'), 'utf8'), 'old mount');
+  await fs.access(path.join(stateDir, `.collection-create-${id}.json`));
+});
+
+test('recovers a pending create on its recorded root after root migration', async (t) => {
+  const { dir, stateDir, root, store } = await fixture();
+  t.after(() => cleanup(dir));
+  const registry = JSON.parse(await fs.readFile(path.join(stateDir, 'collections.json'), 'utf8'));
+  const id = 'c-eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  const target = await writeCreateIntent({ stateDir, root, id, rootIdentity: registry.rootIdentity });
+  await fs.mkdir(target);
+  await fs.writeFile(path.join(target, 'owned.txt'), 'remove after recovery');
+  await writeCreateIntent({ stateDir, root, id, rootIdentity: registry.rootIdentity, collectionIdentity: await directoryIdentity(target) });
+  const newRoot = path.join(dir, 'new-root');
+  await fs.mkdir(newRoot);
+  await store.setRoot(newRoot);
+
+  const restarted = new CollectionStore({ stateDir, defaultRoot: root });
+  await restarted.init();
+  await assert.rejects(fs.access(target), { code: 'ENOENT' });
+  await fs.access(newRoot);
+  await assert.rejects(fs.access(path.join(stateDir, `.collection-create-${id}.json`)), { code: 'ENOENT' });
+});
+
+test('does not recover intents when the registry is invalid', async (t) => {
+  const { dir, stateDir, root } = await fixture();
+  t.after(() => cleanup(dir));
+  const id = 'c-ffffffff-ffff-4fff-8fff-ffffffffffff';
+  const target = await writeCreateIntent({ stateDir, root, id, collectionIdentity: null });
+  await fs.mkdir(target);
+  await fs.writeFile(path.join(target, 'preserve.txt'), 'registry must be trusted first');
+  await fs.writeFile(path.join(stateDir, 'collections.json'), '{not valid json}\n');
+
+  const restarted = new CollectionStore({ stateDir, defaultRoot: root });
+  await assert.rejects(restarted.init(), { code: 'REGISTRY_INVALID' });
+  assert.equal(await fs.readFile(path.join(target, 'preserve.txt'), 'utf8'), 'registry must be trusted first');
+  await fs.access(path.join(stateDir, `.collection-create-${id}.json`));
+});
+
+test('fails closed when the registry is missing from a non-fresh state', async (t) => {
+  const { dir, stateDir, root } = await fixture();
+  t.after(() => cleanup(dir));
+  const id = 'c-11111111-1111-4111-8111-111111111111';
+  const target = await writeCreateIntent({ stateDir, root, id });
+  await fs.mkdir(target);
+  await fs.writeFile(path.join(target, 'preserve.txt'), 'registry missing');
+  await fs.rm(path.join(stateDir, 'collections.json'));
+
+  const restarted = new CollectionStore({ stateDir, defaultRoot: root });
+  await assert.rejects(restarted.init(), (error) => error.code === 'REGISTRY_INVALID');
+  await fs.access(path.join(target, 'preserve.txt'));
+  await fs.access(path.join(stateDir, `.collection-create-${id}.json`));
+
+  await fs.rm(path.join(stateDir, `.collection-create-${id}.json`));
+  const rootOnly = new CollectionStore({ stateDir, defaultRoot: root });
+  await assert.rejects(rootOnly.init(), (error) => error.code === 'REGISTRY_INVALID');
+  await fs.access(path.join(target, 'preserve.txt'));
+});
+
+test('allows first initialization beside unrelated gateway state files', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cweb-collections-'));
+  t.after(() => cleanup(dir));
+  const stateDir = path.join(dir, 'state');
+  const root = path.join(dir, 'projects');
+  await fs.mkdir(stateDir);
+  await fs.mkdir(root);
+  await fs.writeFile(path.join(stateDir, 'control.json'), '{"webWriteEnabled":true}\n', { mode: 0o600 });
+
+  const store = new CollectionStore({ stateDir, defaultRoot: root });
+  await store.init();
+  assert.equal((await store.list()).collections.length, 0);
+  await fs.access(path.join(stateDir, 'collections.json'));
 });
 
 test('accepts a valid collection across a simulated kernel reboot', async (t) => {
