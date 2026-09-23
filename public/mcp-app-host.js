@@ -483,7 +483,7 @@ export async function openStandaloneMcpApp({ threadId, server, tool, arguments: 
   const appKey = JSON.stringify([thread, serverName, toolName]);
   const existingId = standaloneApps.get(appKey);
   const existingCard = existingId ? document.querySelector(`[data-item-id="${cssEscape(existingId)}"]`) : null;
-  if (existingCard && items.get(existingId)?.isCurrent?.()) { existingCard.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return existingId; }
+  if (existingCard && items.get(existingId)?.isCurrent?.()) { existingCard.scrollIntoView({ block: 'nearest', behavior: 'instant' }); return existingId; }
   if (existingCard) { teardown(existingId, 'removed'); existingCard.remove(); items.delete(existingId); }
   standaloneApps.delete(appKey);
   const id = `cweb-mcp-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
@@ -512,7 +512,9 @@ export async function openStandaloneMcpApp({ threadId, server, tool, arguments: 
     items.set(id, { item, threadId: thread, isCurrent: current }); title.textContent = descriptor.title || toolName;
     await mount(id, card);
     if (!current()) { remove(); return null; }
-    card.scrollIntoView({ block: 'nearest', behavior: 'smooth' }); return id;
+    // A second smooth scroll from the composer can interrupt this reveal and
+    // leave the app's save bar below the conversation viewport.
+    card.scrollIntoView({ block: 'nearest', behavior: 'instant' }); return id;
   } catch (error) {
     if (!current()) { remove(); return null; }
     standaloneApps.delete(appKey); showError(card, error); throw error;
