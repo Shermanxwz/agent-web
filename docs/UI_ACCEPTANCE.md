@@ -4,7 +4,7 @@ The presentation refresh keeps the existing official App Server handlers and add
 
 ## Navigation
 
-- Project collections and recent conversations share one sidebar scroll area. A one-project collection opens its conversation section directly; multi-project collections retain project selection and working-directory choice. Collection actions remain in the adjacent disclosure.
+- Project collections and recent conversations share one sidebar scroll area. A collection opens its conversations directly, including conversations retained from older multi-workspace collections. Collection actions remain in the adjacent disclosure.
 - Settings contains the existing Web write and unattended controls, language, sign-out, and runtime details. Moving these controls does not change their saved values or execution policies.
 - Tools & extensions opens the official capability inventory. Developer console retains generated methods, schemas, results, and the event log.
 - Full-history mode lives in the conversation header. The homepage offers collection creation and a new conversation.
@@ -50,10 +50,22 @@ The repository tests, static check, source manifest and official protocol/runtim
 
 ## Collection-to-conversation workflow
 
-The default sidebar hierarchy is now collection → conversations. Creating a collection atomically creates its default workspace and opens it. A single workspace stays out of the navigation tree; multiple workspaces retain their selector and existing identities. The separate workspace-memory editor remains available in collection actions.
+The sidebar hierarchy is collection → conversations. Creating a collection atomically creates its internal default workspace and opens it. Working-directory branches and separate workspace-memory editors are absent from the product. Existing directory identities remain in the backend for old conversations.
 
 This revision was checked through the running local gateway: create a disposable collection, enter its automatically selected workspace, create an official conversation without a directory dialog, and click the selected collection while keeping an unsent draft. The full conversation section, including archive and refresh controls, stays under its collection. A real module-loading race found during browser acceptance was fixed by resolving the app bridge when it becomes available.
 
 The in-memory fixture additionally covers single- and multi-workspace navigation, light/dark appearance and a 390 × 844 viewport without horizontal page overflow. The last conversation's action menu can extend beyond its collection card; narrow-screen menu bounds were checked. No paid model turn was submitted for this UI acceptance.
 
 Regression tests cover repeated creation clicks, first-prompt and Worker intent, creation failures, late official responses, sending while creation is pending, and navigation away before completion. The actual collection smoke passed using the newly created default workspace, including official runtime/thread routing, independent memories, archive/restore, gateway restart, deletion blocked by an external open file, successful retry, process exit and measured disk-space recovery.
+
+## Ordinary conversation roots and simpler collection actions
+
+Ordinary **New conversation** now creates a separate generated directory under the saved conversation root, without showing the path dialog. Settings and the gear beside recent conversations share one server-persisted root preference. Existing-directory creation remains an explicit Settings action. Existing conversations keep their working directories, and ordinary conversation deletion still retains files.
+
+The product fixture was checked for root save feedback, reopening the editor with its saved value, the explicit existing-directory action, light/dark presentation and a 390 × 844 layout without horizontal overflow. A single-workspace collection opens its conversations directly; its action menu retains usage, instructions/memory, archive, rename and delete. The final interface removes workspace-specific controls and the workspace selector entirely. Only collection-wide instructions are applied through the collection-only route; older saved instructions can be reviewed as unapplied historical material in the same editor.
+
+Regression coverage includes automatic creation, the first prompt and Worker flow, navigation during creation, the existing-directory route, settings-save failure with draft retention, and stale settings responses. Directory lifecycle and official-runtime acceptance are checked separately from the in-memory UI fixture.
+
+The final running gateway was also checked through the browser: two ordinary new-conversation clicks returned different real directories without a path dialog; a disposable collection opened at a collection-only URL, created an official conversation directly, and saved/reloaded collection instructions. Its UI had no workspace branch or workspace-memory editor. Test conversations were unloaded and their empty test directories removed; the disposable collection was deleted and its on-disk path verified absent.
+
+`smoke:conversations` passed eight real-runtime checks using an empty temporary `CODEX_HOME`, including distinct private directories, settings persistence across a gateway restart, preservation of old paths, explicit-directory compatibility and cleanup after an official rejection. The expanded collection smoke also passed collection-wide reads/events across old workspaces, scope isolation, archive/restore and actual file/process/space reclamation. No model turn was submitted in this revision's acceptance.

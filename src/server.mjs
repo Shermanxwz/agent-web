@@ -20,6 +20,7 @@ import { CodexAppServer, CodexRpcError } from './codex-client.mjs';
 import { DynamicToolHost } from './dynamic-tool-host.mjs';
 import { OfficialSchemaRegistry } from './schema-registry.mjs';
 import { pruneStateArtifacts } from './state-maintenance.mjs';
+import { ConversationStore } from './conversation-store.mjs';
 import {
   SessionStore, SlidingRateLimit, canonicalExactOrigin, isLoopbackHost, json, parseCookies,
   readJson, safeEqualText, sameOrigin, secureHeaders,
@@ -523,7 +524,11 @@ function collectionEventPayload(type, payload, client, scope) {
   if (type === 'serverRequestsCleared') {
     const ids = Array.isArray(payload?.ids) ? payload.ids : [];
     const owners = requestOwnerMap(scope);
-    const visible = ids.filter((id) => owners?.get(String(id)) === client.projectPath);
+    const visible = ids.filter((id) => {
+      const owner = owners?.get(String(id));
+      if (client.collectionOnly) return Boolean(collectionProjectForPath(scope, owner));
+      return owner === client.projectPath || collectionProjectForPath(scope, owner)?.path === client.projectPath;
+    });
     return visible.length ? { ...payload, ids: visible } : undefined;
   }
   if (!COLLECTION_THREAD_EVENTS.has(type)) return undefined;
@@ -531,7 +536,10 @@ function collectionEventPayload(type, payload, client, scope) {
   const owner = type === 'serverRequest'
     ? requestOwnerPath(scope, payload)
     : notificationOwnerPath(scope, payload);
-  return owner && client.projectPath && owner === client.projectPath ? payload : undefined;
+  if (!owner) return undefined;
+  if (client.collectionOnly) return collectionProjectForPath(scope, owner) ? payload : undefined;
+  return client.projectPath && (owner === client.projectPath || collectionProjectForPath(scope, owner)?.path === client.projectPath)
+    ? payload : undefined;
 }
 
 function removeSseClient(res, { destroy = false } = {}) {
@@ -753,6 +761,12 @@ const collections = new CollectionHost({ config: hostConfig, codexOptions, wire:
   },
 });
 await collections.init();
+const conversations = new ConversationStore({
+  stateDir: config.stateDir,
+  defaultRoot: config.conversationRoot,
+  pathGuard: (candidate) => collections.store.assertPathOutsideCollections(candidate),
+});
+await conversations.init();
 
 function scheduleCodexRestart() {
   if (collectionContext.getStore()?.closing || collectionContext.getStore()?.runtime?.closing) return;
@@ -918,8 +932,15 @@ async function uploadAttachment(req, res) {
   }
 
   const workspace = encodedAttachmentHeader(req, 'X-CWEB-Workspace');
-  if (collectionContext.getStore()?.collection && path.resolve(workspace) !== config.workspace) {
-    throw scopeError('ATTACHMENT_PROJECT_MISMATCH', '附件必须写入当前项目。', 403);
+  const scope = collectionContext.getStore();
+  if (scope?.collection) {
+    if (scope.collectionOnly) {
+      if (!collectionProjectForPath(scope, workspace)) {
+        throw scopeError('ATTACHMENT_PROJECT_MISMATCH', '附件必须写入当前集合中的项目。', 403);
+      }
+    } else if (path.resolve(workspace) !== config.workspace) {
+      throw scopeError('ATTACHMENT_PROJECT_MISMATCH', '附件必须写入当前项目。', 403);
+    }
   }
   const batchId = encodedAttachmentHeader(req, 'X-CWEB-Batch');
   const fileId = encodedAttachmentHeader(req, 'X-CWEB-File');
@@ -967,6 +988,88 @@ async function uploadAttachment(req, res) {
     disconnect.cleanup();
     fs.rmSync(stagingPath, { force: true });
   }
+}
+
+function rejectConversationCollectionScope(url, res) {
+  if (!url.searchParams.has('collection') && !url.searchParams.has('project')) return false;
+  json(res, 403, {
+    error: 'CONVERSATION_SCOPE_FORBIDDEN',
+    message: '普通会话只能在普通工作区创建，不能使用项目集合运行时。',
+  });
+  return true;
+}
+
+function definiteConversationRejection(error) {
+  // Only an explicit JSON-RPC error means that the official runtime rejected
+  // thread/start before creating a thread. Transport failures, malformed
+  // responses, timeouts, and local aborts leave the allocated directory for
+  // inspection because their outcome is unknowable.
+  return error instanceof CodexRpcError && Number.isInteger(error.rpc?.code);
+}
+
+async function conversationsApi(req, res, url) {
+  if (!requireAuth(req, res)) return;
+  if (rejectConversationCollectionScope(url, res)) return;
+
+  if (url.pathname === '/api/conversation-settings') {
+    if (req.method === 'GET') return json(res, 200, await conversations.get());
+    if (req.method !== 'PATCH') return json(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+    if (!requireOrigin(req, res)) return;
+    if (!controlState.webWriteEnabled || config.accessProfile === 'read') return rejectWebWrite(res, 'conversation-settings');
+    const body = jsonObjectBody(await readJson(req, 64 * 1024));
+    return json(res, 200, await conversations.setRoot(body.root));
+  }
+
+  if (url.pathname === '/api/conversations') {
+    if (req.method !== 'POST') return json(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+    if (!requireOrigin(req, res)) return;
+    if (!methodAllowed('thread/start')) {
+      if (!controlState.webWriteEnabled) return rejectWebWrite(res, 'thread/start');
+      return json(res, 403, { error: 'METHOD_BLOCKED_BY_ACCESS_PROFILE', method: 'thread/start', profile: config.accessProfile });
+    }
+    const body = methodEnvelope(await readJson(req, config.bodyLimit));
+    if (body.method !== 'thread/start') {
+      return json(res, 400, { error: 'CONVERSATION_METHOD_NOT_ALLOWED', method: body.method });
+    }
+    const descriptor = registry.getRequest('thread/start');
+    if (!descriptor) return json(res, 503, { error: 'OFFICIAL_THREAD_START_UNAVAILABLE' });
+    const requested = jsonObjectParams('thread/start', body.params);
+    const params = managedParams('thread/start', requested);
+    const allocated = await conversations.createDirectory();
+    const disconnect = requestDisconnectSignal(req, res);
+    try {
+      // The browser may describe a model or other official field, but the
+      // gateway always owns the cwd for ordinary conversations.
+      params.cwd = allocated.path;
+      const result = await requestOfficial('thread/start', params, disconnect.signal);
+      if (!result?.thread || typeof result.thread !== 'object' || Array.isArray(result.thread)) {
+        throw Object.assign(new Error('官方 thread/start 返回缺少 thread。'), {
+          code: 'OFFICIAL_THREAD_START_INVALID', status: 502,
+        });
+      }
+      const officialCwd = result.thread.cwd;
+      if (typeof officialCwd !== 'string' || !path.isAbsolute(officialCwd)) {
+        throw Object.assign(new Error('官方 thread/start 返回缺少有效 cwd。'), {
+          code: 'OFFICIAL_THREAD_START_INVALID', status: 502,
+        });
+      }
+      if (path.resolve(officialCwd) !== path.resolve(allocated.path)) {
+        throw Object.assign(new Error('官方 thread/start 返回了未分配的工作目录。'), {
+          code: 'CONVERSATION_CWD_MISMATCH', status: 502,
+        });
+      }
+      return json(res, 200, { result });
+    } catch (error) {
+      if (definiteConversationRejection(error)) {
+        try { await conversations.removeIfEmpty(allocated.path); }
+        catch (cleanupError) { console.error(`Conversation directory cleanup failed: ${cleanupError.message}`); }
+      }
+      throw error;
+    } finally {
+      disconnect.cleanup();
+    }
+  }
+  return json(res, 404, { error: 'NOT_FOUND' });
 }
 
 async function api(req, res, url) {
@@ -1068,6 +1171,7 @@ async function api(req, res, url) {
     const client = {
       res,
       collectionId: scope?.collection?.id || '',
+      collectionOnly: scope?.collectionOnly === true,
       projectPath: resolvedPath(scope?.project?.path || ''),
       scope,
       queue: [], queuedBytes: 0, blocked: false, drainListener: null,
@@ -1112,9 +1216,20 @@ async function api(req, res, url) {
       await guardCollectionRequest(body.method, params);
       result = await requestOfficial(body.method, params, disconnect?.signal);
       const scope = collectionContext.getStore();
+      if (scope?.collection && scope.collectionOnly && body.method === 'thread/list') {
+        result = filterCollectionThreadList(scope, result);
+      }
       if (scope?.collection && ['thread/start', 'thread/resume', 'thread/fork'].includes(body.method) && result?.thread?.id) {
-        scope.threads.set(result.thread.id, scope.project.path);
-        while (scope.threads.size > 4096) scope.threads.delete(scope.threads.keys().next().value);
+        if (scope.collectionOnly) {
+          const cwd = resolvedPath(result.thread.cwd || params.cwd || scope.threads.get(body.params?.threadId));
+          if (!collectionProjectForPath(scope, cwd)) {
+            throw scopeError('THREAD_COLLECTION_MISMATCH', '官方会话工作目录不属于当前项目集合。', 403);
+          }
+          rememberCollectionThread(scope, result.thread.id, cwd);
+        } else {
+          scope.threads.set(result.thread.id, scope.project.path);
+          while (scope.threads.size > 4096) scope.threads.delete(scope.threads.keys().next().value);
+        }
       }
     }
     catch (error) {
@@ -1154,7 +1269,10 @@ async function api(req, res, url) {
     if (scope?.collection) {
       const owner = requestOwnerPath(scope, pending);
       const projectPath = resolvedPath(scope.project?.path || '');
-      if (!owner || !projectPath || owner !== projectPath) {
+      const ownsRequest = scope.collectionOnly
+        ? Boolean(collectionProjectForPath(scope, owner))
+        : Boolean(owner && projectPath && owner === projectPath);
+      if (!ownsRequest) {
         return json(res, 403, { error: 'SERVER_REQUEST_PROJECT_MISMATCH' });
       }
     }
@@ -1201,7 +1319,13 @@ async function collectionApi(req, res, url) {
   const projectMemory = parts.length === 6 && parts[3] === 'projects' && parts[5] === 'memory';
   if (id && ((parts.length === 4 && parts[3] === 'memory') || projectMemory)) {
     const projectId = projectMemory ? parts[4] : null;
-    if (req.method === 'GET') return json(res, 200, await collections.store.getMemory(id, projectId));
+    if (req.method === 'GET') {
+      const memory = await collections.store.getMemory(id, projectId);
+      if (projectId === null && typeof collections.store.getLegacyMemories === 'function') {
+        return json(res, 200, { ...memory, legacyMemories: await collections.store.getLegacyMemories(id) });
+      }
+      return json(res, 200, memory);
+    }
     if (req.method === 'PATCH') {
       const body = jsonObjectBody(await readJson(req, 64 * 1024));
       return json(res, 200, await collections.exclusive(id, () => collections.store.setMemory(id, projectId,
@@ -1268,12 +1392,89 @@ function projectContainsPath(projectPath, candidatePath) {
   return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
+function collectionProjectForPath(scope, candidatePath) {
+  if (!scope?.collection || !Array.isArray(scope.collection.projects)) return null;
+  return scope.collection.projects.find((project) => projectContainsPath(project.path, candidatePath)) || null;
+}
+
+function rememberCollectionThread(scope, threadId, cwd) {
+  const id = typeof threadId === 'string' ? threadId.trim() : String(threadId || '').trim();
+  const resolved = resolvedPath(cwd);
+  const threads = threadPathMap(scope);
+  if (!id || !resolved || typeof threads?.set !== 'function') return '';
+  threads.set(id, resolved);
+  while (threads.size > 4096) threads.delete(threads.keys().next().value);
+  return resolved;
+}
+
+function threadRecordId(value) {
+  for (const candidate of [value?.id, value?.threadId, value?.thread?.id]) {
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+  }
+  return '';
+}
+
+function threadRecordCwd(value) {
+  for (const candidate of [value?.cwd, value?.thread?.cwd, value?.params?.cwd]) {
+    if (typeof candidate === 'string' && candidate.trim()) return candidate.trim();
+  }
+  return '';
+}
+
+function schemaAllowsArray(schema, rootSchema, seen = new Set()) {
+  if (!schema || typeof schema !== 'object') return false;
+  if (schema.type === 'array' || (Array.isArray(schema.type) && schema.type.includes('array'))) return true;
+  if (typeof schema.$ref === 'string' && schema.$ref.startsWith('#/definitions/')) {
+    const name = schema.$ref.slice('#/definitions/'.length);
+    if (seen.has(name)) return false;
+    const definition = rootSchema?.definitions?.[name];
+    if (!definition) return false;
+    const next = new Set(seen);
+    next.add(name);
+    return schemaAllowsArray(definition, rootSchema, next);
+  }
+  return [...(schema.anyOf || []), ...(schema.oneOf || [])]
+    .some((item) => schemaAllowsArray(item, rootSchema, seen));
+}
+
+async function resolveCollectionThread(scope, threadId) {
+  const id = String(threadId || '').trim();
+  if (!id) return null;
+  let cwd = resolvedPath(threadPathMap(scope)?.get(id));
+  if (!cwd) {
+    const value = await codex.request('thread/read', { threadId: id, includeTurns: false });
+    cwd = resolvedPath(value?.thread?.cwd);
+    if (!cwd) throw scopeError('THREAD_CWD_UNAVAILABLE', '官方会话没有可用的工作目录，已拒绝继续操作。', 503);
+  }
+  const project = collectionProjectForPath(scope, cwd);
+  if (!project) throw scopeError('THREAD_COLLECTION_MISMATCH', '此会话不属于当前项目集合。', 403);
+  rememberCollectionThread(scope, id, cwd);
+  return { id, cwd, project };
+}
+
+function filterCollectionThreadList(scope, result) {
+  const key = ['data', 'threads', 'items'].find((candidate) => Array.isArray(result?.[candidate]));
+  if (!key) return result;
+  const filtered = result[key].filter((item) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+    const id = threadRecordId(item);
+    const cwd = threadRecordCwd(item) || resolvedPath(threadPathMap(scope)?.get(id));
+    if (!collectionProjectForPath(scope, cwd)) return false;
+    if (id) rememberCollectionThread(scope, id, cwd);
+    return true;
+  });
+  return { ...result, [key]: filtered };
+}
+
 async function guardCollectionRequest(method, params) {
   const scope = collectionContext.getStore();
   if (!scope?.collection) return;
   const { project } = scope;
+  const collectionOnly = scope.collectionOnly === true;
   const descriptor = registry.getRequest(method);
   const properties = descriptor?.paramsSchema?.properties || {};
+  let effectiveProject = project;
+  let effectiveThreadCwd = '';
   // The OS namespace already confines the entire collection, including caches
   // outside a project's cwd. Tell the official runtime when isolation is
   // external rather than trying to create a nested Linux sandbox. Explicit
@@ -1285,57 +1486,91 @@ async function guardCollectionRequest(method, params) {
     if (external) params.sandboxPolicy = { type: 'externalSandbox', networkAccess: 'enabled' };
     else params.sandboxPolicy = { type: 'dangerFullAccess' };
   }
-  if (method === 'thread/list') {
-    if (!properties.cwd) throw scopeError('COLLECTION_THREAD_FILTER_UNAVAILABLE', '当前官方版本不支持按项目读取会话。', 503);
-    params.cwd = project.path;
-    delete params.projectId;
-  }
-  if (['thread/start', 'thread/resume', 'thread/fork'].includes(method)) {
-    if (params.path || params.history) throw scopeError('COLLECTION_THREAD_IMPORT_UNSUPPORTED', '请通过项目内的官方会话 ID 继续开发。', 400);
-    params.cwd = project.path;
-    delete params.projectId;
-    if (properties.projectId && registry.getRequest('project/create')) {
-      params.projectId = await scopedOfficialProjectId(scope, project);
-    }
-    delete params.dynamicTools;
-  }
-  if ((method === 'turn/start' || method === 'thread/settings/update') && properties.cwd) params.cwd = project.path;
-  if (method === 'command/exec' && properties.cwd) {
-    if (params.cwd === undefined || params.cwd === null || params.cwd === '') params.cwd = project.path;
-    else {
-      const requestedCwd = resolvedPath(params.cwd);
-      if (!projectContainsPath(project.path, requestedCwd)) {
-        throw scopeError('COMMAND_PROJECT_CWD_MISMATCH', '命令工作目录必须位于当前项目目录内。', 403);
-      }
-      params.cwd = requestedCwd;
-    }
-  }
   const threadIds = [...new Set([
     ...(typeof params.threadId === 'string' ? [params.threadId] : []),
     ...(Array.isArray(params.threadIds) ? params.threadIds : []),
     ...(method === 'thread/list' && typeof params.ancestorThreadId === 'string' ? [params.ancestorThreadId] : []),
     ...(method === 'thread/list' && typeof params.parentThreadId === 'string' ? [params.parentThreadId] : []),
   ])];
-  for (const threadId of threadIds) {
-    let cwd = scope.threads.get(threadId);
-    if (!cwd) {
-      const value = await codex.request('thread/read', { threadId, includeTurns: false });
-      cwd = path.resolve(value.thread?.cwd || '/');
-      scope.threads.set(threadId, cwd);
-      while (scope.threads.size > 4096) scope.threads.delete(scope.threads.keys().next().value);
+  if (collectionOnly) {
+    for (const threadId of threadIds) {
+      const owner = await resolveCollectionThread(scope, threadId);
+      if (!effectiveThreadCwd) {
+        effectiveThreadCwd = owner.cwd;
+        effectiveProject = owner.project;
+      }
     }
-    if (cwd !== project.path) {
-      throw scopeError('THREAD_PROJECT_MISMATCH', '此会话属于其他项目，请切换到对应项目。', 403);
+  } else {
+    for (const threadId of threadIds) {
+      let cwd = scope.threads.get(threadId);
+      if (!cwd) {
+        const value = await codex.request('thread/read', { threadId, includeTurns: false });
+        cwd = path.resolve(value.thread?.cwd || '/');
+        scope.threads.set(threadId, cwd);
+        while (scope.threads.size > 4096) scope.threads.delete(scope.threads.keys().next().value);
+      }
+      if (cwd !== project.path) {
+        throw scopeError('THREAD_PROJECT_MISMATCH', '此会话属于其他项目，请切换到对应项目。', 403);
+      }
+    }
+  }
+  if (method === 'thread/list') {
+    delete params.projectId;
+    if (collectionOnly) {
+      // Newer official schemas accept an array of exact cwd filters. This
+      // keeps pagination and official filtering intact; older runtimes fall
+      // back to an unfiltered call and the result is safely checked below.
+      if (properties.cwd && schemaAllowsArray(properties.cwd, descriptor.rootSchema)) {
+        params.cwd = scope.collection.projects.map((item) => item.path);
+      } else {
+        delete params.cwd;
+      }
+    } else {
+      if (!properties.cwd) throw scopeError('COLLECTION_THREAD_FILTER_UNAVAILABLE', '当前官方版本不支持按项目读取会话。', 503);
+      params.cwd = project.path;
+    }
+  }
+  if (['thread/start', 'thread/resume', 'thread/fork'].includes(method)) {
+    if (params.path || params.history) throw scopeError('COLLECTION_THREAD_IMPORT_UNSUPPORTED', '请通过项目内的官方会话 ID 继续开发。', 400);
+    params.cwd = collectionOnly && effectiveThreadCwd ? effectiveThreadCwd : project.path;
+    delete params.projectId;
+    if (properties.projectId && registry.getRequest('project/create')) {
+      params.projectId = await scopedOfficialProjectId(scope, collectionOnly ? effectiveProject : project);
+    }
+    delete params.dynamicTools;
+  }
+  if ((method === 'turn/start' || method === 'thread/settings/update') && properties.cwd) {
+    params.cwd = collectionOnly && effectiveThreadCwd ? effectiveThreadCwd : project.path;
+  }
+  if (method === 'command/exec' && properties.cwd) {
+    if (params.cwd === undefined || params.cwd === null || params.cwd === '') {
+      params.cwd = collectionOnly && effectiveThreadCwd ? effectiveThreadCwd : project.path;
+    } else {
+      const requestedCwd = resolvedPath(params.cwd);
+      const requestedProject = collectionOnly ? collectionProjectForPath(scope, requestedCwd) : project;
+      const allowed = collectionOnly
+        ? Boolean(requestedProject && (!effectiveThreadCwd || requestedProject.id === effectiveProject.id))
+        : projectContainsPath(project.path, requestedCwd);
+      if (!allowed) {
+        throw scopeError('COMMAND_PROJECT_CWD_MISMATCH', collectionOnly
+          ? '命令工作目录必须位于当前项目集合内，并与会话所属项目一致。'
+          : '命令工作目录必须位于当前项目目录内。', 403);
+      }
+      params.cwd = requestedCwd;
     }
   }
   if (method === 'thread/metadata/update' && Object.hasOwn(params, 'projectId')) {
-    const officialProjectId = await scopedOfficialProjectId(scope, project);
+    if (collectionOnly && !effectiveProject) throw scopeError('COLLECTION_PROJECT_SCOPE_UNAVAILABLE', '集合会话没有可用项目归属。', 503);
+    const officialProjectId = await scopedOfficialProjectId(scope, collectionOnly ? effectiveProject : project);
     if (params.projectId === null || params.projectId === '') params.projectId = officialProjectId;
     else if (params.projectId !== officialProjectId) {
       throw scopeError('PROJECT_PROJECT_MISMATCH', '此项目元数据属于其他项目，请切换到对应项目。', 403);
     }
   }
   if (COLLECTION_PROJECT_METHODS.has(method)) {
+    if (collectionOnly) {
+      throw scopeError('COLLECTION_PROJECT_SCOPE_UNAVAILABLE', '集合直连会话不暴露项目管理接口。', 403);
+    }
     if (method === 'project/list') {
       throw scopeError('COLLECTION_PROJECT_LIST_UNAVAILABLE', '集合项目只能通过网页项目路由读取，不能跨项目列出官方项目。', 403);
     }
@@ -1376,7 +1611,9 @@ async function guardCollectionRequest(method, params) {
   }
   if (method === 'turn/start' || method === 'turn/steer') {
     const shared = await collections.store.getMemory(scope.collection.id);
-    const local = await collections.store.getMemory(scope.collection.id, project.id);
+    const local = collectionOnly
+      ? { instructions: '', revision: '0' }
+      : await collections.store.getMemory(scope.collection.id, project.id);
     applyCollectionMemory({ method, params, descriptor, shared, local });
   }
 }
@@ -1407,6 +1644,9 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
     if (url.pathname === '/healthz') return json(res, 200, { status: 'ok' });
     if (url.pathname === '/readyz') return json(res, codex.isReady() ? 200 : 503, { status: codex.isReady() ? 'ready' : 'not-ready' });
+    if (url.pathname === '/api/conversation-settings' || url.pathname === '/api/conversations') {
+      return await conversationsApi(req, res, url);
+    }
     if (url.pathname.startsWith('/api/collections')) return await collectionApi(req, res, url);
     if (url.pathname.startsWith('/api/')) {
       const collectionId = url.searchParams.get('collection');

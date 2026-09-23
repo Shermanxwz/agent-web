@@ -103,8 +103,9 @@ export class CollectionHost {
   async context(collectionId, projectId) {
     if (this.closing) throw failure('GATEWAY_STOPPING', '服务正在重启。', 503);
     if (this.operations.has(collectionId)) throw failure('COLLECTION_BUSY', '集合正在归档或删除，请稍后重试。');
+    const collectionOnly = projectId === undefined || projectId === null || projectId === '';
     let collection = await this.store.get(collectionId);
-    let project = collection.projects.find((item) => item.id === projectId);
+    let project = collectionOnly ? collection.projects[0] : collection.projects.find((item) => item.id === projectId);
     if (!project) throw failure('PROJECT_NOT_FOUND', '请先选择集合中的一个项目。', 404);
     let scope = this.runtimes.get(collectionId);
     if (!scope) {
@@ -113,7 +114,7 @@ export class CollectionHost {
       // A complete archive/delete may have happened during the capability
       // probe. Re-read authoritative state before publishing a live runtime.
       collection = await this.store.get(collectionId);
-      project = collection.projects.find((item) => item.id === projectId);
+      project = collectionOnly ? collection.projects[0] : collection.projects.find((item) => item.id === projectId);
       if (!project) throw failure('PROJECT_NOT_FOUND', '请先选择集合中的一个项目。', 404);
       // Recheck after awaits: concurrent tabs may have created this runtime.
       if (this.operations.has(collectionId) || this.closing) throw failure('COLLECTION_BUSY', '集合状态已改变，请刷新后重试。');
@@ -129,7 +130,11 @@ export class CollectionHost {
     }
     await scope.starting;
     if (scope.closing || this.operations.has(collectionId)) throw failure('COLLECTION_BUSY', '集合已停止接受新的开发操作。');
-    return { ...scope, collection, runtime: scope, project };
+    // The runtime is shared across all projects. Refresh its authoritative
+    // collection inventory on every context acquisition so collection-only
+    // event/list filtering sees projects added after the process started.
+    scope.collection = collection;
+    return { ...scope, collection, runtime: scope, project, collectionOnly };
   }
 
   async start(scope) {

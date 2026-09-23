@@ -17,6 +17,7 @@
     "smoke:plan-mode": "node scripts/plan-mode-smoke.mjs",
     "smoke:runtime": "node scripts/runtime-smoke.mjs",
     "smoke:collections": "node scripts/collections-smoke.mjs",
+    "smoke:conversations": "node scripts/conversations-smoke.mjs",
     "seal": "node scripts/seal.mjs",
     "seal:core": "node scripts/seal-core.mjs && node scripts/protocol-seal.mjs && node scripts/official-interface-audit.mjs",
     "seal:protocol": "node scripts/protocol-seal.mjs",

@@ -65,7 +65,8 @@ function installBrowser(search='') {
   const previous={window:globalThis.window,document:globalThis.document,requestAnimationFrame:globalThis.requestAnimationFrame,bridge:globalThis.__cwebAppBridge};
   const listeners=new Map(),root=new FakeElement('section'),body=new FakeElement('body');
   const location={href:`https://example.test/${search}`,search,assign(value){this.assigned=String(value)},reload(){this.reloaded=true}};
-  const window={location,addEventListener(type,handler){listeners.set(type,handler)},listeners};
+  const history={state:null,replaceState(state,_title,value){this.state=state;const next=new URL(String(value),location.href);location.href=next.href;location.search=next.search;}};
+  const window={location,history,addEventListener(type,handler){listeners.set(type,handler)},listeners};
   const document={documentElement:{lang:'zh-CN'},body,activeElement:null,createElement(tag){return new FakeElement(tag)},getElementById(){return null}};
   globalThis.window=window;globalThis.document=document;globalThis.requestAnimationFrame=callback=>callback();
   return {root,body,window,restore(){if(previous.window===undefined)delete globalThis.window;else globalThis.window=previous.window;if(previous.document===undefined)delete globalThis.document;else globalThis.document=previous.document;if(previous.requestAnimationFrame===undefined)delete globalThis.requestAnimationFrame;else globalThis.requestAnimationFrame=previous.requestAnimationFrame;if(previous.bridge===undefined)delete globalThis.__cwebAppBridge;else globalThis.__cwebAppBridge=previous.bridge;}};
@@ -186,6 +187,7 @@ test('collection actions use an accessible disclosure and close after an action'
     assert.equal(summary.getAttribute('aria-controls'),menu.getAttribute('id'));
     assert.equal(summary.getAttribute('aria-expanded'),'false');
     assert.equal(disclosure.open,false);
+    assert.ok(menu.children.some(node=>node.textContent==='用量'));
     assert.ok(menu.children.some(node=>node.textContent==='删除'));
     summary.click();
     assert.equal(disclosure.open,true);
@@ -237,8 +239,8 @@ test('collection dialogs expose labels, trap Tab, and restore focus on Escape', 
   } finally { browser.restore(); }
 });
 
-test('memory editor loads on demand, clears only the draft, and saves its revision', async () => {
-  const browser=installBrowser('?collection=col-1&project=proj-1'),calls=[];
+test('collection memory editor loads on demand, clears only the draft, and saves its revision', async () => {
+  const browser=installBrowser('?collection=col-1'),calls=[];
   let resolvePatch;
   const fetchImpl=async(path,options={})=>{
     calls.push({path,options});
@@ -246,10 +248,10 @@ test('memory editor loads on demand, clears only the draft, and saves its revisi
     return response({instructions:'Project background',revision:7,updatedAt:'now',maxChars:8000});
   };
   try {
-    const controller=new CollectionsController({root:browser.root,fetchImpl}),collection={id:'col-1',name:'Demo',status:'active'},project={id:'proj-1',name:'Web'};
-    controller.openMemoryDialog({collection,project});
+    const controller=new CollectionsController({root:browser.root,fetchImpl}),collection={id:'col-1',name:'Demo',status:'active'};
+    controller.openMemoryDialog({collection});
     assert.equal(calls.length,1);
-    assert.equal(calls[0].path,'/api/collections/col-1/projects/proj-1/memory');
+    assert.equal(calls[0].path,'/api/collections/col-1/memory');
     await settle();
     const textarea=allNodes(browser.window.document?.body||globalThis.document.body).find(node=>node.tagName==='TEXTAREA');
     assert.equal(textarea.value,'Project background');
@@ -259,7 +261,7 @@ test('memory editor loads on demand, clears only the draft, and saves its revisi
     clear.click();
     assert.equal(textarea.value,'');
     assert.equal(calls.length,1);
-    textarea.value='new project rules';
+    textarea.value='new collection rules';
     textarea.listeners.get('input')?.();
     const save=allNodes(globalThis.document.body).find(node=>node.tagName==='BUTTON'&&node.textContent==='保存');
     save.click();
@@ -268,7 +270,7 @@ test('memory editor loads on demand, clears only the draft, and saves its revisi
     resolvePatch();
     await settle();
     assert.equal(calls.length,2);
-    assert.deepEqual(JSON.parse(calls[1].options.body),{instructions:'new project rules',revision:7});
+    assert.deepEqual(JSON.parse(calls[1].options.body),{instructions:'new collection rules',revision:7});
     assert.match(allNodes(globalThis.document.body).find(node=>node.tagName==='P'&&node.className.startsWith('collection-memory-status')).textContent,/已保存/);
   } finally { browser.restore(); }
 });
@@ -307,6 +309,32 @@ test('memory revision conflict preserves the draft and only the documented confl
   } finally { browser.restore(); }
 });
 
+test('legacy collection memory is visible only as read-only reference material', async () => {
+  const browser=installBrowser('?collection=col-1');
+  const fetchImpl=async()=>response({instructions:'Current collection rules',revision:3,maxChars:8000,legacyMemories:[{id:'old-1',name:'旧项目资料',instructions:'Old project only'}]});
+  try {
+    const controller=new CollectionsController({root:browser.root,fetchImpl}),collection={id:'col-1',name:'Demo',status:'active'};
+    controller.openMemoryDialog({collection});
+    await settle();
+    const textarea=allNodes(globalThis.document.body).find(node=>node.tagName==='TEXTAREA');
+    assert.equal(textarea.value,'Current collection rules');
+    const details=allNodes(globalThis.document.body).find(node=>node.className==='collection-legacy-memories');
+    assert.ok(details);
+    assert.equal(details.open,false);
+    assert.ok(allNodes(details).some(node=>node.textContent==='Old project only'));
+  } finally { browser.restore(); }
+});
+
+test('collections without legacy memory do not render a historical material block', async () => {
+  const browser=installBrowser('?collection=col-1');
+  try {
+    const controller=new CollectionsController({root:browser.root,fetchImpl:async()=>response({instructions:'Current',revision:1,maxChars:8000})});
+    controller.openMemoryDialog({collection:{id:'col-1',name:'Demo',status:'active'}});
+    await settle();
+    assert.equal(allNodes(globalThis.document.body).some(node=>node.className==='collection-legacy-memories'),false);
+  } finally { browser.restore(); }
+});
+
 test('archived memory can be viewed but cannot be edited or saved', async () => {
   const browser=installBrowser('?collection=col-1');
   const fetchImpl=async()=>response({instructions:'Archive notes',revision:1,maxChars:8000});
@@ -321,7 +349,7 @@ test('archived memory can be viewed but cannot be edited or saved', async () => 
   } finally { browser.restore(); }
 });
 
-test('single workspace collection opens directly while keeping the separate memory action', () => {
+test('every collection opens at collection-only scope and hides workspace branches', () => {
   const browser=installBrowser();
   try {
     const controller=new CollectionsController({root:browser.root,fetchImpl:async()=>response({})});
@@ -331,14 +359,32 @@ test('single workspace collection opens directly while keeping the separate memo
     const card=allNodes(browser.root).find(node=>node.dataset.collectionId==='col-1'),copy=allNodes(card).find(node=>node.className==='collection-card-copy');
     assert.ok(copy);
     copy.click();
-    assert.match(browser.window.location.assigned,/collection=col-1&project=proj-1/);
-    assert.equal(controller.expanded.has('col-1'),false);
+    assert.equal(browser.window.location.assigned,'https://example.test/?collection=col-1');
+    assert.equal(allNodes(card).some(node=>String(node.className).includes('collection-project')),false);
     const summary=allNodes(card).find(node=>node.tagName==='SUMMARY');summary.click();
-    assert.ok(allNodes(card).some(node=>String(node.className).includes('collection-project-memory-settings')));
+    const menu=allNodes(card).find(node=>node.className==='collection-action-menu'),primary=menu.children.find(node=>String(node.className).includes('collection-memory-settings'));
+    assert.equal(primary.textContent,'指令与记忆');
+    assert.equal(allNodes(card).some(node=>String(node.className).includes('collection-actions-advanced')),false);
+    assert.equal(allNodes(card).some(node=>/工作目录|workspace/i.test(node.textContent)),false);
   } finally { browser.restore(); }
 });
 
-test('old empty collection enters once and uses idempotent ifEmpty project creation', async () => {
+test('legacy project query is normalized without reloading or exposing project selection', () => {
+  const browser=installBrowser('?collection=col-1&project=proj-2');
+  try {
+    const controller=new CollectionsController({root:browser.root,fetchImpl:async()=>response({})});
+    controller.expanded.add('col-1');
+    controller.data={root:'',capabilities:{supported:true},collections:[{id:'col-1',name:'Legacy',status:'active',projects:[{id:'proj-1',name:'One',path:'/srv/one'},{id:'proj-2',name:'Two',path:'/srv/two'}]}]};
+    controller.render();
+    assert.equal(browser.window.location.search,'?collection=col-1');
+    assert.equal(browser.window.location.assigned,undefined);
+    const card=allNodes(browser.root).find(node=>node.dataset.collectionId==='col-1');
+    assert.equal(allNodes(card).some(node=>String(node.className).includes('collection-project')),false);
+    assert.equal(allNodes(card).find(node=>node.className==='collection-card-copy').getAttribute('aria-current'),'page');
+  } finally { browser.restore(); }
+});
+
+test('old empty collection creates its internal default workspace once without exposing a project scope', async () => {
   const browser=installBrowser('?collection=col-1'),calls=[];
   const project={id:'proj-1',name:'Web',path:'/srv/demo/web'};
   const fetchImpl=async(path,options={})=>{
@@ -355,7 +401,8 @@ test('old empty collection enters once and uses idempotent ifEmpty project creat
     assert.equal(calls[0].path,'/api/collections/col-1/projects');
     assert.equal(calls.filter(call=>call.options.method==='POST').length,1);
     assert.deepEqual(JSON.parse(calls[0].options.body),{name:'Demo',ifEmpty:true});
-    assert.match(browser.window.location.assigned,/collection=col-1&project=proj-1/);
+    assert.equal(browser.window.location.assigned,undefined);
+    assert.equal(browser.window.location.search,'?collection=col-1');
   } finally { browser.restore(); }
 });
 
@@ -388,7 +435,25 @@ test('current collection mounts its official thread section only when expanded',
   } finally { browser.restore(); }
 });
 
-test('project memory settings has its own action and does not select the project', async () => {
+test('the selected collection exposes a real new conversation entry', () => {
+  const browser=installBrowser('?collection=col-1');
+  let starts=0;
+  try {
+    const bridge={mountThreadSection(){},newThread(){starts+=1;}};
+    const controller=new CollectionsController({root:browser.root,bridge,fetchImpl:async()=>response({})});
+    controller.expanded.add('col-1');
+    controller.data={root:'',capabilities:{supported:true},collections:[{id:'col-1',name:'Demo',status:'active',projects:[{id:'proj-1',name:'Web',path:'/srv/demo/web'}]}]};
+    controller.render();
+    const button=allNodes(browser.root).find(node=>node.className==='collection-new-thread');
+    assert.ok(button);
+    assert.equal(button.hidden,false);
+    button.click();
+    assert.equal(starts,1);
+    assert.equal(browser.window.location.assigned,undefined);
+  } finally { browser.restore(); }
+});
+
+test('collection memory settings is the only memory action and does not select a project', async () => {
   const browser=installBrowser('?collection=col-1');
   const fetchImpl=async()=>response({instructions:'',revision:1,maxChars:8000});
   try {
@@ -397,11 +462,12 @@ test('project memory settings has its own action and does not select the project
     controller.data={root:'',capabilities:{supported:true},collections:[{id:'col-1',name:'Demo',status:'active',projects:[{id:'proj-1',name:'Web',path:'/srv/demo/web'}]}]};
     controller.render();
     const summary=allNodes(browser.root).find(node=>node.tagName==='SUMMARY');summary.click();
-    const settings=allNodes(browser.root).find(node=>String(node.className).includes('collection-project-memory-settings'));
+    const settings=allNodes(browser.root).find(node=>String(node.className).includes('collection-memory-settings'));
     assert.ok(settings);
     settings.click();
     assert.equal(browser.window.location.assigned,undefined);
     await settle();
     assert.equal(allNodes(globalThis.document.body).find(node=>node.tagName==='TEXTAREA').value,'');
+    assert.equal(allNodes(browser.root).some(node=>String(node.className).includes('collection-project-memory-settings')),false);
   } finally { browser.restore(); }
 });

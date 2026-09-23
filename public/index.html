@@ -53,6 +53,7 @@
             <button id="archivedThreads" class="archive-filter" type="button" aria-pressed="false">
               <span id="archivedThreadsLabel" data-i18n="archivedThreads">已归档</span>
             </button>
+            <button id="conversationRootShortcut" class="tiny-button" type="button" title="普通会话根目录" aria-label="普通会话根目录">⚙</button>
             <button id="refreshThreads" class="tiny-button" type="button" data-i18n-title="reload" title="刷新" aria-label="刷新会话">↻</button>
           </div>
         </div>
@@ -375,6 +376,17 @@
         </select>
         <small id="themeHint" data-ui-zh="此浏览器会记住你的选择。" data-ui-en="Your choice is remembered in this browser.">此浏览器会记住你的选择。</small>
       </div>
+      <form id="conversationRootForm" class="conversation-root-setting">
+        <label for="conversationRootInput" data-ui-zh="普通会话根目录" data-ui-en="Conversation root">普通会话根目录</label>
+        <p id="conversationRootHint" data-ui-zh="每个新会话自动建立独立文件夹。修改只影响之后的新会话，删除会话保留文件。" data-ui-en="Each new conversation gets its own folder. Changes apply to future conversations; deleting a conversation keeps its files.">每个新会话自动建立独立文件夹。修改只影响之后的新会话，删除会话保留文件。</p>
+        <div class="conversation-root-input-row">
+          <input id="conversationRootInput" type="text" required autocomplete="off" spellcheck="false" aria-describedby="conversationRootHint conversationRootStatus" placeholder="/home/user/CodexConversations">
+          <button id="saveConversationRoot" class="secondary-button" type="submit" data-ui-zh="保存" data-ui-en="Save">保存</button>
+        </div>
+        <div id="conversationRootStatus" class="conversation-root-status" role="status" aria-live="polite"></div>
+        <button id="retryConversationRoot" type="button" class="tiny-button" hidden data-ui-zh="重新读取" data-ui-en="Reload">重新读取</button>
+        <button id="existingDirectoryConversation" type="button" class="conversation-existing-directory" data-ui-zh="在已有目录中新建会话…" data-ui-en="Start in an existing folder…">在已有目录中新建会话…</button>
+      </form>
         <section id="writeControls" class="sidebar-control-panel" aria-label="写入控制">
           <div class="sidebar-control-heading">
             <span data-i18n="writeControls">写入控制</span>

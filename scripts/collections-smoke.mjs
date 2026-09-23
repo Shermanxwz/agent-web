@@ -107,11 +107,12 @@ const before = await Promise.all(sourceFiles.map(digest));
 
 async function request(route, { scope, method = 'GET', value, raw, headers = {}, expected = 200 } = {}) {
   const url = new URL(route, base);
-  if (scope) { url.searchParams.set('collection', scope.collection.id); url.searchParams.set('project', scope.project.id); }
+  if (scope) { url.searchParams.set('collection', scope.collection.id); if (scope.project) url.searchParams.set('project', scope.project.id); }
   const response = await fetch(url, { method, headers: { origin: base, cookie, 'content-type': 'application/json', ...headers },
     body: raw ?? (value === undefined ? undefined : JSON.stringify(value)), signal: AbortSignal.timeout(120_000) });
   const body = await response.json();
-  assert.equal(response.status, expected, `${route}: ${body.error || ''} ${body.message || ''}`);
+  if (Array.isArray(expected)) assert.ok(expected.includes(response.status), `${route}: ${response.status} ${body.error || ''} ${body.message || ''}`);
+  else assert.equal(response.status, expected, `${route}: ${body.error || ''} ${body.message || ''}`);
   return { body, response };
 }
 async function rpc(scope, method, params = {}, expected = 200) {
@@ -128,7 +129,7 @@ async function create(name) {
 async function events(scope) {
   const controller = new AbortController();
   const url = new URL('/api/events', base);
-  url.searchParams.set('collection', scope.collection.id); url.searchParams.set('project', scope.project.id);
+  url.searchParams.set('collection', scope.collection.id); if (scope.project) url.searchParams.set('project', scope.project.id);
   const response = await fetch(url, { headers: { cookie }, signal: controller.signal });
   assert.equal(response.status, 200);
   const result = { events: [], stop: () => controller.abort() };
@@ -245,6 +246,8 @@ try {
   await rpc({ collection: a.collection, project: secondProject }, 'thread/read', { threadId: threadA.id, includeTurns: false }, 403);
   record('project-session-boundary');
   const streamSecond = await events(secondScope);
+  const wholeCollection = { collection: a.collection };
+  const streamCollection = await events(wholeCollection);
   const secondThread = (await rpc(secondScope, 'thread/start', { approvalPolicy: 'never', sandbox: 'danger-full-access' })).thread;
   await rpc(a, 'thread/name/set', { threadId: threadA.id, name: `project-a-${sentinel}` });
   await rpc(secondScope, 'thread/name/set', { threadId: secondThread.id, name: `project-b-${sentinel}` });
@@ -259,6 +262,20 @@ try {
   assert.ok(!streamA.events.some((event) => JSON.stringify(event).includes(secondThread.id)));
   assert.ok(!streamSecond.events.some((event) => JSON.stringify(event).includes(threadA.id)));
   record('same-collection-project-sse-isolation');
+  assert.equal((await rpc(wholeCollection, 'thread/read', { threadId: threadA.id, includeTurns: false })).thread.cwd, a.project.path);
+  assert.equal((await rpc(wholeCollection, 'thread/read', { threadId: secondThread.id, includeTurns: false })).thread.cwd, secondProject.path);
+  const crossCollection = (await request('/api/rpc', { scope: wholeCollection, method: 'POST',
+    value: { method: 'thread/read', params: { threadId: threadB.id, includeTurns: false } }, expected: [404, 502] })).body;
+  assert.equal(crossCollection.error, 'CODEX_RPC_ERROR');
+  assert.match(crossCollection.message, /thread not (?:loaded|found)|no rollout found/i);
+  const collectionThread = (await rpc(wholeCollection, 'thread/start', { approvalPolicy: 'never', sandbox: 'danger-full-access' })).thread;
+  assert.equal(collectionThread.cwd, a.project.path);
+  assert.ok(streamCollection.events.some((event) => event.payload?.params?.threadId === threadA.id));
+  assert.ok(streamCollection.events.some((event) => event.payload?.params?.threadId === secondThread.id));
+  const collectionList = await rpc(wholeCollection, 'thread/list', { limit: 50 });
+  assert.ok(Array.isArray(collectionList.data));
+  assert.ok(collectionList.data.every((thread) => [a.project.path, secondProject.path].includes(thread.cwd)));
+  record('collection-only-scope-reads-legacy-conversations-and-events');
   const outside = path.join(testRoot, 'outside.txt'); await fs.writeFile(outside, 'untouched');
   const exec = await rpc(a, 'command/exec', { command: ['sh', '-c', 'printf owned > owned.txt; printf changed > "$1"; printf cache > "$XDG_CACHE_HOME/smoke.txt"; printf tmp > "$TMPDIR/smoke.txt"', 'sh', outside], sandboxPolicy: { type: 'dangerFullAccess' } });
   assert.equal(await fs.readFile(outside, 'utf8'), 'untouched');

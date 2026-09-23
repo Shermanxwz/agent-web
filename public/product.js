@@ -1,6 +1,6 @@
 import { createOverlayFocus } from './overlay-focus.js';
 
-// Presentation only: existing controls retain their official App Server handlers.
+// Workspace settings and presentation; Codex operations retain their official handlers.
 const byId = id => document.getElementById(id);
 const settings = byId('appSettingsModal');
 const themeSelect = byId('themeSelect');
@@ -14,6 +14,7 @@ const settingsFocus = createOverlayFocus({
 });
 
 function closeSettings() {
+  conversationRootRequest+=1;
   settings.classList.add('hidden');
   settings.setAttribute('aria-hidden', 'true');
   settingsFocus.close();
@@ -22,12 +23,51 @@ byId('openAppSettings').addEventListener('click', () => {
   settings.classList.remove('hidden');
   settings.setAttribute('aria-hidden', 'false');
   settingsFocus.open();
+  void loadConversationRoot();
 });
 byId('closeAppSettings').addEventListener('click', closeSettings);
 settings.addEventListener('click', event => { if (event.target === settings) closeSettings(); });
 settings.addEventListener('keydown', event => {
   if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeSettings(); }
 });
+
+// This preference belongs to the gateway so all browsers use the same root.
+let conversationRootRequest=0;
+let conversationRootBusy=false;
+const rootInput=byId('conversationRootInput'),rootSave=byId('saveConversationRoot'),rootStatus=byId('conversationRootStatus'),rootRetry=byId('retryConversationRoot');
+const settingsText=(zh,en)=>document.documentElement.lang.startsWith('en')?en:zh;
+function rootFeedback(message,error=false){rootStatus.textContent=message;rootStatus.classList.toggle('error',error)}
+async function conversationSettingsRequest(options={}){
+  const api=window.__cwebAppBridge?.api;
+  if(!api)throw new Error(settingsText('页面仍在连接，请稍后重试。','The page is still connecting. Please retry.'));
+  return api('/api/conversation-settings',options);
+}
+async function loadConversationRoot(){
+  const serial=++conversationRootRequest;
+  conversationRootBusy=true;rootInput.disabled=true;rootSave.disabled=true;rootRetry.hidden=true;
+  byId('existingDirectoryConversation').hidden=Boolean(window.__cwebAppBridge?.getScope?.()?.collection);
+  rootFeedback(settingsText('正在读取…','Loading…'));
+  try{
+    const result=await conversationSettingsRequest();if(serial!==conversationRootRequest)return;
+    rootInput.value=String(result.root||'');rootInput.disabled=false;rootSave.disabled=false;rootFeedback('');
+  }catch(error){if(serial!==conversationRootRequest)return;rootFeedback(error.message,true);rootRetry.hidden=false}
+  finally{if(serial===conversationRootRequest)conversationRootBusy=false}
+}
+async function saveConversationRoot(event){
+  event.preventDefault();if(conversationRootBusy)return;
+  const root=rootInput.value.trim();if(!root){rootInput.focus();return}
+  const serial=++conversationRootRequest;
+  conversationRootBusy=true;rootInput.disabled=true;rootSave.disabled=true;rootRetry.hidden=true;rootFeedback(settingsText('正在保存…','Saving…'));
+  try{
+    const result=await conversationSettingsRequest({method:'PATCH',body:JSON.stringify({root})});if(serial!==conversationRootRequest)return;
+    rootInput.value=String(result.root||root);rootFeedback(settingsText('已保存，之后的新会话会使用这个根目录。','Saved. New conversations will use this root.'));
+  }catch(error){if(serial===conversationRootRequest)rootFeedback(error.message,true)}
+  finally{if(serial===conversationRootRequest){conversationRootBusy=false;rootInput.disabled=false;rootSave.disabled=false}}
+}
+byId('conversationRootForm').addEventListener('submit',saveConversationRoot);
+rootRetry.addEventListener('click',()=>void loadConversationRoot());
+byId('conversationRootShortcut').addEventListener('click',()=>{byId('openAppSettings').click();rootInput.scrollIntoView({block:'nearest'});});
+byId('existingDirectoryConversation').addEventListener('click',()=>{closeSettings();window.__cwebAppBridge?.openExistingDirectoryConversation?.();});
 
 const tabs = [byId('extensionsTab'), byId('developerTab')];
 function selectTab(tab, focus = false) {

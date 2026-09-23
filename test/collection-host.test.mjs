@@ -37,6 +37,18 @@ test('concurrent project tabs share exactly one runtime and retain separate requ
   assert.equal(config.workspace, '/legacy');
 });
 
+test('collection-only context selects the first project for new conversations', async (t) => {
+  const { host, collection, project } = await setup(t);
+  const second = await host.store.addProject(collection.id, { name: 'second project' });
+  const scope = await host.context(collection.id);
+  assert.equal(scope.collectionOnly, true);
+  assert.equal(scope.project.id, project.id);
+  assert.notEqual(scope.project.id, second.id);
+  const legacy = await host.context(collection.id, second.id);
+  assert.equal(legacy.collectionOnly, false);
+  assert.equal(legacy.project.id, second.id);
+});
+
 test('archive stops owned runtime; restore lazily creates a fresh runtime without deleting files', async (t) => {
   const { host, collection, project, clients } = await setup(t);
   await host.context(collection.id, project.id);

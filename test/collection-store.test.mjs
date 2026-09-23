@@ -479,9 +479,17 @@ test('collection and project memory remain private, revisioned and persistent th
   assert.deepEqual(await store.getMemory(collection.id), { instructions: '', revision: '0', updatedAt: null, maxChars: 8000 });
   const shared = await store.setMemory(collection.id, null, { instructions: 'shared fixture', revision: '0' });
   const local = await store.setMemory(collection.id, project.id, { instructions: 'private fixture', revision: '0' });
+  await store.setMemory(collection.id, other.id, { instructions: '', revision: '0' });
   assert.notEqual(shared.revision, '0');
   assert.equal((await store.getMemory(collection.id, other.id)).instructions, '');
   assert.equal((await store.getMemory(collection.id, project.id)).instructions, 'private fixture');
+  const legacyFile = path.join(collection.path, '.gateway', 'memory', 'projects', `${project.id}.json`);
+  const legacyBefore = await fs.stat(legacyFile);
+  assert.deepEqual(await store.getLegacyMemories(collection.id), [{
+    id: project.id, name: 'first', instructions: 'private fixture', revision: local.revision,
+  }]);
+  const legacyAfter = await fs.stat(legacyFile);
+  assert.equal(legacyAfter.ctimeNs, legacyBefore.ctimeNs);
   await assert.rejects(store.setMemory(collection.id, project.id, { instructions: 'stale', revision: '0' }), { code: 'MEMORY_CONFLICT', status: 409 });
   assert.equal((await store.getMemory(collection.id, project.id)).instructions, 'private fixture');
   const sharedFile = path.join(collection.path, '.gateway', 'memory', 'collection.json');

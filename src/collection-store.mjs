@@ -847,7 +847,7 @@ export class CollectionStore {
     return target;
   }
 
-  async _memoryDirectory(collection, projectId = null, { create = false } = {}) {
+  async _memoryDirectory(collection, projectId = null, { create = false, tighten = true } = {}) {
     const parts = [MEMORY_GATEWAY_DIRECTORY, MEMORY_DIRECTORY];
     if (projectId !== null && projectId !== undefined) parts.push(MEMORY_PROJECT_DIRECTORY);
     let current = collection.path;
@@ -875,7 +875,8 @@ export class CollectionStore {
         if (!opened.isDirectory() || !sameDeviceInode(identityFromStat(stat), identityFromStat(opened))) {
           throw failure('MEMORY_PATH_UNSAFE', '记忆目录已被替换。');
         }
-        await handle.chmod(0o700);
+        if (tighten) await handle.chmod(0o700);
+        else if (opened.mode & 0o077) throw failure('MEMORY_PATH_UNSAFE', '记忆目录权限过宽。');
       } catch (error) {
         if (error instanceof CollectionStoreError) throw error;
         throw failure('MEMORY_PATH_UNSAFE', '记忆目录权限无法收紧。', { cause: error.code });
@@ -977,6 +978,19 @@ export class CollectionStore {
         collections.push(item);
       }
       return { root: this._root, collections, ...(this._rootError ? { error: clone(this._rootError) } : {}) };
+    });
+  }
+
+  // Ordinary conversation roots must never overlap a registered collection,
+  // including a root that would contain an existing collection. Keep this
+  // check on the collection store queue so a concurrent collection mutation
+  // cannot observe half of a registry update.
+  async assertPathOutsideCollections(candidate) {
+    await this._ready();
+    return this._enqueue(async () => {
+      const absolute = asAbsolute(candidate, '普通会话根目录');
+      this._assertNoNestedCollectionRoots(absolute);
+      return absolute;
     });
   }
 
@@ -1221,6 +1235,28 @@ export class CollectionStore {
       if (!directory) return emptyMemory();
       const file = this._memoryFilePath(scope.collection, scope.project?.id ?? null, directory);
       return publicMemory(await this._memoryFile(file));
+    });
+  }
+
+  async getLegacyMemories(collectionId) {
+    await this._ready();
+    return this._enqueue(async () => {
+      const scope = await this._memoryScope(collectionId, null, { write: false });
+      const memories = [];
+      for (const project of scope.collection.projects) {
+        const directory = await this._memoryDirectory(scope.collection, project.id, { create: false, tighten: false });
+        if (!directory) continue;
+        const file = this._memoryFilePath(scope.collection, project.id, directory);
+        const memory = await this._memoryFile(file);
+        if (!memory.instructions) continue;
+        memories.push({
+          id: project.id,
+          name: project.name,
+          instructions: memory.instructions,
+          revision: memory.revision,
+        });
+      }
+      return memories;
     });
   }
 

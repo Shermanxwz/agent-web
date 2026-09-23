@@ -109,7 +109,7 @@ readlineInterface.on('line', (line) => {
     return send({ id: message.id, result: { thread: thread || { id: message.params?.threadId || '', cwd: '/', turns: [] } } });
   }
   if (message.method === 'thread/list') {
-    send({ id: message.id, result: { data: [...projects.values()].map((id) => ({ id, preview: id })) } });
+    send({ id: message.id, result: { data: [...projects.entries()].map(([cwd, id]) => ({ id, cwd, preview: id })) } });
     setTimeout(() => {
       for (const threadId of projects.values()) send({ method: 'thread/name/updated', params: { threadId, name: 'updated-' + threadId } });
       for (const threadId of projects.values()) send({ id: 'approval-' + threadId, method: 'item/commandExecution/requestApproval', params: { threadId, command: ['echo', threadId] } });
@@ -251,7 +251,7 @@ test('collection SSE and approvals stay isolated between projects', { timeout: 6
     const url = new URL(route, base);
     if (options.collection) {
       url.searchParams.set('collection', options.collection.id);
-      url.searchParams.set('project', options.project.id);
+      if (options.project) url.searchParams.set('project', options.project.id);
     }
     const response = await fetch(url, {
       method: options.method || 'GET',
@@ -281,7 +281,7 @@ test('collection SSE and approvals stay isolated between projects', { timeout: 6
   const openEvents = async (scope) => {
     const url = new URL('/api/events', base);
     url.searchParams.set('collection', scope.collection.id);
-    url.searchParams.set('project', scope.project.id);
+    if (scope.project) url.searchParams.set('project', scope.project.id);
     const controller = new AbortController();
     const response = await fetch(url, { headers: { cookie }, signal: controller.signal });
     assert.equal(response.status, 200);
@@ -291,9 +291,11 @@ test('collection SSE and approvals stay isolated between projects', { timeout: 6
   };
   const eventsA = await openEvents(scopeA);
   const eventsB = await openEvents(scopeB);
-  streams.push(eventsA, eventsB);
+  const eventsAll = await openEvents({ collection });
+  streams.push(eventsA, eventsB, eventsAll);
   assert.equal((await nextMatching(eventsA, (event) => event.type === 'connected')).type, 'connected');
   assert.equal((await nextMatching(eventsB, (event) => event.type === 'connected')).type, 'connected');
+  assert.equal((await nextMatching(eventsAll, (event) => event.type === 'connected')).type, 'connected');
   const rpc = async (scope, method, params = {}) => {
     const result = await request('/api/rpc', { method: 'POST', collection: scope.collection, project: scope.project, body: { method, params } });
     return { result: result.body.result, response: result.response, body: result.body };
@@ -306,10 +308,33 @@ test('collection SSE and approvals stay isolated between projects', { timeout: 6
   const approvalA = await nextMatching(eventsA, (event) => event.type === 'serverRequest');
   const nameB = await nextMatching(eventsB, (event) => event.type === 'notification' && event.payload?.method === 'thread/name/updated');
   const approvalB = await nextMatching(eventsB, (event) => event.type === 'serverRequest');
+  const allNames = [];
+  for (let index = 0; index < 2; index += 1) {
+    allNames.push(await nextMatching(eventsAll, (event) => event.type === 'notification' && event.payload?.method === 'thread/name/updated'));
+  }
+  const allApprovals = [];
+  for (let index = 0; index < 2; index += 1) {
+    allApprovals.push(await nextMatching(eventsAll, (event) => event.type === 'serverRequest'));
+  }
   assert.equal(nameA.payload.params.threadId, threadA.id);
   assert.equal(nameB.payload.params.threadId, threadB.id);
   assert.equal(approvalA.payload.params.threadId, threadA.id);
   assert.equal(approvalB.payload.params.threadId, threadB.id);
+  assert.deepEqual(new Set(allNames.map((event) => event.payload.params.threadId)), new Set([threadA.id, threadB.id]));
+  assert.deepEqual(new Set(allApprovals.map((event) => event.payload.params.threadId)), new Set([threadA.id, threadB.id]));
+  const wholeList = await rpc({ collection }, 'thread/list');
+  assert.equal(wholeList.response.status, 200);
+  assert.deepEqual(new Set(wholeList.result.data.map((thread) => thread.id)), new Set([threadA.id, threadB.id]));
+  assert.deepEqual(new Set(wholeList.result.data.map((thread) => thread.cwd)), new Set([projectA.path, projectB.path]));
+  const wholeReadB = await rpc({ collection }, 'thread/read', { threadId: threadB.id });
+  assert.equal(wholeReadB.response.status, 200);
+  assert.equal(wholeReadB.result.thread.cwd, projectB.path);
+  const wholeTurnB = await rpc({ collection }, 'turn/start', { threadId: threadB.id, input: [], cwd: projectA.path });
+  assert.equal(wholeTurnB.response.status, 200);
+  assert.equal(wholeTurnB.result.echo.cwd, projectB.path);
+  const wholeStart = await rpc({ collection }, 'thread/start');
+  assert.equal(wholeStart.response.status, 200);
+  assert.equal(wholeStart.result.thread.cwd, collection.projects[0].path);
   const crossResponse = await request('/api/respond', { method: 'POST', collection: collection, project: projectA, body: { id: approvalB.payload.id, result: {} } });
   assert.equal(crossResponse.response.status, 403);
   assert.equal(crossResponse.body.error, 'SERVER_REQUEST_PROJECT_MISMATCH');

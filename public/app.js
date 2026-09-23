@@ -44,6 +44,14 @@ function collectionScopeFromLocation(locationLike=window.location){
   const project=String(search.get('project')||'').trim();
   return collection?{collection,project}:{};
 }
+function normalizeCollectionLocation(){
+  const url=new URL(window.location.href);
+  if(!url.searchParams.get('collection')||!url.searchParams.has('project'))return;
+  url.searchParams.delete('project');
+  window.history.replaceState(window.history.state,'',`${url.pathname}${url.search}${url.hash}`);
+}
+// Older links remain usable, but the product always opens the whole collection.
+normalizeCollectionLocation();
 function scopedStorageKey(key,scope=collectionScopeFromLocation()){
   const raw=String(key||'');
   if(!scope?.collection||!COLLECTION_SCOPED_KEYS.has(raw))return raw;
@@ -51,7 +59,7 @@ function scopedStorageKey(key,scope=collectionScopeFromLocation()){
 }
 function appendCollectionScope(path,scope=collectionScopeFromLocation()){
   const value=String(path||'');
-  if(!scope?.collection||!value.startsWith('/api/')||value.startsWith('/api/collections'))return value;
+  if(!scope?.collection||!value.startsWith('/api/')||value.startsWith('/api/collections')||value.startsWith('/api/conversation-settings'))return value;
   const hashIndex=value.indexOf('#'),hash=hashIndex>=0?value.slice(hashIndex):'',withoutHash=hashIndex>=0?value.slice(0,hashIndex):value;
   const queryIndex=withoutHash.indexOf('?'),base=queryIndex>=0?withoutHash.slice(0,queryIndex):withoutHash,query=queryIndex>=0?withoutHash.slice(queryIndex+1):'';
   const params=new URLSearchParams(query);params.set('collection',scope.collection);if(scope.project)params.set('project',scope.project);
@@ -138,7 +146,7 @@ const hasRequestField=(method,field)=>Boolean(state.methods?.requests?.find(x=>x
 setMcpAppContextReader(()=>({threadId:state.currentThread?.id||'',navigationGeneration:state.navigationGeneration,renderSerial:state.threadRenderSerial,homeView:state.homeView}));
 function toast(text,kind=''){const e=document.createElement('div');e.className=`toast ${kind}`;e.textContent=text;$('toastRegion').append(e);setTimeout(()=>e.remove(),4500)}
 function shortDate(v){if(!v)return'';const ms=v>1e10?v:v*1000;try{return new Intl.DateTimeFormat(state.lang==='zh'?'zh-CN':'en',{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'}).format(new Date(ms))}catch{return''}}
-function threadTitle(t){return t?.name||t?.title||t?.preview||t?.id||'Thread'}
+function threadTitle(t){return t?.name||t?.title||t?.preview||tr('newThread')}
 function threadStatus(t){return String(t?.status?.type||t?.status||'').toLowerCase()}
 function threadStatusLabel(t){const raw=threadStatus(t);return statusLabel(raw)||raw}
 function workspacePathDisplay(value){const full=String(value||'').trim();if(!full)return{full:'',label:'—'};const normalized=full.replace(/[\\/]+$/,'');const parts=normalized.split(/[\\/]/).filter(Boolean);return{full,label:parts.at(-1)||normalized||full}}
@@ -263,9 +271,10 @@ async function readThreadForUi(id,{force=false,signal}={}){if(!force){const cach
 function historyFrameError(error){const text=String(error?.body?.message||error?.message||'').toLowerCase();return text.includes('jsonl')||text.includes('message too large')||text.includes('larger than')||text.includes('line too large')}
 async function selectThread(id,{quiet=false,retry=true,force=false}={}){const explicitSelection=!quiet&&!force;if(explicitSelection){state.homeView=false;state.navigationGeneration=(state.navigationGeneration||0)+1}const navigationGeneration=state.navigationGeneration,serial=++state.threadSelectionSerial;state.threadSelectionController?.abort();const controller=new AbortController();state.threadSelectionController=controller;const timeout=window.setTimeout(()=>{controller.cwebTimedOut=true;controller.abort()},30000),cached=!force&&!explicitSelection&&cachedThreadResponse(id);if(!quiet){$('statusLine').textContent='…';if(!cached)showThreadLoading(id)}try{const r=cached?cached:await readThreadForUi(id,{force:force||explicitSelection,signal:controller.signal});if(serial!==state.threadSelectionSerial||navigationGeneration!==state.navigationGeneration||state.homeView)return;renderThread(r.thread||r)}catch(e){if(serial!==state.threadSelectionSerial||navigationGeneration!==state.navigationGeneration||state.homeView)return;if(e?.name==='AbortError'){const message=controller.cwebTimedOut?tr('historyTimeout'):tr('reconnect');$('statusLine').textContent=message;if(controller.cwebTimedOut)toast(message,'error');return}if(retry&&(['CODEX_APP_SERVER_EXITED','CODEX_CLIENT_BUSY'].includes(e.body?.error)||e.status===503)){await new Promise(resolve=>setTimeout(resolve,350));if(serial===state.threadSelectionSerial&&navigationGeneration===state.navigationGeneration&&!state.homeView)return selectThread(id,{quiet:true,retry:false,force:true})}const message=historyFrameError(e)?tr('historyTooLarge'):(e.status===503?tr('reconnect'):e.message);$('statusLine').textContent=message;toast(message,'error')}finally{window.clearTimeout(timeout);if(state.threadSelectionController===controller)state.threadSelectionController=null}}
 function renderCollectionContext(){
-  const context=window.__cwebCollectionContext||{},collectionName=String(context.collectionName||state.meta?.collection?.name||'').trim(),projectName=String(context.projectName||state.meta?.project?.name||'').trim(),multiple=(context.projectCount??state.meta?.collection?.projects?.length??0)>1,badge=$('collectionContextBadge'),help=$('newThreadHelp');
-  if(badge){const label=[collectionName,multiple?projectName:''].filter(Boolean).join(' / ');badge.textContent=label;badge.title=label;badge.classList.toggle('hidden',!label);badge.setAttribute('aria-hidden',String(!label))}
-  if(help){const name=multiple?projectName:collectionName;if(name)help.textContent=state.lang==='zh'?`在「${name}」中新建会话，文件保存在当前集合内。`:`Start a conversation in “${name}”; files stay inside this collection.`;else help.textContent=tr('workspaceHelp')}
+  const context=window.__cwebCollectionContext||{},collectionName=String(context.collectionName||state.meta?.collection?.name||'').trim(),badge=$('collectionContextBadge'),help=$('newThreadHelp');
+  if(badge){badge.textContent=collectionName;badge.title=collectionName;badge.classList.toggle('hidden',!collectionName);badge.setAttribute('aria-hidden',String(!collectionName))}
+  if(help){if(collectionName)help.textContent=state.lang==='zh'?`在「${collectionName}」中新建会话，文件保存在当前集合内。`:`Start a conversation in “${collectionName}”; files stay inside this collection.`;else help.textContent=tr('workspaceHelp')}
+  if($('conversationRootShortcut'))$('conversationRootShortcut').hidden=Boolean(collectionScopeFromLocation().collection);
   renderThreads();
 }
 function mountThreadSection(host,{hidden=false}={}){
@@ -278,8 +287,11 @@ function openNewThreadModal(pending=null){
   if(state.managedThreadCreation)return state.managedThreadCreation;
   state.newThreadResolver=pending&&(typeof pending.text==='string'||pending.worker===true)?pending:null;
   $('newThreadError').textContent='';renderCollectionContext();
-  const managedWorkspace=collectionWorkspace();
-  if(managedWorkspace)return startManagedConversation(managedWorkspace,state.newThreadResolver);
+  return startManagedConversation(collectionWorkspace(),state.newThreadResolver);
+}
+function openExistingDirectoryConversation(){
+  if(collectionScopeFromLocation().collection||state.managedThreadCreation)return;
+  state.newThreadResolver=null;$('newThreadError').textContent='';renderCollectionContext();
   $('newThreadCwd').value=state.currentThread?.cwd||state.meta?.workspace||'';$('newThreadCwd').readOnly=false;$('newThreadCwd').setAttribute('aria-readonly','false');
   $('newThreadModal').classList.remove('hidden');$('newThreadModal').setAttribute('aria-hidden','false');requestAnimationFrame(()=>$('newThreadCwd').focus());
 }
@@ -291,8 +303,8 @@ function startManagedConversation(workspace,pending=null){
     // Yield once so the single-flight guard is installed even on immediate failure.
     await Promise.resolve();
     try{
-      if(!requireWebWrite())return null;
-      const thread=await createThread(workspace,{navigationGeneration});if(!thread)return null;
+      if(!requireWebWrite()||navigationGeneration!==state.navigationGeneration)return null;
+      const thread=await createThread(workspace,{navigationGeneration,dedicatedWorkspace:!collectionScopeFromLocation().collection});if(!thread)return null;
       closeMobileSidebar();$('prompt')?.focus();
       if(pending?.worker)await setWorkerMode(true);
       if(navigationGeneration!==state.navigationGeneration||state.currentThread?.id!==thread.id)return null;
@@ -305,7 +317,7 @@ function startManagedConversation(workspace,pending=null){
   state.managedThreadCreation=task;return task;
 }
 function closeNewThreadModal(){$('newThreadModal').classList.add('hidden');$('newThreadModal').setAttribute('aria-hidden','true');state.newThreadResolver=null}
-async function createThread(cwd,{navigationGeneration}={}){const managedWorkspace=collectionWorkspace(),workspace=managedWorkspace||(cwd||'').trim()||state.meta?.workspace;if(!workspace)return null;try{const p={cwd:workspace};const scope=collectionScopeFromLocation();if(scope.collection)p.collectionId=scope.collection;if(scope.project)p.projectId=scope.project;const model=$('modelSelect').value;if(model)p.model=model;if(historyPagingAvailable())p.historyMode='paginated';const r=await rpc('thread/start',autonomousParams('thread/start',p));const thread=r.thread||r;if(navigationGeneration!==undefined&&navigationGeneration!==state.navigationGeneration){await refreshThreads();return null}state.homeView=false;closeNewThreadModal();await refreshThreads();if(navigationGeneration!==undefined&&navigationGeneration!==state.navigationGeneration)return null;renderThread(thread);return thread}catch(e){$('newThreadError').textContent=`${tr('threadCreateFailed')}: ${e.message}`;toast(e.message,'error');return null}}
+async function createThread(cwd,{navigationGeneration,dedicatedWorkspace=false}={}){const managedWorkspace=collectionWorkspace(),workspace=managedWorkspace||(cwd||'').trim()||state.meta?.workspace;if(!workspace&&!dedicatedWorkspace&&!collectionScopeFromLocation().collection)return null;try{const p=dedicatedWorkspace?{}:{cwd:workspace};const scope=collectionScopeFromLocation();if(scope.collection)p.collectionId=scope.collection;if(scope.project)p.projectId=scope.project;const model=$('modelSelect').value;if(model)p.model=model;if(historyPagingAvailable())p.historyMode='paginated';const params=autonomousParams('thread/start',p),r=dedicatedWorkspace?(await api('/api/conversations',{method:'POST',body:JSON.stringify({method:'thread/start',params})})).result:await rpc('thread/start',params);const thread=r.thread||r;if(navigationGeneration!==undefined&&navigationGeneration!==state.navigationGeneration){await refreshThreads();return null}state.homeView=false;closeNewThreadModal();await refreshThreads();if(navigationGeneration!==undefined&&navigationGeneration!==state.navigationGeneration)return null;renderThread(thread);return thread}catch(e){$('newThreadError').textContent=`${tr('threadCreateFailed')}: ${e.message}`;toast(e.message,'error');return null}}
 function loadedIds(r){const v=r?.data||r?.threadIds||r?.threads||r;return Array.isArray(v)?v.map(x=>typeof x==='string'?x:x?.id).filter(Boolean):[]}
 async function ensureThreadLoaded(id){const key=String(id||'');if(!key)return null;if(hasRequest('thread/loaded/list')){const r=await rpc('thread/loaded/list',{});if(loadedIds(r).map(String).includes(key))return null}if(hasRequest('thread/resume'))return rpc('thread/resume',autonomousParams('thread/resume',{threadId:key}));return null}
 const MAX_ATTACHMENTS=10;
@@ -1999,6 +2011,7 @@ window.__cwebAppBridge={
   setCollectionContext(context){window.__cwebCollectionContext=context&&typeof context==='object'?{...context}:null;renderCollectionContext();setWorkspaceHeader(state.currentThread?.cwd||context?.projectPath||state.meta?.workspace);},
   mountThreadSection,
   newThread:()=>openNewThreadModal(),
+  openExistingDirectoryConversation,
   toast,
 };
 

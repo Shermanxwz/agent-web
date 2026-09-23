@@ -35,24 +35,20 @@
 .collection-actions-summary:hover,.collection-actions-summary:focus-visible,.collection-card-actions[open]>.collection-actions-summary{border-color:var(--accent);background:var(--soft);color:var(--text)}
 .collection-action-menu{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px;padding:8px;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--soft) 72%,var(--panel))}
 .collection-action{display:inline-flex;align-items:center;justify-content:center;min-width:32px;min-height:32px;padding:0 10px;border:1px solid var(--line);border-radius:9px;background:var(--panel);color:var(--text);font-size:12px;cursor:pointer;white-space:nowrap}
+.collection-action-menu .collection-action.primary{border-color:color-mix(in srgb,var(--accent) 42%,var(--line));background:color-mix(in srgb,var(--accent) 9%,var(--panel));color:var(--text);font-weight:650}
 .collection-action:hover,.collection-action:focus-visible{border-color:var(--accent);background:var(--soft)}
+.collection-action-menu .collection-action.primary:hover,.collection-action-menu .collection-action.primary:focus-visible{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 15%,var(--panel))}
 .collection-action.danger{border-color:color-mix(in srgb,var(--bad) 36%,var(--line));color:var(--bad)}
-.collection-action:disabled,.collection-add-project:disabled,.collection-project:disabled,.collection-project-settings:disabled{cursor:not-allowed;opacity:.5}
+.collection-action:disabled,.collection-new-thread:disabled{cursor:not-allowed;opacity:.5}
+
+.collection-card-primary-actions{display:flex;align-items:center;gap:6px;padding:0 8px 8px 47px}
+.collection-new-thread{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:0 12px;border:1px solid color-mix(in srgb,var(--accent) 42%,var(--line));border-radius:10px;background:color-mix(in srgb,var(--accent) 9%,var(--panel));color:var(--text);font-size:12px;font-weight:650;cursor:pointer;white-space:nowrap}
+.collection-new-thread:hover,.collection-new-thread:focus-visible{border-color:var(--accent);background:color-mix(in srgb,var(--accent) 15%,var(--panel))}
 
 .collection-card-body{display:flex;flex-direction:column;gap:8px;padding:9px 8px 10px 47px;border-top:1px solid var(--line);background:color-mix(in srgb,var(--soft) 42%,transparent)}
 .collection-thread-host{display:block;min-width:0;margin:2px -2px 0;position:relative;z-index:1}
 .collection-thread-host .thread-menu-wrap{z-index:30}
 .collection-thread-host[hidden]{display:none}
-.collection-projects{display:flex;flex-direction:column;gap:5px}
-.collection-project-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:stretch;gap:5px;min-width:0}
-.collection-project{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:3px;width:100%;min-height:44px;padding:7px 10px;border:1px solid transparent;border-radius:10px;background:transparent;color:var(--text);font-size:13px;text-align:left;cursor:pointer}
-.collection-project:hover,.collection-project:focus-visible,.collection-project.selected{border-color:color-mix(in srgb,var(--accent) 35%,var(--line));background:color-mix(in srgb,var(--accent) 7%,var(--panel))}
-.collection-project.selected{box-shadow:inset 3px 0 var(--accent)}
-.collection-project-settings{display:grid;place-items:center;min-width:32px;min-height:32px;align-self:center;padding:0;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--muted);cursor:pointer;font-size:17px;line-height:1}
-.collection-project-settings:hover,.collection-project-settings:focus-visible{border-color:var(--line);background:var(--panel);color:var(--text)}
-.collection-project-path{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font:12px/1.35 ui-monospace,monospace}
-.collection-add-project{align-self:flex-start;min-height:32px;padding:0 10px;border:1px dashed var(--line);border-radius:9px;background:transparent;color:var(--muted);font-size:12px;cursor:pointer}
-.collection-add-project:hover,.collection-add-project:focus-visible{background:var(--soft);color:var(--text)}
 .collection-note,.collections-note{color:var(--muted);font-size:12px;line-height:1.5}
 .collection-usage{padding:0 8px 8px 47px;color:var(--muted);font-size:12px;line-height:1.4}
 .collection-usage.muted{color:var(--muted)}
@@ -79,6 +75,17 @@
 .collection-memory-textarea:focus{border-color:var(--accent);outline:2px solid color-mix(in srgb,var(--accent) 18%,transparent);outline-offset:1px}
 .collection-memory-textarea:read-only{background:var(--soft);cursor:default}
 .collection-memory-counter{display:block;margin-top:6px;color:var(--muted);font-size:12px;line-height:1.35;text-align:right}
+.collection-legacy-memory-mount{margin-top:14px}
+.collection-legacy-memories{border:1px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--soft) 58%,var(--panel));padding:0 12px}
+.collection-legacy-summary{min-height:38px;display:flex;align-items:center;color:var(--muted);font-size:12px;font-weight:650;cursor:pointer;list-style:none}
+.collection-legacy-summary::-webkit-details-marker,.collection-legacy-summary::marker{display:none}
+.collection-legacy-summary::before{content:'›';display:inline-block;width:16px;color:var(--muted);font-size:16px;transition:transform .15s ease}
+.collection-legacy-memories[open]>.collection-legacy-summary::before{transform:rotate(90deg)}
+.collection-legacy-note{margin:0 0 10px;color:var(--muted);font-size:12px;line-height:1.5}
+.collection-legacy-list{display:flex;flex-direction:column;gap:8px;padding-bottom:12px}
+.collection-legacy-item{padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.collection-legacy-name{margin:0;color:var(--text);font-size:12px;line-height:1.4}
+.collection-legacy-content{margin:6px 0 0;max-height:160px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted);font:12px/1.5 inherit}
 .collection-modal-card .modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
 .collection-modal-card .modal-actions>*{min-height:44px;border-radius:12px;font-size:13px}
 .collection-modal-card .icon-button{min-width:40px;min-height:40px;border-radius:10px}

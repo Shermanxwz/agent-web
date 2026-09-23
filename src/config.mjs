@@ -45,6 +45,10 @@ export const config = Object.freeze({
   stateDir: path.resolve(process.env.CWEB_STATE_DIR || path.join(stateHome, 'codex-app-server-web')),
   configDir: path.resolve(process.env.CWEB_CONFIG_DIR || path.join(configHome, 'codex-app-server-web')),
   collectionRoot: path.resolve(process.env.CWEB_COLLECTION_ROOT || path.join(home, 'CodexProjects')),
+  // Ordinary Web conversations receive an independent cwd below this root.
+  // The value is only a default; the persisted conversation-settings file
+  // wins after the first explicit PATCH.
+  conversationRoot: path.resolve(process.env.CWEB_CONVERSATION_ROOT || path.join(home, 'CodexConversations')),
   collectionMaxActive: integer('CWEB_COLLECTION_MAX_ACTIVE', 3, 1, 32),
   requireAuth: bool('CWEB_REQUIRE_AUTH', true),
   // Negotiate experimental pagination when the installed runtime exports it.

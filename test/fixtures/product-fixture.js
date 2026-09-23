@@ -7,6 +7,9 @@ const inventory = { root:'/fixture/projects', capabilities:{supported:true}, col
   {id:'archived',name:'上一季的探索',status:'archived',projects:[{id:'archive',name:'产品原型',path:'/fixture/projects/archived/prototype'}]},
 ]};
 const memories = new Map();
+let ordinaryConversationRoot = '/fixture/conversations';
+const ordinaryConversations = [];
+let ordinaryConversationSequence = 1;
 const scopeParams = new URLSearchParams(window.location.search);
 const requestedCollectionId = scopeParams.get('collection') || '';
 const requestedProjectId = scopeParams.get('project') || '';
@@ -18,13 +21,28 @@ const projectThreads = {
   notes: ['整理研究资料','给知识库增加标签','核对资料来源'],
   archive: ['回顾产品原型','整理上一季的决策','封存交付记录'],
 };
+const collectionThreads = collection => (collection?.projects || []).flatMap(project => projectThreads[project.id] || []);
+const activeThreads = activeCollection ? collectionThreads(activeCollection) : (projectThreads[activeProject?.id] || projectThreads.website);
 window.fetch = async (url, options = {}) => {
   const path = String(url), method = options.method || 'GET';
   let body;
   if (path === '/api/collections' && method === 'GET') body = inventory;
+  else if ((path === '/api/conversation-settings' || path === '/api/conversations/settings' || path === '/api/settings/conversations') && method === 'GET') body = {root:ordinaryConversationRoot,settings:{root:ordinaryConversationRoot}};
+  else if ((path === '/api/conversation-settings' || path === '/api/conversations/settings' || path === '/api/settings/conversations') && method === 'PATCH') {
+    const payload=JSON.parse(options.body||'{}');
+    ordinaryConversationRoot=String(payload.root||ordinaryConversationRoot);
+    body={root:ordinaryConversationRoot,settings:{root:ordinaryConversationRoot}};
+  }
+  else if (path === '/api/conversations' && method === 'GET') body={root:ordinaryConversationRoot,conversations:ordinaryConversations};
+  else if (path === '/api/conversations' && method === 'POST') {
+    const payload=JSON.parse(options.body||'{}'),sequence=ordinaryConversationSequence++;
+    const conversation={id:`fixture-conversation-${sequence}`,title:String(payload.title||`演示会话 ${sequence}`),cwd:String(payload.cwd||payload.path||`${ordinaryConversationRoot}/conversation-${sequence}`),status:'idle'};
+    ordinaryConversations.unshift(conversation);
+    body={result:{thread:conversation},conversation,thread:conversation};
+  }
   else if (path.endsWith('/memory')) {
-    if (method === 'PATCH') memories.set(path, {...JSON.parse(options.body),revision:'fixture-2'});
-    body = memories.get(path) || {instructions:'项目背景：为个人工作室设计清晰、安静的网站。\n\n开发约定：优先使用已有组件，保持页面轻量。\n\n沟通偏好：使用中文，说明修改的原因与验证结果。',revision:'fixture-1',maxChars:8000};
+    if (method === 'PATCH') memories.set(path, {...JSON.parse(options.body),revision:'fixture-2',maxChars:8000});
+    body = memories.get(path) || {instructions:'项目背景：为个人工作室设计清晰、安静的网站。\n\n开发约定：优先使用已有组件，保持页面轻量。\n\n沟通偏好：使用中文，说明修改的原因与验证结果。',revision:'fixture-1',maxChars:8000,...(!path.includes('/projects/')?{legacyMemories:[{id:'legacy-1',name:'旧项目资料',instructions:'旧版本资料示例：仅用于核对，不会自动注入当前会话。',revision:'legacy-1',updatedAt:'2026-09-20'}]}:{})};
   } else if (path.endsWith('/usage')) body = {bytes:126484480,files:1842};
   else return {ok:false,status:409,json:async()=>({message:'仅用于界面验收，未连接真实数据。'})};
   return {ok:true,status:200,json:async()=>body};
@@ -47,7 +65,7 @@ function selectFixtureThread(row,title) {
   document.querySelectorAll('#threadList .thread').forEach(item=>item.classList.remove('active'));
   row?.classList.add('active');
   $('threadTitle').textContent=title;
-  $('workspaceHeader').textContent=activeProject?.name||'普通工作区';
+  $('workspaceHeader').textContent=activeCollection?.name||'普通工作区';
   $('emptyState').classList.add('hidden');
   $('timeline').classList.remove('hidden');
 }
@@ -109,7 +127,7 @@ function renderFixtureThreads(titles) {
 }
 function addFixtureThread() {
   const list=$('threadList');
-  const title=`${activeProject?.name||'集合'} · 新会话`;
+  const title=`${activeCollection?.name||'集合'} · 新会话`;
   const row=fixtureThreadRow(title,0);
   list.querySelectorAll('.thread').forEach(item=>item.classList.remove('active'));
   list.prepend(row);
@@ -121,17 +139,26 @@ function setFixtureCollectionContext(context) {
   const next=context&&typeof context==='object'?{...context}:null;
   window.__cwebCollectionContext=next;
   const collection=String(next?.collectionName||'').trim();
-  const project=String(next?.projectName||'').trim();
-  const path=String(next?.projectPath||'').trim();
-  const multiple=Number(next?.projectCount||0)>1;
-  const label=multiple?[collection,path||project].filter(Boolean).join(' / '):collection;
+  const label=collection;
   const badge=$('collectionContextBadge');
   if(badge){badge.textContent=label;badge.title=label;badge.classList.toggle('hidden',!label);badge.setAttribute('aria-hidden',String(!label));}
   const help=$('newThreadHelp');
-  if(help&&collection)help.textContent=`在「${multiple?(project||collection):collection}」中新建会话，文件保存在当前集合内。`;
-  if(project)$('workspaceHeader').textContent=project;
+  if(help&&collection)help.textContent=`在「${collection}」中新建会话，文件保存在当前集合内。`;
+  const rootShortcut=$('conversationRootShortcut');
+  if(rootShortcut)rootShortcut.hidden=Boolean(next?.collectionId);
+  if(collection)$('workspaceHeader').textContent=collection;
 }
 window.__cwebAppBridge = {
+  async api(path,options={}) {
+    const response=await window.fetch(path,options),body=await response.json().catch(()=>({}));
+    if(!response.ok)throw Object.assign(new Error(body.message||body.error||`HTTP ${response.status}`),{status:response.status,body});
+    return body;
+  },
+  getScope() {
+    const params=new URLSearchParams(window.location.search),collection=params.get('collection')||'';
+    return collection?{collection}:{};
+  },
+  openExistingDirectoryConversation(){fixtureToast('fixture 仅展示入口，不会连接真实服务。','warning')},
   setCollectionContext: setFixtureCollectionContext,
   getState(){return {collectionStopped:false}},
   mountThreadSection(host,{hidden=false}={}) {
@@ -147,9 +174,9 @@ window.__cwebAppBridge = {
 };
 await import('/collections.js');
 
-$('threadTitle').textContent=projectThreads[activeProject?.id]?.[0]||'让品牌网站更清晰';
+$('threadTitle').textContent=activeThreads[0]||'让品牌网站更清晰';
 $('statusLine').textContent='已连接'; $('connectionDot').classList.add('ready');
-$('workspaceHeader').textContent=activeProject?.name||'品牌网站';
+$('workspaceHeader').textContent=activeCollection?.name||'品牌网站';
 $('emptyState').classList.add('hidden'); $('timeline').classList.remove('hidden');
 $('timeline').innerHTML=`<div class="turn-block">
   <div class="message user"><div class="message-bubble">帮我整理首页的内容层次。希望它简洁、有辨识度，也方便在手机上阅读。</div></div>
@@ -158,7 +185,7 @@ $('timeline').innerHTML=`<div class="turn-block">
   <div class="message agent"><div class="message-body rich-text"><p>内容区使用同一套宽度和间距，窄屏下自然变为单列。</p><div class="code-block"><pre><code>.content {\n  width: min(100% - 48px, 1120px);\n  margin-inline: auto;\n}</code></pre></div><p>已检查桌面与手机布局，可以继续调整作品内容。</p></div></div>
 </div>`;
 $('threadList').replaceChildren();
-renderFixtureThreads(projectThreads[activeProject?.id]||projectThreads.website);
+renderFixtureThreads(activeThreads);
 for (const [id,values] of [['modelSelect',['6 Astra','6 Sol','6 Luna']],['effortSelect',['高','中','低']]]) values.forEach(value=>$(id).append(new Option(value,value)));
 $('configSyncStatus').dataset.state='configSynced';$('configSyncStatus').title='已与 Codex 同步';
 if(new URLSearchParams(location.search).get('sync')==='error'){
