@@ -86,6 +86,29 @@ readlineInterface.on('line', (line) => {
   return file;
 }
 
+function fakeBubblewrap(directory) {
+  const file = path.join(directory, 'bubblewrap-test-shim');
+  // This test exercises gateway event and approval routing, not OS isolation.
+  // A private shim keeps that boundary test runnable on CI hosts without
+  // bubblewrap while the separate runtime tests cover real Linux namespaces.
+  fs.writeFileSync(file, `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  printf 'bubblewrap test shim\\n'
+  exit 0
+fi
+while [ "$#" -gt 0 ]; do
+  if [ "$1" = "--" ]; then
+    shift
+    exec "$@"
+  fi
+  shift
+done
+exit 2
+`, { mode: 0o755 });
+  fs.chmodSync(file, 0o755);
+  return file;
+}
+
 async function waitReady(base, child) {
   let output = '';
   child.stdout.on('data', (chunk) => { output += chunk; });
@@ -147,6 +170,7 @@ test('collection SSE and approvals stay isolated between projects', { timeout: 6
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cweb-collection-boundary-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const codex = fakeCollectionCodex(directory);
+  const bwrap = fakeBubblewrap(directory);
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
   const token = 'collection-boundary-test-token';
@@ -156,6 +180,7 @@ test('collection SSE and approvals stay isolated between projects', { timeout: 6
       ...process.env,
       PATH: `${path.dirname(nodeBin)}${path.delimiter}${process.env.PATH || ''}`,
       CWEB_CODEX_BIN: codex,
+      CWEB_BWRAP_BIN: bwrap,
       CWEB_STATE_DIR: path.join(directory, 'state'),
       CWEB_COLLECTION_ROOT: path.join(directory, 'collections'),
       CWEB_WORKSPACE: directory,
