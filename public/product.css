@@ -2,6 +2,7 @@
 :root {
   --bg: #fcfcfa;
   --side: #f3f3f0;
+  --panel: #fff;
   --soft: #f0f0ed;
   --hover: #e9e9e5;
   --text: #242622;
@@ -10,14 +11,27 @@
   --line: #e2e4dd;
   --strong: #cdd1c6;
   --accent: #262b23;
+  --accentText: #fff;
+  --ok: #20855d;
+  --warn: #9a6700;
+  --bad: #b42318;
+  --badBg: #fff1ef;
+  --code: #171716;
+  --codeText: #f2f2ee;
   --sidebar: 280px;
   --content: 820px;
   --shadow: 0 20px 70px rgb(27 34 20 / 12%);
   font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", "Noto Sans CJK SC", sans-serif;
   font-size: 14px;
 }
-@media (prefers-color-scheme: dark) {
-  :root { --bg:#191b18; --side:#20221e; --panel:#252823; --soft:#2c2f29; --hover:#35382f; --text:#eeefe9; --muted:#b2b7aa; --faint:#a1a799; --line:#393d34; --strong:#4e5547; --accent:#edf0e6; --accentText:#20241c; --shadow:0 20px 70px rgb(0 0 0 / 28%); }
+:root[data-theme="dark"] {
+  --bg:#191b18; --side:#20221e; --panel:#252823; --soft:#2c2f29; --hover:#35382f; --text:#eeefe9; --muted:#b2b7aa; --faint:#a1a799; --line:#393d34; --strong:#4e5547; --accent:#edf0e6; --accentText:#20241c; --ok:#63bd91; --warn:#e1b45a; --bad:#ff8e84; --badBg:#3a211f; --code:#10100f; --codeText:#eee; --shadow:0 20px 70px rgb(0 0 0 / 28%);
+}
+@media (prefers-color-scheme:dark) {
+  /* Preserve system appearance if the early preference script cannot load. */
+  :root:not([data-theme]) {
+    --bg:#191b18; --side:#20221e; --panel:#252823; --soft:#2c2f29; --hover:#35382f; --text:#eeefe9; --muted:#b2b7aa; --faint:#a1a799; --line:#393d34; --strong:#4e5547; --accent:#edf0e6; --accentText:#20241c; --ok:#63bd91; --warn:#e1b45a; --bad:#ff8e84; --badBg:#3a211f; --code:#10100f; --codeText:#eee; --shadow:0 20px 70px rgb(0 0 0 / 28%);
+  }
 }
 button, a, input, select, textarea, summary { -webkit-tap-highlight-color:transparent; }
 [hidden] { display:none!important; }
@@ -131,6 +145,9 @@ button:disabled { cursor:not-allowed; }
 .modal-actions { margin-top:24px; gap:8px; flex-wrap:wrap; }
 .modal-actions button { min-height:42px; }
 .app-settings-card { width:min(530px,100%); }
+.appearance-setting { display:grid; grid-template-columns:1fr minmax(130px,46%); align-items:center; gap:8px 20px; margin-bottom:24px; }
+.appearance-setting label { font-weight:600; margin:0; }
+.appearance-setting small { grid-column:1/-1; color:var(--muted); font-size:12px; line-height:1.5; }
 .app-settings-card .sidebar-control-panel { margin:0; padding:16px; border-radius:12px; background:var(--bg); }
 .app-settings-card .sidebar-control-heading { font-size:13px; margin-bottom:12px; }
 .app-settings-card .sidebar-control-heading small { font-size:12px; }

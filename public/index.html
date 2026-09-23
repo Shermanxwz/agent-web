@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <meta name="color-scheme" content="light dark">
   <meta name="theme-color" content="#f7f7f5">
+  <script src="/theme.js"></script>
   <title>Codex Web</title>
   <link rel="icon" href="/favicon.png" type="image/png" sizes="1254x1254">
   <link rel="apple-touch-icon" href="/favicon.png">
@@ -360,6 +361,15 @@
       <div class="modal-head">
         <div><h2 id="appSettingsTitle" data-ui-zh="工作台设置" data-ui-en="Workspace settings">工作台设置</h2><p class="muted" data-ui-zh="按你的习惯，安排开发方式。" data-ui-en="Make this workspace work for you.">按你的习惯，安排开发方式。</p></div>
         <button id="closeAppSettings" class="icon-button" type="button" aria-label="关闭设置">×</button>
+      </div>
+      <div class="appearance-setting">
+        <label for="themeSelect" data-ui-zh="外观" data-ui-en="Appearance">外观</label>
+        <select id="themeSelect" aria-describedby="themeHint">
+          <option value="system" data-ui-zh="跟随系统" data-ui-en="System">跟随系统</option>
+          <option value="light" data-ui-zh="浅色" data-ui-en="Light">浅色</option>
+          <option value="dark" data-ui-zh="深色" data-ui-en="Dark">深色</option>
+        </select>
+        <small id="themeHint" data-ui-zh="此浏览器会记住你的选择。" data-ui-en="Your choice is remembered in this browser.">此浏览器会记住你的选择。</small>
       </div>
         <section id="writeControls" class="sidebar-control-panel" aria-label="写入控制">
           <div class="sidebar-control-heading">

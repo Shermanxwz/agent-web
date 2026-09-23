@@ -3,6 +3,11 @@ import { createOverlayFocus } from './overlay-focus.js';
 // Presentation only: existing controls retain their official App Server handlers.
 const byId = id => document.getElementById(id);
 const settings = byId('appSettingsModal');
+const themeSelect = byId('themeSelect');
+function syncThemeSelection() { themeSelect.value = window.cwebTheme?.getPreference() || 'system'; }
+themeSelect.addEventListener('change', () => window.cwebTheme?.setPreference(themeSelect.value));
+window.addEventListener('cweb:theme-change', syncThemeSelection);
+syncThemeSelection();
 const settingsFocus = createOverlayFocus({
   document, panel: settings, background: [byId('app')],
   initialFocus: byId('closeAppSettings'), media: { matches: true },

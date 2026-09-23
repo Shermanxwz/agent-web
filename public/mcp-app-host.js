@@ -243,7 +243,21 @@ function response(id, result) { return { jsonrpc: '2.0', id, result }; }
 function rpcError(id, code, message) { return { jsonrpc: '2.0', id, error: { code, message } }; }
 function notification(method, params = {}) { return { jsonrpc: '2.0', method, params }; }
 
-function theme() { return matchMedia?.('(prefers-color-scheme: dark)')?.matches ? 'dark' : 'light'; }
+function theme() {
+  const selected = window.cwebTheme?.getTheme();
+  return selected === 'dark' || selected === 'light' ? selected : matchMedia?.('(prefers-color-scheme: dark)')?.matches ? 'dark' : 'light';
+}
+
+function sendThemeContext(session) {
+  if (!session.initialized || (session.isCurrent && !session.isCurrent())) return;
+  const current = theme();
+  if (session.lastTheme === current) return;
+  post(session, notification('ui/notifications/host-context-changed', { theme: current }));
+  session.lastTheme = current;
+}
+window.addEventListener('cweb:theme-change', () => {
+  for (const session of sessions.values()) sendThemeContext(session);
+});
 
 function hostContext(session) {
   return {
@@ -311,6 +325,8 @@ async function handleRequest(session, message) {
       case 'ui/initialize': {
         if (message.params?.protocolVersion !== MCP_APPS_PROTOCOL_VERSION) return rpcError(message.id, -32602, `Unsupported MCP Apps protocol version: ${message.params?.protocolVersion}`);
         session.initializeSeen = true;
+        const context = hostContext(session);
+        session.lastTheme = context.theme;
         return response(message.id, {
           protocolVersion: MCP_APPS_PROTOCOL_VERSION,
           hostInfo: { name: 'codex_app_server_web', version: '0.4.0' },
@@ -318,7 +334,7 @@ async function handleRequest(session, message) {
             openLinks: {}, serverTools: { listChanged: false }, serverResources: { listChanged: false }, logging: {},
             sandbox: { permissions: session.permissions, csp: session.csp },
           },
-          hostContext: hostContext(session),
+          hostContext: context,
         });
       }
       case 'ping': return response(message.id, {});
@@ -354,6 +370,7 @@ async function onMessage(session, event) {
   if (message.method === 'ui/notifications/initialized') {
     if (!session.initializeSeen) return;
     session.initialized = true;
+    sendThemeContext(session);
     sendToolState(session);
   } else if (message.method === 'ui/notifications/size-changed') {
     const height = Number(message.params?.height);
@@ -472,7 +489,7 @@ export async function openStandaloneMcpApp({ threadId, server, tool, arguments: 
   const id = `cweb-mcp-${globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2)}`}`;
   standaloneApps.set(appKey, id);
   const card = document.createElement('section');
-  card.className = 'mcp-standalone-card'; card.dataset.itemId = id;
+  card.className = 'mcp-standalone-card'; card.dataset.itemId = id; card.dataset.mcpTool = toolName;
   const head = document.createElement('div'); head.className = 'mcp-standalone-head';
   const title = document.createElement('strong'); title.textContent = `${toolName}…`;
   const close = document.createElement('button'); close.type = 'button'; close.className = 'mcp-standalone-close'; close.textContent = '×';

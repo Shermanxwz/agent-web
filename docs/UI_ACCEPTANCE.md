@@ -24,6 +24,25 @@ Checked the running local gateway with Codex CLI 0.156.1 and the opt-in, loopbac
 | Collapsed capability content | Shift+Tab skips controls inside closed disclosures and cycles through visible controls. |
 | Worker regression fixture | At 390 × 844 and 1440 × 900, input controls remain within the viewport; desktop Worker details do not cover the composer. |
 
-Browser verification used existing live data for rendering and disposable in-memory fixtures for memory editing. It did not submit a paid model turn or change real credentials. One existing third-party Worker MCP startup warning was observed on a historical Worker conversation; this UI change does not repair that external MCP installation.
+Browser verification used existing live data for rendering and disposable in-memory fixtures for memory editing. It did not submit a paid model turn or change real credentials. An MCP startup warning in an older conversation was historical; the current Delegation Worker panel was subsequently opened successfully through the running official App Server.
+
+## Appearance and embedded Worker panel
+
+Settings now offers System, Light and Dark. The choice is remembered in this browser and applied before the main styles paint. Open MCP Apps receive the effective theme through the standard `ui/initialize` host context and `ui/notifications/host-context-changed` notification. The embedded app applies the host theme, with system appearance as its standalone fallback. This adds no runtime dependencies or new provider API.
+
+The Worker panel groups mode, model, permissions and model-source settings. A bounded, scrollable panel keeps the save bar available above the chat composer. Saving configuration remains separate from starting a Worker; existing permission confirmation and backend behavior are preserved.
+
+The `?view=worker-panel` fixture loads the real panel HTML and production double-iframe host, replacing only App Server RPC with in-memory responses. It defaults to the adjacent `Delegation-Worker-MCP/app/control.html`; set `DWMCP_PANEL_HTML` for another checkout. Its top-bar failure toggle supports retry acceptance without changing real profiles or credentials.
+
+| Check | Result |
+| --- | --- |
+| Running gateway / official App Server | Existing panel opens; changing host appearance updates the open panel immediately. |
+| Manual appearance versus system | Explicit light overrides an emulated dark system; reload preserves the choice. System follows subsequent changes. |
+| Save feedback | Editing marks a draft; successful save leaves active mode Native. Simulated failure retains the draft and shows an error; retry succeeds. |
+| Draft and theme | Changing theme preserves unsaved selection and failure feedback. |
+| Responsive panel | Phone, tablet and desktop layouts reviewed, including save bar, source settings and theme controls; no horizontal page or panel overflow. |
+| Keyboard | Tab reaches iframe controls and save; Enter saves; settings modal retains its focus handling. |
+
+Theme regression tests additionally cover cross-tab resets, unavailable storage, initialization races, duplicate notifications, forged sources and removal of closed/stale sessions. Worker tests cover initial theme, partial host-context updates and standalone fallback.
 
 The repository tests, static check, source manifest and official protocol/runtime seals remain the release gates. This record describes observed coverage, not a guarantee for every device, external integration or future upstream version.
