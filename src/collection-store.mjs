@@ -995,7 +995,7 @@ export class CollectionStore {
     });
   }
 
-  async create({ name } = {}) {
+  async create({ name, initializeProject = false } = {}) {
     await this._ready();
     return this._enqueue(async () => {
       await this._assertCurrentRoot();
@@ -1039,6 +1039,11 @@ export class CollectionStore {
           const target = path.join(collectionPath, ...parts);
           await fs.mkdir(target, { recursive: false, mode: 0o700 });
           await this._readDirectoryIdentity(target, '集合目录', { access: true });
+        }
+        if (initializeProject === true) {
+          const project = await this._createProjectRecord(collection, collectionName);
+          collection.projects.push(project);
+          collection._guard.projects[project.id] = project._identity;
         }
         this._collections.push(collection);
         await this._writeRegistry();
@@ -1085,34 +1090,39 @@ export class CollectionStore {
     return true;
   }
 
-  async addProject(id, { name } = {}) {
+  async _createProjectRecord(collection, projectName) {
+    const projectId = idForProject();
+    const projectPath = path.join(collection.path, 'projects', projectId);
+    if (!isPathInside(path.join(collection.path, 'projects'), projectPath)) throw failure('PATH_REPLACED', '项目路径不在集合内。');
+    try { await fs.mkdir(projectPath, { mode: 0o700 }); }
+    catch (error) { throw failure('PROJECT_CREATE_FAILED', '项目目录创建失败。', { cause: error.code }); }
+    let identity;
+    try { identity = await this._readDirectoryIdentity(projectPath, '项目目录', { access: true }); }
+    catch (error) {
+      await fs.rmdir(projectPath).catch(() => {});
+      throw error;
+    }
+    return { id: projectId, name: projectName, path: projectPath, _identity: identity };
+  }
+
+  async addProject(id, { name, ifEmpty = false } = {}) {
     await this._ready();
     return this._enqueue(async () => {
       const collection = await this._find(id);
       await this._assertCollection(collection);
+      if (ifEmpty === true && collection.projects.length > 0) return publicProject(collection.projects[0]);
       const projectName = normalizeName(name, '项目名称');
-      const projectId = idForProject();
-      const projectPath = path.join(collection.path, 'projects', projectId);
-      if (!isPathInside(path.join(collection.path, 'projects'), projectPath)) throw failure('PATH_REPLACED', '项目路径不在集合内。');
-      try { await fs.mkdir(projectPath, { mode: 0o700 }); }
-      catch (error) { throw failure('PROJECT_CREATE_FAILED', '项目目录创建失败。', { cause: error.code }); }
-      let identity;
-      try { identity = await this._readDirectoryIdentity(projectPath, '项目目录', { access: true }); }
-      catch (error) {
-        await fs.rmdir(projectPath).catch(() => {});
-        throw error;
-      }
-      const project = { id: projectId, name: projectName, path: projectPath, _identity: identity };
+      const project = await this._createProjectRecord(collection, projectName);
       collection.projects.push(project);
-      collection._guard.projects[projectId] = identity;
+      collection._guard.projects[project.id] = project._identity;
       try { await this._writeRegistry(); }
       catch (error) {
         // The registry rename may have committed this project already. Do not
         // remove its directory or roll back memory on an uncertain commit.
         if (error?.committed === true) throw error;
         collection.projects = collection.projects.filter((item) => item !== project);
-        delete collection._guard.projects[projectId];
-        await fs.rmdir(projectPath).catch(() => {});
+        delete collection._guard.projects[project.id];
+        await fs.rmdir(project.path).catch(() => {});
         throw error;
       }
       return publicProject(project);

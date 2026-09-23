@@ -62,13 +62,13 @@ class FakeElement {
 }
 
 function installBrowser(search='') {
-  const previous={window:globalThis.window,document:globalThis.document,requestAnimationFrame:globalThis.requestAnimationFrame};
+  const previous={window:globalThis.window,document:globalThis.document,requestAnimationFrame:globalThis.requestAnimationFrame,bridge:globalThis.__cwebAppBridge};
   const listeners=new Map(),root=new FakeElement('section'),body=new FakeElement('body');
   const location={href:`https://example.test/${search}`,search,assign(value){this.assigned=String(value)},reload(){this.reloaded=true}};
   const window={location,addEventListener(type,handler){listeners.set(type,handler)},listeners};
   const document={documentElement:{lang:'zh-CN'},body,activeElement:null,createElement(tag){return new FakeElement(tag)},getElementById(){return null}};
   globalThis.window=window;globalThis.document=document;globalThis.requestAnimationFrame=callback=>callback();
-  return {root,body,window,restore(){if(previous.window===undefined)delete globalThis.window;else globalThis.window=previous.window;if(previous.document===undefined)delete globalThis.document;else globalThis.document=previous.document;if(previous.requestAnimationFrame===undefined)delete globalThis.requestAnimationFrame;else globalThis.requestAnimationFrame=previous.requestAnimationFrame;}};
+  return {root,body,window,restore(){if(previous.window===undefined)delete globalThis.window;else globalThis.window=previous.window;if(previous.document===undefined)delete globalThis.document;else globalThis.document=previous.document;if(previous.requestAnimationFrame===undefined)delete globalThis.requestAnimationFrame;else globalThis.requestAnimationFrame=previous.requestAnimationFrame;if(previous.bridge===undefined)delete globalThis.__cwebAppBridge;else globalThis.__cwebAppBridge=previous.bridge;}};
 }
 
 function response(body,ok=true,status=ok?200:401) { return {ok,status,json:async()=>body}; }
@@ -321,6 +321,73 @@ test('archived memory can be viewed but cannot be edited or saved', async () => 
   } finally { browser.restore(); }
 });
 
+test('single workspace collection opens directly while keeping the separate memory action', () => {
+  const browser=installBrowser();
+  try {
+    const controller=new CollectionsController({root:browser.root,fetchImpl:async()=>response({})});
+    const project={id:'proj-1',name:'Web',path:'/srv/demo/web'};
+    controller.data={root:'',capabilities:{supported:true},collections:[{id:'col-1',name:'Demo',status:'active',projects:[project]}]};
+    controller.render();
+    const card=allNodes(browser.root).find(node=>node.dataset.collectionId==='col-1'),copy=allNodes(card).find(node=>node.className==='collection-card-copy');
+    assert.ok(copy);
+    copy.click();
+    assert.match(browser.window.location.assigned,/collection=col-1&project=proj-1/);
+    assert.equal(controller.expanded.has('col-1'),false);
+    const summary=allNodes(card).find(node=>node.tagName==='SUMMARY');summary.click();
+    assert.ok(allNodes(card).some(node=>String(node.className).includes('collection-project-memory-settings')));
+  } finally { browser.restore(); }
+});
+
+test('old empty collection enters once and uses idempotent ifEmpty project creation', async () => {
+  const browser=installBrowser('?collection=col-1'),calls=[];
+  const project={id:'proj-1',name:'Web',path:'/srv/demo/web'};
+  const fetchImpl=async(path,options={})=>{
+    calls.push({path,options});
+    if(options.method==='POST')return response({project},true,201);
+    return response({root:'/srv',collections:[{id:'col-1',name:'Demo',status:'active',projects:[project]}],capabilities:{supported:true}});
+  };
+  try {
+    const controller=new CollectionsController({root:browser.root,fetchImpl});
+    controller.data={root:'',capabilities:{supported:true},collections:[{id:'col-1',name:'Demo',status:'active',projects:[]}]};
+    controller.render();
+    const copy=allNodes(browser.root).find(node=>node.className==='collection-card-copy');copy.click();copy.click();
+    await settle();
+    assert.equal(calls[0].path,'/api/collections/col-1/projects');
+    assert.equal(calls.filter(call=>call.options.method==='POST').length,1);
+    assert.deepEqual(JSON.parse(calls[0].options.body),{name:'Demo',ifEmpty:true});
+    assert.match(browser.window.location.assigned,/collection=col-1&project=proj-1/);
+  } finally { browser.restore(); }
+});
+
+test('collection UI adopts a bridge that becomes available after initial construction', () => {
+  const browser=installBrowser('?collection=col-1&project=proj-1'),mounts=[];
+  try {
+    const controller=new CollectionsController({root:browser.root,fetchImpl:async()=>response({})});
+    controller.data={root:'',capabilities:{supported:true},collections:[{id:'col-1',name:'Demo',status:'active',projects:[{id:'proj-1',name:'Web',path:'/srv/demo/web'}]}]};
+    controller.expanded.add('col-1');controller.render();
+    assert.equal(mounts.length,0);
+    globalThis.__cwebAppBridge={mountThreadSection(host,options){mounts.push({host,hidden:options?.hidden===true})}};
+    controller.render();
+    assert.equal(mounts.at(-2).host,null);
+    assert.equal(mounts.at(-1).hidden,false);
+  } finally { browser.restore(); }
+});
+
+test('current collection mounts its official thread section only when expanded', () => {
+  const browser=installBrowser('?collection=col-1&project=proj-1'),mounts=[];
+  try {
+    const bridge={mountThreadSection(host,options){mounts.push({host,hidden:options?.hidden===true})}};
+    const controller=new CollectionsController({root:browser.root,bridge,fetchImpl:async()=>response({})});
+    controller.data={root:'',capabilities:{supported:true},collections:[{id:'col-1',name:'Demo',status:'active',projects:[{id:'proj-1',name:'Web',path:'/srv/demo/web'}]}]};
+    controller.expanded.add('col-1');controller.render();
+    assert.equal(mounts.at(-2).host,null);
+    assert.equal(mounts.at(-1).hidden,false);
+    controller.expanded.delete('col-1');controller.render();
+    assert.equal(mounts.at(-2).host,null);
+    assert.equal(mounts.at(-1).hidden,true);
+  } finally { browser.restore(); }
+});
+
 test('project memory settings has its own action and does not select the project', async () => {
   const browser=installBrowser('?collection=col-1');
   const fetchImpl=async()=>response({instructions:'',revision:1,maxChars:8000});
@@ -329,7 +396,8 @@ test('project memory settings has its own action and does not select the project
     controller.expanded.add('col-1');
     controller.data={root:'',capabilities:{supported:true},collections:[{id:'col-1',name:'Demo',status:'active',projects:[{id:'proj-1',name:'Web',path:'/srv/demo/web'}]}]};
     controller.render();
-    const settings=allNodes(browser.root).find(node=>node.className==='collection-project-settings');
+    const summary=allNodes(browser.root).find(node=>node.tagName==='SUMMARY');summary.click();
+    const settings=allNodes(browser.root).find(node=>String(node.className).includes('collection-project-memory-settings'));
     assert.ok(settings);
     settings.click();
     assert.equal(browser.window.location.assigned,undefined);

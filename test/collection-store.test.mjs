@@ -61,6 +61,56 @@ test('creates an isolated collection and returns projects from addProject', asyn
   assert.equal((await store.get(collection.id)).projects[0].id, project.id);
 });
 
+test('initializes one default project only when requested by the collection transaction', async (t) => {
+  const { dir, stateDir, store } = await fixture();
+  t.after(() => cleanup(dir));
+
+  const collection = await store.create({ name: '默认工作区', initializeProject: true });
+  assert.equal(collection.projects.length, 1);
+  assert.equal(collection.projects[0].name, collection.name);
+  await fs.access(collection.projects[0].path);
+  const registry = JSON.parse(await fs.readFile(path.join(stateDir, 'collections.json'), 'utf8'));
+  assert.equal(registry.collections[0].projects.length, 1);
+  assert.equal(registry.collections[0]._guard.projects[collection.projects[0].id].ino != null, true);
+});
+
+test('ifEmpty project creation is idempotent across concurrent callers', async (t) => {
+  const { dir, store } = await fixture();
+  t.after(() => cleanup(dir));
+  const collection = await store.create({ name: '旧空集合' });
+  const [first, second] = await Promise.all([
+    store.addProject(collection.id, { name: '第一个工作目录', ifEmpty: true }),
+    store.addProject(collection.id, { name: '重复进入', ifEmpty: true }),
+  ]);
+  assert.equal(first.id, second.id);
+  assert.equal((await store.get(collection.id)).projects.length, 1);
+  const regular = await store.addProject(collection.id, { name: '第二个工作目录' });
+  assert.notEqual(regular.id, first.id);
+  assert.equal((await store.get(collection.id)).projects.length, 2);
+});
+
+test('rolls back the default project and collection when initialization fails', async (t) => {
+  const { dir, stateDir, root, store } = await fixture();
+  t.after(() => cleanup(dir));
+  const readDirectoryIdentity = store._readDirectoryIdentity.bind(store);
+  let failProjectIdentity = true;
+  store._readDirectoryIdentity = async (target, label, options) => {
+    if (failProjectIdentity && label === '项目目录') {
+      failProjectIdentity = false;
+      const error = new Error('simulated project identity failure');
+      error.code = 'EIO';
+      throw error;
+    }
+    return readDirectoryIdentity(target, label, options);
+  };
+
+  await assert.rejects(store.create({ name: '失败默认工作区', initializeProject: true }), (error) => error.code === 'COLLECTION_CREATE_FAILED');
+  assert.deepEqual(await fs.readdir(root), []);
+  const registry = JSON.parse(await fs.readFile(path.join(stateDir, 'collections.json'), 'utf8'));
+  assert.deepEqual(registry.collections, []);
+  assert.deepEqual((await fs.readdir(stateDir)).filter((name) => name.startsWith('.collection-create-')), []);
+});
+
 test('preserves a collection when registry rename is followed by an uncertain directory sync', async (t) => {
   const { dir, stateDir, store } = await fixture();
   t.after(() => cleanup(dir));

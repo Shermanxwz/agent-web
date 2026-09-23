@@ -1190,7 +1190,7 @@ async function collectionApi(req, res, url) {
     const capability = await collections.capabilities();
     if (!capability.supported) return json(res, 503, { error: 'COLLECTION_ISOLATION_UNAVAILABLE', message: capability.message });
     const body = jsonObjectBody(await readJson(req, 64 * 1024));
-    return json(res, 201, { collection: await collections.store.create({ name: body.name }) });
+    return json(res, 201, { collection: await collections.store.create({ name: body.name, initializeProject: true }) });
   }
   if (parts.length === 3 && parts[2] === 'settings' && req.method === 'PATCH') {
     const body = jsonObjectBody(await readJson(req, 64 * 1024));
@@ -1221,7 +1221,7 @@ async function collectionApi(req, res, url) {
   if (parts[3] === 'usage' && req.method === 'GET') return json(res, 200, await collections.store.usage(id));
   if (parts[3] === 'projects' && req.method === 'POST') {
     const body = jsonObjectBody(await readJson(req, 64 * 1024));
-    return json(res, 201, { project: await collections.exclusive(id, () => collections.store.addProject(id, { name: body.name })) });
+    return json(res, 201, { project: await collections.exclusive(id, () => collections.store.addProject(id, { name: body.name, ifEmpty: body.ifEmpty === true })) });
   }
   if (parts[3] === 'archive' && req.method === 'POST') return json(res, 200, { collection: await collections.archive(id) });
   if (parts[3] === 'unarchive' && req.method === 'POST') return json(res, 200, { collection: await collections.exclusive(id, () => collections.store.unarchive(id)) });

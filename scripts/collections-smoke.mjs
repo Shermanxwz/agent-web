@@ -120,7 +120,9 @@ async function rpc(scope, method, params = {}, expected = 200) {
 async function create(name) {
   const collection = (await request('/api/collections', { method: 'POST', value: { name }, expected: 201 })).body.collection;
   owned.set(collection.id, collection.name);
-  const project = (await request(`/api/collections/${collection.id}/projects`, { method: 'POST', value: { name: 'app' }, expected: 201 })).body.project;
+  assert.equal(collection.projects?.length, 1, 'New collection must include its default workspace');
+  const project = collection.projects[0];
+  await fs.access(project.path);
   return { collection, project };
 }
 async function events(scope) {

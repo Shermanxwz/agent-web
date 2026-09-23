@@ -4,7 +4,7 @@ The presentation refresh keeps the existing official App Server handlers and add
 
 ## Navigation
 
-- Project collections and recent conversations share one sidebar scroll area. Collection actions are in the adjacent disclosure; clicking the collection name expands its projects.
+- Project collections and recent conversations share one sidebar scroll area. A one-project collection opens its conversation section directly; multi-project collections retain project selection and working-directory choice. Collection actions remain in the adjacent disclosure.
 - Settings contains the existing Web write and unattended controls, language, sign-out, and runtime details. Moving these controls does not change their saved values or execution policies.
 - Tools & extensions opens the official capability inventory. Developer console retains generated methods, schemas, results, and the event log.
 - Full-history mode lives in the conversation header. The homepage offers collection creation and a new conversation.
@@ -46,3 +46,14 @@ The `?view=worker-panel` fixture loads the real panel HTML and production double
 Theme regression tests additionally cover cross-tab resets, unavailable storage, initialization races, duplicate notifications, forged sources and removal of closed/stale sessions. Worker tests cover initial theme, partial host-context updates and standalone fallback.
 
 The repository tests, static check, source manifest and official protocol/runtime seals remain the release gates. This record describes observed coverage, not a guarantee for every device, external integration or future upstream version.
+
+
+## Collection-to-conversation workflow
+
+The default sidebar hierarchy is now collection → conversations. Creating a collection atomically creates its default workspace and opens it. A single workspace stays out of the navigation tree; multiple workspaces retain their selector and existing identities. The separate workspace-memory editor remains available in collection actions.
+
+This revision was checked through the running local gateway: create a disposable collection, enter its automatically selected workspace, create an official conversation without a directory dialog, and click the selected collection while keeping an unsent draft. The full conversation section, including archive and refresh controls, stays under its collection. A real module-loading race found during browser acceptance was fixed by resolving the app bridge when it becomes available.
+
+The in-memory fixture additionally covers single- and multi-workspace navigation, light/dark appearance and a 390 × 844 viewport without horizontal page overflow. The last conversation's action menu can extend beyond its collection card; narrow-screen menu bounds were checked. No paid model turn was submitted for this UI acceptance.
+
+Regression tests cover repeated creation clicks, first-prompt and Worker intent, creation failures, late official responses, sending while creation is pending, and navigation away before completion. The actual collection smoke passed using the newly created default workspace, including official runtime/thread routing, independent memories, archive/restore, gateway restart, deletion blocked by an external open file, successful retry, process exit and measured disk-space recovery.

@@ -264,6 +264,12 @@ test('collection SSE and approvals stay isolated between projects', { timeout: 6
   const created = await request('/api/collections', { method: 'POST', body: { name: 'Boundary collection' } });
   assert.equal(created.response.status, 201);
   const collection = created.body.collection;
+  assert.equal(collection.projects.length, 1);
+  assert.equal(collection.projects[0].name, collection.name);
+  assert.equal(fs.statSync(collection.projects[0].path).isDirectory(), true);
+  const existingProject = await request(`/api/collections/${collection.id}/projects`, { method: 'POST', body: { name: '旧空集合入口', ifEmpty: true } });
+  assert.equal(existingProject.response.status, 201);
+  assert.equal(existingProject.body.project.id, collection.projects[0].id);
   const projectAResponse = await request(`/api/collections/${collection.id}/projects`, { method: 'POST', body: { name: 'Project A' } });
   const projectBResponse = await request(`/api/collections/${collection.id}/projects`, { method: 'POST', body: { name: 'Project B' } });
   assert.equal(projectAResponse.response.status, 201);

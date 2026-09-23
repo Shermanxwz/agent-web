@@ -1,6 +1,6 @@
 # Official Codex App Server Web
 
-Project collections provide a collection → project → official conversation sidebar, configurable storage roots, shared base tools, scoped development state, usage, archive/restore and confirmed deletion. Collection and project settings include manually maintained custom instructions and memory, applied to the next official turn. Linux `bubblewrap` is required for the managed runtime; no VM or runtime npm dependency is added. See [Project collections](docs/PROJECT_COLLECTIONS.md) for lifecycle boundaries and real-runtime acceptance checks.
+Project collections provide a cleanup-scoped development workspace with configurable storage roots, shared base tools, scoped official state, usage, archive/restore and confirmed deletion. Creating a collection atomically creates its ordinary default project and opens it; a one-project collection goes directly to that project's conversations, while multi-project collections keep project selection and working-directory choice. Collection and project settings include manually maintained custom instructions and memory, applied to the next official turn. Linux `bubblewrap` is required for the managed runtime; no VM or runtime npm dependency is added. See [Project collections](docs/PROJECT_COLLECTIONS.md) for lifecycle boundaries and real-runtime acceptance checks.
 
 [简体中文](README.zh-CN.md)
 
@@ -37,6 +37,7 @@ See [Compatibility Contract](docs/ARCHIVE_CONTRACT.md), [Protocol Parity](docs/P
 | Shared history | One persisted **Web writes** switch. Other official clients remain readable; only the official App Server decides whether a concurrent write is accepted. There is no extra desktop-ownership guard. |
 | MCP Apps | Stable MCP Apps `2026-01-26` host, official resource/tool proxying, visibility checks, opaque-origin double-iframe sandbox, CSP/permission enforcement, and bounded JSON-RPC bridge. |
 | Dynamic Tools | Optional experimental, operator-configured process handlers using official `thread/start.dynamicTools`, `shell:false`, stdin JSON, strict bounds, and official `-32601` for unmatched tools. |
+| Project collections | Atomic collection + default-project creation, direct single-project conversation entry, multi-project workspace selection, collection/project memory, shared base tools, archive/restore, usage and confirmed cleanup. |
 | Security and operations | Authentication by default, exact-origin protection for writes, access profiles, bounded resource queues, secret/environment isolation, separate supervised official App Server on Linux, and portable stdio startup. |
 
 The product deliberately does not emulate private ChatGPT endpoints, copy Codex credentials or history files, install/upgrade Codex, or kill unrelated Codex processes. The official App Server remains the authority for protocol behavior, account state, conversation persistence, concurrent writers, and upstream limits.
@@ -65,6 +66,8 @@ Host page
 ```
 
 ## Normal Web UX
+
+Inside a one-project collection, the collection entry owns the conversation section and **New conversation** opens directly in the generated project workspace. The backend still keeps the ordinary project identity for its working directory, official mapping and project memory. Once a collection has multiple projects, the project selector and working-directory choice remain available.
 
 Conversation messages stay on the primary timeline; every other turn-scoped protocol event is placed in the default-collapsed work process, with high-frequency events coalesced and raw parameters available on demand. New event names fall through to the generic work-item renderer, while official plans retain their structured plan card. The composer supports `/` for official capabilities and thread actions, and `@` for official fuzzy file search plus discovered capability, plugin, and App mentions.
 
