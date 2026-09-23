@@ -86,6 +86,58 @@ test('failed process stop preserves collection and can be retried without affect
   assert.equal((await host.delete(collection.id, collection.name)).deleted, true);
 });
 
+test('a request that ignores socket closure times out deletion without removing data, then permits retry', async (t) => {
+  const { host, collection, project } = await setup(t, { stopTimeoutMs: 30 });
+  const scope = await host.context(collection.id, project.id);
+  const ownedFile = path.join(project.path, 'must-survive.txt');
+  await fs.writeFile(ownedFile, 'owned');
+  let finishRequest;
+  const pending = host.run(scope, { destroy() {} }, { destroy() {} }, () => new Promise((resolve) => { finishRequest = resolve; }));
+  await assert.rejects(host.delete(collection.id, collection.name), { code: 'COLLECTION_STOP_TIMEOUT' });
+  assert.equal(await fs.readFile(ownedFile, 'utf8'), 'owned');
+  assert.equal((await host.list()).collections[0].status, 'delete_failed');
+  finishRequest(); await pending;
+  assert.equal((await host.delete(collection.id, collection.name)).deleted, true);
+  await assert.rejects(fs.access(collection.path), { code: 'ENOENT' });
+});
+
+test('a runtime that does not confirm process exit times out deletion without removing data', async (t) => {
+  let confirmExit;
+  const exit = new Promise((resolve) => { confirmExit = resolve; });
+  const { host, collection, project } = await setup(t, { stopTimeoutMs: 30,
+    runtimeFactory: async () => ({ isReady: () => true, closeAsync: () => exit }),
+  });
+  await host.context(collection.id, project.id);
+  const ownedFile = path.join(project.path, 'must-survive.txt');
+  await fs.writeFile(ownedFile, 'owned');
+  await assert.rejects(host.delete(collection.id, collection.name), { code: 'COLLECTION_STOP_TIMEOUT' });
+  assert.equal(await fs.readFile(ownedFile, 'utf8'), 'owned');
+  assert.equal((await host.list()).collections[0].status, 'delete_failed');
+  confirmExit();
+  assert.equal((await host.delete(collection.id, collection.name)).deleted, true);
+  await assert.rejects(fs.access(collection.path), { code: 'ENOENT' });
+});
+
+test('deletion during a stalled runtime start keeps files until the start resolves and retry stops it', async (t) => {
+  let releaseStart;
+  const { host, collection, project } = await setup(t, { stopTimeoutMs: 30,
+    runtimeFactory: () => new Promise((resolve) => {
+      releaseStart = () => resolve({ isReady: () => true, async closeAsync() {} });
+    }),
+  });
+  const ownedFile = path.join(project.path, 'must-survive.txt');
+  await fs.writeFile(ownedFile, 'owned');
+  const context = host.context(collection.id, project.id);
+  const rejectedContext = assert.rejects(context, { code: 'COLLECTION_BUSY' });
+  while (!releaseStart) await new Promise((resolve) => setImmediate(resolve));
+  await assert.rejects(host.delete(collection.id, collection.name), { code: 'COLLECTION_STOP_TIMEOUT' });
+  assert.equal(await fs.readFile(ownedFile, 'utf8'), 'owned');
+  assert.equal((await host.list()).collections[0].status, 'delete_failed');
+  releaseStart(); await rejectedContext;
+  assert.equal((await host.delete(collection.id, collection.name)).deleted, true);
+  await assert.rejects(fs.access(collection.path), { code: 'ENOENT' });
+});
+
 test('creation is fail closed without OS isolation capability', async (t) => {
   const { host, collection, project, clients } = await setup(t, { capabilityProbe: () => ({ supported: false, message: 'sandbox missing' }) });
   await assert.rejects(host.context(collection.id, project.id), { code: 'COLLECTION_ISOLATION_UNAVAILABLE' });

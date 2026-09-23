@@ -16,16 +16,31 @@ function failure(code, message, status = 409) {
   return Object.assign(new Error(message), { code, status });
 }
 
+async function waitForStop(promise, phase, timeoutMs) {
+  let timer;
+  try {
+    await Promise.race([
+      Promise.resolve(promise),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(failure('COLLECTION_STOP_TIMEOUT',
+          `等待集合${phase}超时；数据未删除，可稍后重试。`, 503)), timeoutMs);
+      }),
+    ]);
+  } finally { clearTimeout(timer); }
+}
+
 // The registry owns identities; this host owns live processes and request
 // leases. A deleting collection cannot acquire another process or write lease.
 export class CollectionHost {
-  constructor({ config, codexOptions, wire, onStop, runtimeFactory = createCollectionRuntime, capabilityProbe = getCapabilities }) {
+  constructor({ config, codexOptions, wire, onStop, runtimeFactory = createCollectionRuntime,
+    capabilityProbe = getCapabilities, stopTimeoutMs = 30_000 }) {
     this.config = config;
     this.options = codexOptions;
     this.wire = wire;
     this.onStop = onStop;
     this.runtimeFactory = runtimeFactory;
     this.capabilityProbe = capabilityProbe;
+    this.stopTimeoutMs = stopTimeoutMs;
     this.store = new CollectionStore({ stateDir: config.stateDir, defaultRoot: config.collectionRoot });
     this.runtimes = new Map();
     this.operations = new Map();
@@ -117,10 +132,10 @@ export class CollectionHost {
     const leases = [...scope.requests];
     for (const lease of leases) { lease.req.destroy(); lease.res.destroy(); }
     try {
-      await scope.starting;
-      if (scope.client?.closeAsync) await scope.client.closeAsync();
+      await waitForStop(scope.starting, '运行时启动', this.stopTimeoutMs);
+      if (scope.client?.closeAsync) await waitForStop(scope.client.closeAsync(), '进程退出', this.stopTimeoutMs);
       else if (scope.client) throw failure('COLLECTION_STOP_UNSUPPORTED', '运行环境无法确认进程已退出，未删除任何文件。', 503);
-      await Promise.all(leases.map((lease) => lease.done));
+      await waitForStop(Promise.all(leases.map((lease) => lease.done)), '请求结束', this.stopTimeoutMs);
     } catch (error) {
       // Retain the handle so retry/shutdown can still reap the process.
       throw error;
