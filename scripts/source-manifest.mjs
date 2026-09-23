@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const manifestPath=path.join(root,'SOURCE_MANIFEST.sha256');
@@ -18,7 +19,24 @@ function filesUnder(dir){
   return output;
 }
 function digest(file){return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');}
-function expected(){return filesUnder(root).map(file=>`${digest(file)}  ${path.relative(root,file).split(path.sep).join('/')}`).join('\n')+'\n';}
+function relative(file){return path.relative(root,file).split(path.sep).join('/');}
+function locallyIgnored(files){
+  if(!fs.existsSync(path.join(root,'.git'))) return new Set();
+  const result=spawnSync('git',['check-ignore','-z','--stdin'],{
+    cwd:root,input:files.map(relative).join('\0')+'\0',encoding:'utf8',maxBuffer:16*1024*1024,
+  });
+  if(result.error || (result.status!==0 && result.status!==1)){
+    throw new Error(`git check-ignore failed: ${result.error?.message || result.stderr || result.status}`);
+  }
+  // Local-only files in .git/info/exclude (and other ignored untracked files)
+  // are absent from a clean checkout and must not enter a published manifest.
+  return new Set(result.stdout.split('\0').filter(Boolean));
+}
+function expected(){
+  const files=filesUnder(root), excluded=locallyIgnored(files);
+  return files.filter(file=>!excluded.has(relative(file)))
+    .map(file=>`${digest(file)}  ${relative(file)}`).join('\n')+'\n';
+}
 function parseManifest(text){
   const map=new Map();
   for(const line of text.trimEnd().split('\n')){
