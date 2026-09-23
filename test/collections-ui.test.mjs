@@ -429,9 +429,11 @@ test('current collection mounts its official thread section only when expanded',
     controller.expanded.add('col-1');controller.render();
     assert.equal(mounts.at(-2).host,null);
     assert.equal(mounts.at(-1).hidden,false);
+    assert.equal(allNodes(browser.root).find(node=>node.className==='collection-card-primary-actions').hidden,false);
     controller.expanded.delete('col-1');controller.render();
     assert.equal(mounts.at(-2).host,null);
     assert.equal(mounts.at(-1).hidden,true);
+    assert.equal(allNodes(browser.root).find(node=>node.className==='collection-card-primary-actions').hidden,true);
   } finally { browser.restore(); }
 });
 

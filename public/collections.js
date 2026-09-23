@@ -275,8 +275,9 @@ export class CollectionsController {
     this.bridgeApi()?.mountThreadSection?.(null);
     section.replaceChildren();
     const header=make('div','collections-heading'),title=make('div','collections-heading-copy');title.append(make('strong','collections-title',this.t('项目集合','Project collections')));
-    const actions=make('div','collections-heading-actions'),createCollection=this.button('+', 'collections-icon-button',()=>this.openNameDialog({mode:'create'}),{title:this.t('新建集合','New collection')}),rootSettings=this.button('⚙','collections-icon-button',()=>this.openRootDialog(),{title:this.t('设置集合根目录','Collection root settings')});createCollection.setAttribute('aria-label',this.t('新建集合','New collection'));rootSettings.setAttribute('aria-label',this.t('设置集合根目录','Collection root settings'));actions.append(createCollection,rootSettings);header.append(title,actions);section.append(header);
-    const normal=this.button(this.t('普通工作区','Regular workspace'),'collections-normal-workspace',()=>this.leaveCollections(),{disabled:!this.scope().collection});normal.setAttribute('aria-current',String(!this.scope().collection));section.append(normal);
+    const actions=make('div','collections-heading-actions'),createCollection=this.button('+', 'collections-icon-button',()=>this.openNameDialog({mode:'create'}),{title:this.t('新建集合','New collection')}),rootSettings=this.button('⚙','collections-icon-button',()=>this.openRootDialog(),{title:this.t('设置集合根目录','Collection root settings')});createCollection.setAttribute('aria-label',this.t('新建集合','New collection'));rootSettings.setAttribute('aria-label',this.t('设置集合根目录','Collection root settings'));actions.append(createCollection,rootSettings);header.append(title,actions);
+    if(this.scope().collection){const normal=this.button(this.t('普通会话','Regular conversations'),'collections-normal-workspace',()=>this.leaveCollections());section.append(normal);}
+    section.append(header);
     if(this.data.capabilities?.supported===false){section.append(make('div','collections-note',this.data.capabilities.message||this.t('当前后端未启用项目集合。','Collections are unavailable on this server.')));this.ensureHiddenThreadHost(section);return;}
     if(this.loading&&!this.data.collections.length){section.append(make('div','collections-state',this.t('正在读取集合…','Loading collections…')));this.ensureHiddenThreadHost(section);return;}
     if(!this.data.collections.length){
@@ -299,17 +300,17 @@ export class CollectionsController {
   }
 
   renderCollection(collection) {
-    const id=String(collection?.id||''),status=String(collection?.status||'active'),scope=this.scope(),runtimeStopped=Boolean(scope.collection===id&&this.bridgeApi()?.getState?.()?.collectionStopped),card=make('article',`collection-card collection-status-${status}`);card.dataset.collectionId=id;
-    const head=make('div','collection-card-head'),toggle=this.button('', 'collection-toggle',()=>this.toggle(id),{title:this.expanded.has(id)?this.t('收起集合','Collapse collection'):this.t('展开集合','Expand collection')});toggle.append(make('span','collection-chevron',this.expanded.has(id)?'⌄':'›'));
+    const id=String(collection?.id||''),status=String(collection?.status||'active'),scope=this.scope(),runtimeStopped=Boolean(scope.collection===id&&this.bridgeApi()?.getState?.()?.collectionStopped),card=make('article',`collection-card collection-status-${status}`);card.dataset.collectionId=id;card.dataset.current=String(scope.collection===id);
+    const head=make('div','collection-card-head'),toggle=this.button('', 'collection-toggle',()=>this.toggle(id),{title:this.expanded.has(id)?this.t('收起集合','Collapse collection'):this.t('展开集合','Expand collection')});toggle.setAttribute('aria-expanded',String(this.expanded.has(id)));toggle.setAttribute('aria-label',`${toggle.title}：${text(collection.name||id)}`);toggle.append(make('span','collection-chevron',this.expanded.has(id)?'⌄':'›'));
     const copy=this.button('', 'collection-card-copy',()=>this.selectCollection(collection)),name=make('strong','collection-name',text(collection.name||id)),meta=make('small','collection-meta',this.statusLabel(status));
     copy.setAttribute('aria-label',this.t(`进入集合：${text(collection.name||id)}`,`Open collection: ${text(collection.name||id)}`));
     if(scope.collection===id&&!scope.project)copy.setAttribute('aria-current','page');
-    copy.append(name,meta);
-    const badge=make('span',`collection-status-badge ${status}`,this.statusLabel(status));head.append(toggle,copy,badge);card.append(head);
+    copy.append(name);if(status!=='active')copy.append(meta);
+    head.append(toggle,copy);card.append(head);
 
     const currentCollection=scope.collection===id&&!scope.project,primary=make('div','collection-card-primary-actions'),newThread=this.button(this.t('新建会话','New conversation'),'collection-new-thread',()=>this.openNewThread(collection),{disabled:status!=='active'||runtimeStopped,title:this.t('在此集合中新建会话','Start a conversation in this collection')});
     newThread.setAttribute('aria-label',this.t(`在「${text(collection.name||id)}」中新建会话`,`New conversation in “${text(collection.name||id)}”`));primary.append(newThread);card.append(primary);
-    if(!currentCollection)primary.hidden=true;
+    primary.hidden=!currentCollection||!this.expanded.has(id);
 
     const actions=make('details','collection-card-actions'),summary=make('summary','collection-actions-summary',this.t('操作','Actions')),actionId=`collection-actions-${++this.actionSequence}`;
     summary.setAttribute('aria-label',this.t('集合操作','Collection actions'));summary.setAttribute('aria-controls',actionId);summary.setAttribute('aria-expanded','false');

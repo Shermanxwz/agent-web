@@ -5,6 +5,60 @@ import vm from 'node:vm';
 
 const app = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
 const section = (start, end) => app.slice(app.indexOf(start), app.indexOf(end, app.indexOf(start)));
+function presentationHarness() {
+  const nodes = new Map();
+  const node = id => {
+    if (!nodes.has(id)) {
+      const classes = new Set();
+      nodes.set(id, { textContent:'', dataset:{}, attrs:{}, hidden:false,
+        classList:{ add:k=>classes.add(k), remove:k=>classes.delete(k), contains:k=>classes.has(k), toggle(k,on){if(on)classes.add(k);else classes.delete(k)} },
+        setAttribute(k,v){this.attrs[k]=v}, removeAttribute(k){delete this.attrs[k];if(k==='title')this.title=''},
+        querySelector:selector=>node(selector),
+      });
+    }
+    return nodes.get(id);
+  };
+  const scope={collection:'c-internal'}, state={lang:'zh',meta:{collection:{name:'实际集合名称'}},currentThread:null};
+  const c=vm.createContext({ $:node, state, collectionScopeFromLocation:()=>scope, window:{}, T:{zh:{welcome:'开发工作台',emptyTitle:'普通首页',emptyBody:'普通说明',startCoding:'开始新会话'},en:{}}, renderThreads(){} });
+  vm.runInContext(section('Object.assign(T.zh,{collectionScopeLabel:', 'const tr='),c);
+  vm.runInContext('function tr(key){return T[state.lang][key]||key}',c);
+  vm.runInContext(section('function workspacePathDisplay(', 'function setHeaderStatus('),c);
+  vm.runInContext(section('function renderCollectionHome(', 'function mountThreadSection('),c);
+  return {c,node,state,scope};
+}
+
+test('collection header hides internal directories across home, thread and ordinary navigation', () => {
+  const h=presentationHarness(),path='/managed/c-internal/projects/p-internal';
+  h.c.renderCollectionContext();
+  h.c.setWorkspaceHeader(path);
+  assert.equal(h.node('threadTitle').textContent,'实际集合名称');
+  assert.equal(h.node('workspaceHeader').textContent,'');
+  assert.equal(h.node('workspaceHeader').attrs['aria-label'],undefined);
+  assert.equal(h.node('workspaceHeader').classList.contains('hidden'),true);
+  h.state.currentThread={id:'thread',cwd:path};h.c.setWorkspaceHeader(path);
+  assert.equal(h.node('collectionContextBadge').textContent,'实际集合名称');
+  delete h.scope.collection;h.c.setWorkspaceHeader('/home/existing-project');
+  assert.equal(h.node('workspaceHeader').textContent,'existing-project');
+  assert.equal(h.node('workspaceHeader').classList.contains('hidden'),false);
+  assert.equal(h.node('collectionContextBadge').classList.contains('hidden'),true);
+});
+
+test('collection home has one direct conversation action and survives translation', () => {
+  const h=presentationHarness(),name='A long collection name '.repeat(7);
+  h.state.meta.collection.name=name;h.c.renderCollectionContext();
+  assert.equal(h.node('homeCreateCollection').hidden,true);
+  assert.equal(h.node('emptyState').classList.contains('collection-home'),true);
+  assert.ok(h.node('h2').textContent.includes(name.trim()));
+  assert.equal(h.node('.home-eyebrow').textContent,'项目集合');
+  h.state.lang='en';h.c.renderCollectionContext();
+  assert.equal(h.node('.home-eyebrow').dataset.uiEn,h.node('.home-eyebrow').textContent);
+  assert.equal(h.node('emptyNewThread').textContent,'Start a conversation here');
+  delete h.scope.collection;h.state.currentThread=null;h.state.lang='zh';h.c.renderCollectionContext();
+  assert.equal(h.node('homeCreateCollection').hidden,false);
+  assert.equal(h.node('h2').textContent,'普通首页');
+  assert.equal(h.node('emptyNewThread').classList.contains('secondary-button'),true);
+});
+
 test('old workspace links open the whole collection while preserving other navigation', () => {
   let replaced;
   const c=vm.createContext({ URL, window:{location:{href:'http://localhost/?collection=c&project=p&thread=t#message'},history:{state:{keep:true},replaceState:(state,_,url)=>{replaced={state,url}}}}});
