@@ -23,6 +23,7 @@ class FakeElement {
     this.listeners=new Map();
     this.disabled=false;
     this.hidden=false;
+    this.open=this.tagName==='DETAILS'?false:undefined;
     this.tabIndex=0;
     this.style={};
   }
@@ -37,7 +38,14 @@ class FakeElement {
     const previous=this.listeners.get(type);
     this.listeners.set(type,previous?event=>{previous(event);handler(event)}:handler);
   }
-  click() { if(!this.disabled)this.listeners.get('click')?.({stopPropagation(){}}); }
+  click() {
+    if(this.disabled)return;
+    this.listeners.get('click')?.({stopPropagation(){}});
+    if(this.tagName==='SUMMARY'&&this.parentNode?.tagName==='DETAILS'){
+      this.parentNode.open=!this.parentNode.open;
+      this.parentNode.listeners.get('toggle')?.({target:this.parentNode});
+    }
+  }
   querySelectorAll(selector) {
     const selectors=String(selector||'').split(',').map(value=>value.trim()).filter(Boolean);
     return allNodes(this).slice(1).filter(node=>selectors.some(value=>{
@@ -161,6 +169,32 @@ test('deleting collections remain retryable when the backend is no longer busy',
     controller.render();
     deleteButton=allNodes(browser.root).find(node=>node.tagName==='BUTTON'&&node.textContent==='继续删除');
     assert.equal(deleteButton.disabled,true);
+  } finally { browser.restore(); }
+});
+
+test('collection actions use an accessible disclosure and close after an action', () => {
+  const browser=installBrowser();
+  try {
+    const controller=new CollectionsController({root:browser.root,fetchImpl:async()=>response({})});
+    controller.openMemoryDialog=()=>{};
+    controller.data={root:'/srv/collections',capabilities:{supported:true},collections:[{id:'col-1',name:'Demo',status:'active',projects:[]}]};
+    controller.render();
+    const card=allNodes(browser.root).find(node=>node.dataset.collectionId==='col-1'),disclosure=allNodes(card).find(node=>node.tagName==='DETAILS'&&node.className==='collection-card-actions'),summary=disclosure?.children[0],menu=disclosure?.children[1];
+    assert.ok(disclosure&&summary&&menu);
+    assert.equal(summary.tagName,'SUMMARY');
+    assert.equal(summary.getAttribute('aria-label'),'集合操作');
+    assert.equal(summary.getAttribute('aria-controls'),menu.getAttribute('id'));
+    assert.equal(summary.getAttribute('aria-expanded'),'false');
+    assert.equal(disclosure.open,false);
+    assert.ok(menu.children.some(node=>node.textContent==='删除'));
+    summary.click();
+    assert.equal(disclosure.open,true);
+    assert.equal(summary.getAttribute('aria-expanded'),'true');
+    const memory=menu.children.find(node=>node.className.includes('collection-memory-settings'));
+    assert.ok(memory);
+    memory.click();
+    assert.equal(disclosure.open,false);
+    assert.equal(summary.getAttribute('aria-expanded'),'false');
   } finally { browser.restore(); }
 });
 

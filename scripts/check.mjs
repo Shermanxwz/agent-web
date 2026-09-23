@@ -44,7 +44,7 @@ if(!String(pkg.engines?.node||'').includes('22.12'))failures.push('Node >=22.12 
 const index=fs.readFileSync(path.join(root,'public/index.html'),'utf8');
 if(!fs.existsSync(path.join(root,'public/favicon.png')))failures.push('current brand icon is missing: public/favicon.png');
 if(fs.existsSync(path.join(root,'public/favicon.svg')))failures.push('legacy brand icon file remains: public/favicon.svg');
-if(index.includes('favicon.svg')||index.includes('<svg'))failures.push('legacy brand icon reference remains in public/index.html');
+if(index.includes('favicon.svg')||[...index.matchAll(/<div class="(?:brand-mark|empty-logo)"[^>]*>([\s\S]*?)<\/div>/g)].some(match=>match[1].includes('<svg')))failures.push('legacy brand icon reference remains in public/index.html');
 if((index.match(/class="brand-image"/g)||[]).length!==3)failures.push('brand icon must be used by sidebar, empty state, and login state');
 if(fs.existsSync(path.join(root,'src','local-browser-mcp.mjs')))failures.push('custom browser MCP must not be bundled');
 if(fs.existsSync(path.join(root,'test','local-browser-mcp.test.mjs')))failures.push('custom browser MCP test must not be bundled');

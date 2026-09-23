@@ -1,0 +1,87 @@
+import { createOverlayFocus } from './overlay-focus.js';
+
+// Presentation only: existing controls retain their official App Server handlers.
+const byId = id => document.getElementById(id);
+const settings = byId('appSettingsModal');
+const settingsFocus = createOverlayFocus({
+  document, panel: settings, background: [byId('app')],
+  initialFocus: byId('closeAppSettings'), media: { matches: true },
+});
+
+function closeSettings() {
+  settings.classList.add('hidden');
+  settings.setAttribute('aria-hidden', 'true');
+  settingsFocus.close();
+}
+byId('openAppSettings').addEventListener('click', () => {
+  settings.classList.remove('hidden');
+  settings.setAttribute('aria-hidden', 'false');
+  settingsFocus.open();
+});
+byId('closeAppSettings').addEventListener('click', closeSettings);
+settings.addEventListener('click', event => { if (event.target === settings) closeSettings(); });
+settings.addEventListener('keydown', event => {
+  if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeSettings(); }
+});
+
+const tabs = [byId('extensionsTab'), byId('developerTab')];
+function selectTab(tab, focus = false) {
+  for (const item of tabs) {
+    const selected = item === tab;
+    item.setAttribute('aria-selected', String(selected));
+    item.tabIndex = selected ? 0 : -1;
+    byId(item.getAttribute('aria-controls')).classList.toggle('hidden', !selected);
+  }
+  if (focus) tab.focus();
+}
+tabs.forEach((tab, index) => {
+  tab.addEventListener('click', () => selectTab(tab));
+  tab.addEventListener('keydown', event => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+      : (index + (event.key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length;
+    selectTab(tabs[next], true);
+  });
+});
+
+byId('homeCreateCollection').addEventListener('click', () => window.dispatchEvent(new CustomEvent('cweb:create-collection')));
+
+function translatePresentation() {
+  const english = document.documentElement.lang.startsWith('en');
+  document.querySelectorAll('[data-ui-zh]').forEach(element => {
+    element.textContent = element.getAttribute(english ? 'data-ui-en' : 'data-ui-zh');
+  });
+  const labels = {
+    closeAppSettings: ['关闭设置', 'Close settings'], closeProtocol: ['关闭工具面板', 'Close tools'],
+    collapseSidebar: ['收起侧栏', 'Collapse sidebar'], expandSidebar: ['展开侧栏', 'Expand sidebar'],
+    menuToggle: ['展开侧栏', 'Open sidebar'], threadSearch: ['搜索会话', 'Search conversations'],
+    methodSearch: ['搜索官方接口', 'Search official methods'], methodKind: ['接口类型', 'Method type'],
+    closeNewThread: ['关闭', 'Close'],
+    homeButton: ['返回首页', 'Back to home'], homeButtonTop: ['返回首页', 'Back to home'],
+    openProtocolTop: ['工具与扩展', 'Tools & extensions'], refreshThreads: ['刷新会话', 'Reload conversations'],
+  };
+  for (const [id, label] of Object.entries(labels)) {
+    const element = byId(id);
+    if (element) { element.setAttribute('aria-label', label[Number(english)]); element.title = label[Number(english)]; }
+  }
+  byId('protocolPanel').setAttribute('aria-label', english ? 'Tools & extensions' : '工具与扩展');
+  byId('threadList').setAttribute('aria-label', english ? 'Conversations' : '会话');
+  byId('collectionsSection').setAttribute('aria-label', english ? 'Project collections' : '项目集合');
+  byId('writeControls').setAttribute('aria-label', english ? 'Write controls' : '写入控制');
+  document.querySelector('.tools-tabs').setAttribute('aria-label', english ? 'Tool views' : '工具视图');
+  const shortcut = document.querySelector('#newThread kbd');
+  if (shortcut) shortcut.textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
+}
+translatePresentation();
+new MutationObserver(translatePresentation).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
+
+const policy = byId('controlPolicyState');
+function syncAccessSummary() { byId('settingsAccessSummary').textContent = policy.textContent; }
+new MutationObserver(syncAccessSummary).observe(policy, { childList: true, characterData: true, subtree: true });
+syncAccessSummary();
+window.addEventListener('cweb:app-ready', event => {
+  const meta = event.detail?.meta;
+  byId('settingsRuntime').textContent = meta?.schema?.codexVersion || '—';
+  byId('settingsWorkspace').textContent = meta?.project?.path || meta?.workspace || '—';
+});

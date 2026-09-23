@@ -1,0 +1,66 @@
+// In-memory product states for browser QA; this page never connects to a provider.
+const $ = id => document.getElementById(id);
+document.title = 'UI fixture · no live data';
+const inventory = { root:'/fixture/projects', capabilities:{supported:true}, collections:[
+  {id:'studio',name:'个人工作室',status:'active',projects:[{id:'website',name:'品牌网站',path:'/fixture/projects/studio/website'},{id:'dashboard',name:'运营看板',path:'/fixture/projects/studio/dashboard'}]},
+  {id:'research',name:'资料与研究',status:'active',projects:[{id:'notes',name:'知识库',path:'/fixture/projects/research/notes'}]},
+  {id:'archived',name:'上一季的探索',status:'archived',projects:[{id:'archive',name:'产品原型',path:'/fixture/projects/archived/prototype'}]},
+]};
+const memories = new Map();
+window.fetch = async (url, options = {}) => {
+  const path = String(url), method = options.method || 'GET';
+  let body;
+  if (path === '/api/collections' && method === 'GET') body = inventory;
+  else if (path.endsWith('/memory')) {
+    if (method === 'PATCH') memories.set(path, {...JSON.parse(options.body),revision:'fixture-2'});
+    body = memories.get(path) || {instructions:'项目背景：为个人工作室设计清晰、安静的网站。\n\n开发约定：优先使用已有组件，保持页面轻量。\n\n沟通偏好：使用中文，说明修改的原因与验证结果。',revision:'fixture-1',maxChars:8000};
+  } else if (path.endsWith('/usage')) body = {bytes:126484480,files:1842};
+  else return {ok:false,status:409,json:async()=>({message:'仅用于界面验收，未连接真实数据。'})};
+  return {ok:true,status:200,json:async()=>body};
+};
+window.__cwebAppBridge = {setCollectionContext(){},getState(){return {}}};
+await import('/collections.js');
+
+$('threadTitle').textContent='让品牌网站更清晰';
+$('statusLine').textContent='已连接'; $('connectionDot').classList.add('ready');
+$('workspaceHeader').textContent='品牌网站';
+$('emptyState').classList.add('hidden'); $('timeline').classList.remove('hidden');
+$('timeline').innerHTML=`<div class="turn-block">
+  <div class="message user"><div class="message-bubble">帮我整理首页的内容层次。希望它简洁、有辨识度，也方便在手机上阅读。</div></div>
+  <div class="message agent"><div class="message-body rich-text"><p>我把首页整理成了三个清晰的部分，让访客可以顺着内容找到需要的信息。</p><h3>这次调整</h3><ul><li><strong>首屏：</strong>用一句话说明工作室能提供什么。</li><li><strong>精选作品：</strong>为案例留出空间，统一图片比例。</li><li><strong>联系方式：</strong>收拢到页面底部，保留明确的入口。</li></ul></div></div>
+  <details class="activity-card"><summary class="activity-head"><span class="activity-title">查看修改 · 3 个文件</span><span class="status-badge completed">已完成</span></summary><div class="activity-body"><pre>src/pages/home.tsx\nsrc/styles/layout.css\nsrc/components/project-card.tsx</pre></div></details>
+  <div class="message agent"><div class="message-body rich-text"><p>内容区使用同一套宽度和间距，窄屏下自然变为单列。</p><div class="code-block"><pre><code>.content {\n  width: min(100% - 48px, 1120px);\n  margin-inline: auto;\n}</code></pre></div><p>已检查桌面与手机布局，可以继续调整作品内容。</p></div></div>
+</div>`;
+$('threadList').replaceChildren();
+['让品牌网站更清晰','作品页的布局与阅读体验','给运营看板增加筛选功能','整理接口和数据结构','设计移动端导航','完善项目说明文档'].forEach((title,index)=>{
+  const row=document.createElement('div');row.className='thread'+(!index?' active':'');row.setAttribute('role','listitem');
+  const button=document.createElement('button');button.className='thread-row-copy';button.type='button';
+  const name=document.createElement('div');name.className='thread-title';name.textContent=title;
+  const date=document.createElement('div');date.className='thread-meta';date.textContent=index>2?'昨天':'今天';
+  button.append(name,date);row.append(button);$('threadList').append(row);
+});
+for (const [id,values] of [['modelSelect',['6 Astra','6 Sol','6 Luna']],['effortSelect',['高','中','低']]]) values.forEach(value=>$(id).append(new Option(value,value)));
+$('configSyncStatus').dataset.state='configSynced';$('configSyncStatus').title='已与 Codex 同步';
+if(new URLSearchParams(location.search).get('sync')==='error'){
+  $('configSyncStatus').dataset.state='configSyncFailed';
+  $('configSyncStatus').textContent='配置同步失败';
+  $('configSyncStatus').title='配置同步失败';
+  $('configSyncStatus').setAttribute('role','status');
+}
+$('controlPolicyState').textContent='按需确认';$('autonomousState').textContent='按需确认';
+$('fullHistoryButton').classList.remove('hidden');
+$('prompt').setAttribute('aria-label','消息');
+$('prompt').oninput=()=>{$('prompt').style.height='auto';$('prompt').style.height=Math.min($('prompt').scrollHeight,190)+'px'};
+const home=()=>{$('timeline').classList.add('hidden');$('emptyState').classList.remove('hidden');$('threadTitle').textContent='开发工作台'};
+for(const id of ['homeButton','homeButtonTop'])$(id).onclick=home;
+const closeSidebar=()=>{$('sidebar').classList.remove('open');$('sidebarScrim').classList.add('hidden')};
+$('menuToggle').onclick=()=>{$('sidebar').classList.add('open');$('sidebarScrim').classList.remove('hidden')};
+$('sidebarScrim').onclick=closeSidebar;
+$('collapseSidebar').onclick=()=>$('app').classList.add('sidebar-collapsed');
+$('expandSidebar').onclick=()=>$('app').classList.remove('sidebar-collapsed');
+for(const id of ['openProtocol','openProtocolTop'])$(id).onclick=()=>{$('protocolPanel').classList.remove('hidden');closeSidebar()};
+$('closeProtocol').onclick=()=>$('protocolPanel').classList.add('hidden');
+$('langToggle').onclick=()=>{document.documentElement.lang=document.documentElement.lang==='en'?'zh-CN':'en'};
+for(const id of ['newThread','emptyNewThread'])$(id).onclick=()=>window.dispatchEvent(new CustomEvent('cweb:create-collection'));
+$('send').onclick=()=>{$('prompt').placeholder='仅用于界面验收，不会发送消息'};
+window.dispatchEvent(new CustomEvent('cweb:app-ready',{detail:{meta:{schema:{codexVersion:'Fixture · no runtime'},workspace:'/fixture/projects'}}}));

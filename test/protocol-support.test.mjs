@@ -28,7 +28,11 @@ test('composer keeps workspace selection in the primary new-thread flow and supp
   assert.match(html, /<link rel="icon" href="\/favicon\.png" type="image\/png"/);
   assert.match(html, /<link rel="apple-touch-icon" href="\/favicon\.png">/);
   assert.equal((html.match(/class="brand-image"/g) || []).length, 3);
-  assert.doesNotMatch(html, /<svg\b/);
+  // The supplied brand remains the original image; navigation may use vector icons.
+  for (const brand of html.matchAll(/<div class="(?:brand-mark|empty-logo)"[^>]*>([\s\S]*?)<\/div>/g)) {
+    assert.match(brand[1], /<img class="brand-image"/);
+    assert.doesNotMatch(brand[1], /<svg\b/);
+  }
   assert.doesNotMatch(html, /favicon\.svg/);
   assert.match(css, /\.brand-mark,.empty-logo\{background:transparent;overflow:visible\}/);
   assert.match(css, /\.brand-image\{object-fit:contain;border-radius:0\}/);

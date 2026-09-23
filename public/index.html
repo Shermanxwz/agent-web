@@ -10,6 +10,8 @@
   <link rel="apple-touch-icon" href="/favicon.png">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/collections.css">
+  <link rel="stylesheet" href="/native.css">
+  <link rel="stylesheet" href="/product.css">
 </head>
 <body>
   <div id="app" class="shell">
@@ -23,7 +25,7 @@
           </div>
           <div class="brand-copy">
             <strong>Codex</strong>
-            <small data-i18n="officialClient">Official App Server Web</small>
+            <small data-i18n="officialClient">开发工作台</small>
           </div>
         </button>
         <button id="collapseSidebar" class="icon-button desktop-only" type="button" title="Collapse sidebar" aria-label="Collapse sidebar">‹</button>
@@ -40,43 +42,29 @@
         <input id="threadSearch" data-i18n-placeholder="searchThreads" placeholder="搜索会话" autocomplete="off">
       </label>
 
-      <section id="collectionsSection" class="collections-section" aria-label="项目集合"></section>
-
-      <div class="section-label">
-        <span id="threadSectionLabel" data-i18n="recents">最近</span>
-        <button id="refreshThreads" class="tiny-button" type="button" data-i18n-title="reload" title="刷新">↻</button>
-      </div>
-      <div id="threadList" class="thread-list" role="list"></div>
-
-      <div class="sidebar-footer">
-        <button id="archivedThreads" class="nav-button" type="button" aria-pressed="false">
-          <span aria-hidden="true">▣</span><span id="archivedThreadsLabel" data-i18n="archivedThreads">已归档</span>
-        </button>
-        <button id="fullHistoryButton" class="nav-button history-mode-button hidden" type="button" aria-pressed="false">
-          <span aria-hidden="true">◫</span><span id="fullHistoryLabel" data-i18n="fullHistory">历史完整会话</span>
-        </button>
-        <button id="openProtocol" class="nav-button" type="button">
-          <span>⌘</span><span data-i18n="protocol">官方接口</span>
-        </button>
-        <section id="writeControls" class="sidebar-control-panel" aria-label="写入控制">
-          <div class="sidebar-control-heading">
-            <span data-i18n="writeControls">写入控制</span>
-            <small id="controlPolicyState"></small>
+      <div class="sidebar-content">
+        <section id="collectionsSection" class="collections-section" aria-label="项目集合"></section>
+        <div class="section-label">
+          <span id="threadSectionLabel" data-i18n="recents">最近</span>
+          <div class="section-actions">
+            <button id="archivedThreads" class="archive-filter" type="button" aria-pressed="false">
+              <span id="archivedThreadsLabel" data-i18n="archivedThreads">已归档</span>
+            </button>
+            <button id="refreshThreads" class="tiny-button" type="button" data-i18n-title="reload" title="刷新" aria-label="刷新会话">↻</button>
           </div>
-          <button id="webWriteToggle" class="sidebar-switch" type="button" role="switch" aria-checked="true">
-            <span><span class="sidebar-switch-dot" aria-hidden="true"></span><span data-i18n="webWriteToggle">网页写入</span></span>
-            <strong id="webWriteState">开</strong>
-          </button>
-          <button id="autonomousToggle" class="sidebar-switch" type="button" role="switch" aria-checked="false">
-            <span><span class="sidebar-switch-dot" aria-hidden="true"></span><span data-i18n="autonomousMode">无人值守</span></span>
-            <strong id="autonomousState">按需确认</strong>
-          </button>
-          <small id="autonomousNote" class="sidebar-control-note">开启后使用官方 Full access；关闭则恢复官方默认审批。</small>
-        </section>
-        <div class="sidebar-footer-row">
-          <button id="langToggle" class="nav-button compact" type="button">中 / EN</button>
-          <button id="logout" class="nav-button compact" type="button" data-i18n="logout">退出</button>
         </div>
+        <div id="threadList" class="thread-list" role="list" aria-label="会话"></div>
+      </div>
+      <div class="sidebar-footer">
+        <button id="openProtocol" class="nav-button" type="button">
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
+          <span data-i18n="protocol">工具与扩展</span>
+        </button>
+        <button id="openAppSettings" class="nav-button settings-trigger" type="button" aria-haspopup="dialog">
+          <svg class="ui-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg>
+          <span data-ui-zh="设置" data-ui-en="Settings">设置</span>
+          <small id="settingsAccessSummary"></small>
+        </button>
       </div>
     </aside>
 
@@ -101,11 +89,15 @@
           </div>
         </div>
         <div class="top-actions">
+        <button id="fullHistoryButton" class="nav-button history-mode-button hidden" type="button" aria-pressed="false">
+          <span aria-hidden="true">◫</span><span id="fullHistoryLabel" data-i18n="fullHistory">历史完整会话</span>
+        </button>
+
           <button id="reloadThread" class="icon-button" type="button" data-i18n-title="reload" title="刷新">↻</button>
           <button id="compactThread" class="icon-button hidden" type="button" data-i18n-title="contextCompact" title="压缩上下文" aria-label="压缩上下文">≋</button>
           <button id="interrupt" class="stop-button hidden" type="button" data-i18n="stop">停止</button>
           <button id="homeButtonTop" class="icon-button" type="button" data-i18n-title="home" title="返回首页" aria-label="返回首页">⌂</button>
-          <button id="openProtocolTop" class="icon-button" type="button" title="Official APIs">•••</button>
+          <button id="openProtocolTop" class="icon-button" type="button" data-i18n-title="protocol" title="工具与扩展" aria-label="工具与扩展">•••</button>
         </div>
       </header>
 
@@ -116,9 +108,14 @@
           <div class="empty-logo">
             <img class="brand-image" src="/favicon.png" alt="">
           </div>
-          <h2 data-i18n="emptyTitle">你想构建什么？</h2>
-          <p data-i18n="emptyBody">连接官方 Codex App Server，在浏览器里保留原生 Thread、Turn、Item 与审批流程。</p>
-          <button id="emptyNewThread" class="primary-button" type="button" data-i18n="startCoding">开始编码</button>
+          <div class="home-eyebrow" data-ui-zh="你的开发工作台" data-ui-en="YOUR DEVELOPMENT WORKSPACE">你的开发工作台</div>
+          <h2 data-i18n="emptyTitle">从一个想法，开始构建。</h2>
+          <p data-i18n="emptyBody">在项目中整理文件、保留记忆，让每次对话都有上下文。</p>
+          <div class="home-actions">
+            <button id="homeCreateCollection" class="primary-button" type="button"><span aria-hidden="true">＋</span><span data-ui-zh="新建项目集合" data-ui-en="Create a collection">新建项目集合</span></button>
+            <button id="emptyNewThread" class="secondary-button" type="button" data-i18n="startCoding">开始新会话</button>
+          </div>
+          <div class="home-footnote" data-ui-zh="项目文件 · 专属记忆 · 连续对话" data-ui-en="Project files · Shared context · Connected conversations">项目文件 · 专属记忆 · 连续对话</div>
         </div>
       </section>
 
@@ -202,11 +199,16 @@
       <div id="protocolResize" class="drawer-resize" role="separator" aria-orientation="vertical" aria-label="调整官方接口面板宽度" tabindex="0"></div>
       <div class="drawer-head">
         <div>
-          <h2 data-i18n="protocol">官方接口</h2>
-          <small id="schemaSummary"></small>
+          <h2 data-i18n="protocol">工具与扩展</h2>
+          <small data-ui-zh="管理可用能力，连接你的工作方式。" data-ui-en="Manage the capabilities available to your workspace.">管理可用能力，连接你的工作方式。</small>
         </div>
         <button id="closeProtocol" class="icon-button" type="button">×</button>
       </div>
+      <div class="tools-tabs" role="tablist" aria-label="工具视图">
+        <button id="extensionsTab" role="tab" type="button" aria-selected="true" aria-controls="extensionsView" data-ui-zh="工具与扩展" data-ui-en="Tools & extensions">工具与扩展</button>
+        <button id="developerTab" role="tab" type="button" aria-selected="false" aria-controls="developerView" tabindex="-1" data-ui-zh="开发者控制台" data-ui-en="Developer console">开发者控制台</button>
+      </div>
+      <div id="extensionsView" class="extensions-view" role="tabpanel" aria-labelledby="extensionsTab">
       <section id="capabilitySummary" class="capability-summary" aria-label="当前能力">
         <div class="capability-summary-head">
           <div>
@@ -217,6 +219,9 @@
         </div>
         <div id="capabilityCards" class="capability-cards"></div>
       </section>
+      </div>
+      <div id="developerView" class="developer-view hidden" role="tabpanel" aria-labelledby="developerTab">
+      <small id="schemaSummary" class="developer-summary"></small>
       <details id="officialEventLog" class="official-event-log">
         <summary>
           <span data-i18n="officialEvents">官方事件</span>
@@ -234,10 +239,10 @@
           <input id="methodSearch" data-i18n-placeholder="searchMethods" placeholder="搜索 method" autocomplete="off">
         </label>
         <select id="methodKind">
-          <option value="requests">Client Requests</option>
-          <option value="notifications">Client Notifications</option>
-          <option value="serverRequests">Server Requests</option>
-          <option value="serverNotifications">Server Notifications</option>
+          <option value="requests" data-ui-zh="客户端请求" data-ui-en="Client requests">客户端请求</option>
+          <option value="notifications" data-ui-zh="客户端通知" data-ui-en="Client notifications">客户端通知</option>
+          <option value="serverRequests" data-ui-zh="服务端请求" data-ui-en="Server requests">服务端请求</option>
+          <option value="serverNotifications" data-ui-zh="服务端通知" data-ui-en="Server notifications">服务端通知</option>
         </select>
       </div>
       <div class="protocol-grid">
@@ -272,6 +277,7 @@
             <pre id="methodResult" class="result"></pre>
           </details>
         </div>
+      </div>
       </div>
     </aside>
 
@@ -349,9 +355,41 @@
     </section>
   </div>
 
+  <div id="appSettingsModal" class="modal hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="appSettingsTitle">
+    <section class="modal-card app-settings-card">
+      <div class="modal-head">
+        <div><h2 id="appSettingsTitle" data-ui-zh="工作台设置" data-ui-en="Workspace settings">工作台设置</h2><p class="muted" data-ui-zh="按你的习惯，安排开发方式。" data-ui-en="Make this workspace work for you.">按你的习惯，安排开发方式。</p></div>
+        <button id="closeAppSettings" class="icon-button" type="button" aria-label="关闭设置">×</button>
+      </div>
+        <section id="writeControls" class="sidebar-control-panel" aria-label="写入控制">
+          <div class="sidebar-control-heading">
+            <span data-i18n="writeControls">写入控制</span>
+            <small id="controlPolicyState"></small>
+          </div>
+          <button id="webWriteToggle" class="sidebar-switch" type="button" role="switch" aria-checked="true">
+            <span><span class="sidebar-switch-dot" aria-hidden="true"></span><span data-i18n="webWriteToggle">网页写入</span></span>
+            <strong id="webWriteState">开</strong>
+          </button>
+          <button id="autonomousToggle" class="sidebar-switch" type="button" role="switch" aria-checked="false">
+            <span><span class="sidebar-switch-dot" aria-hidden="true"></span><span data-i18n="autonomousMode">无人值守</span></span>
+            <strong id="autonomousState">按需确认</strong>
+          </button>
+          <small id="autonomousNote" class="sidebar-control-note">开启后使用官方 Full access；关闭则恢复官方默认审批。</small>
+        </section>
+      <details class="settings-details"><summary data-ui-zh="运行环境" data-ui-en="Runtime details">运行环境</summary>
+        <dl><dt data-ui-zh="Codex 版本" data-ui-en="Codex version">Codex 版本</dt><dd id="settingsRuntime">—</dd><dt data-ui-zh="工作目录" data-ui-en="Workspace path">工作目录</dt><dd id="settingsWorkspace">—</dd></dl>
+      </details>
+        <div class="sidebar-footer-row">
+          <button id="langToggle" class="nav-button compact" type="button">中 / EN</button>
+          <button id="logout" class="nav-button compact" type="button" data-i18n="logout">退出</button>
+        </div>
+    </section>
+  </div>
+
   <div id="toastRegion" class="toast-region" aria-live="polite"></div>
 
   <script type="module" src="/app.js"></script>
   <script type="module" src="/collections.js"></script>
+  <script type="module" src="/product.js"></script>
 </body>
 </html>

@@ -19,7 +19,15 @@ export function createOverlayFocus({ document, panel, background = [], initialFo
   panel.addEventListener('keydown', event => {
     if (!active || !media?.matches || event.key !== 'Tab') return;
     const controls = [...panel.querySelectorAll('button, input, select, textarea, a[href], summary, [tabindex]')]
-      .filter(element => !element.disabled && !element.hidden && element.tabIndex >= 0 && element.getClientRects().length);
+      .filter(element => {
+        if (element.disabled || element.hidden || element.tabIndex < 0 || !element.getClientRects().length) return false;
+        // Closed details can retain layout rectangles for their hidden contents.
+        // Only their direct summary participates in keyboard navigation.
+        for (let parent = element.parentElement; parent && parent !== panel; parent = parent.parentElement) {
+          if (parent.tagName === 'DETAILS' && !parent.open && !parent.querySelector(':scope > summary')?.contains(element)) return false;
+        }
+        return true;
+      });
     const first = controls[0] || initialFocus, last = controls.at(-1) || initialFocus;
     if (event.shiftKey && (document.activeElement === first || !controls.includes(document.activeElement))
       || !event.shiftKey && (document.activeElement === last || !controls.includes(document.activeElement))) {

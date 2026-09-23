@@ -12,13 +12,14 @@ function harness(mobile = true) {
   const attrs = {}, listeners = {};
   const panel = { setAttribute: (key, value) => { attrs[key] = value; }, getAttribute: key => attrs[key],
     removeAttribute: key => { delete attrs[key]; }, addEventListener: (key, listener) => { listeners[key] = listener; },
-    querySelectorAll: () => [first, { ...element(), disabled: true }, { ...element(), getClientRects: () => [] }, last] };
+    querySelectorAll: () => [first, { ...element(), disabled: true }, { ...element(), getClientRects: () => [] }, last,
+      { ...element(), parentElement: { tagName: 'DETAILS', open: false, querySelector: () => ({ contains: () => false }) } }] };
   const media = { matches: mobile, addEventListener: (_, listener) => { media.change = listener; } };
   const focus = createOverlayFocus({ document, panel, background: [background], initialFocus: body, media });
   const tab = shiftKey => { let prevented = false; listeners.keydown({ key: 'Tab', shiftKey, preventDefault() { prevented = true; } }); return prevented; };
   return { document, focus, media, background, trigger, first, last, body, attrs, tab };
 }
-test('mobile drawer contains Tab/Shift+Tab, makes background inert, and restores opener', () => {
+test('mobile drawer skips collapsed content, contains Tab/Shift+Tab, and restores opener', () => {
   const h = harness(); h.focus.open(h.trigger);
   assert.equal(h.background.inert, true); assert.equal(h.attrs.role, 'dialog');
   assert.equal(h.document.activeElement, h.body);
