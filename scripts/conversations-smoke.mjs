@@ -245,8 +245,10 @@ try {
     explicitCwd: path.resolve(explicit.thread.cwd),
     officialThreadIds: [first.id, second.id, third.id, explicit.thread.id].filter(Boolean),
   }, null, 2));
-  console.log('CONVERSATIONS_SMOKE_OK');
 } finally {
   await stopGateway();
-  await fs.rm(testRoot, { recursive: true, force: true });
+  // The official child can finish its last state write just after the gateway
+  // exits. Retry transient directory races, but keep cleanup failure fatal.
+  await fs.rm(testRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }
+console.log('CONVERSATIONS_SMOKE_OK');
