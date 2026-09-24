@@ -47,6 +47,7 @@ rl.on('line', (line) => {
       goPath: process.env.GOPATH,
       uvCache: process.env.UV_CACHE_DIR,
       cwebSecretPresent: Boolean(process.env.CWEB_SECRET),
+      resolverReadable: (() => { try { return fs.readFileSync('/etc/resolv.conf', 'utf8').trim().length > 0; } catch { return false; } })(),
     };
     if (process.env.MEMORY_TARGET) { try { result.memoryRead = fs.readFileSync(process.env.MEMORY_TARGET, 'utf8'); } catch (error) { result.memoryRead = error.code; } }
     if (process.env.PROBE_FILE) { try { fs.writeFileSync(process.env.PROBE_FILE, JSON.stringify(result)); } catch (error) { result.probeError = error.code; } }
@@ -130,6 +131,7 @@ test('collection runtime launches the official stdio server with collection-owne
     assert.equal(probe[key].startsWith(paths.root), true, `${key} escaped collection`);
   }
   assert.equal(probe.cwebSecretPresent, false);
+  if (fs.realpathSync('/etc/resolv.conf').startsWith('/run/')) assert.equal(probe.resolverReadable, true);
   assert.equal(probe.memoryRead, 'ENOENT');
   assert.equal(probe.hostWrite, 'EROFS');
   assert.equal(probe.projectError, undefined);

@@ -397,6 +397,7 @@ async function resyncAuthoritativeState(){
     $('statusLine').textContent=tr('resyncing');
     const navigationGeneration=state.navigationGeneration,remembered=state.homeView?'':String(state.currentThread?.id||localStorage.getItem(scopedStorageKey(LAST_THREAD_KEY))||'');
     await refreshMeta();
+    void loadModels();
     await refreshThreads();
     if(state.homeView||navigationGeneration!==state.navigationGeneration)return;
     const target=remembered||String(state.currentThread?.id||'');
@@ -433,7 +434,8 @@ function updateStatusLegacy(){if(!state.meta)return;const ready=state.meta.statu
 function normalizeModels(r){return(r?.data||r?.models||[]).filter(x=>x&&!x.hidden)}
 async function loadModels(){
   if(!hasRequest('model/list'))return;
-  try{
+  if(state.modelLoadInFlight)return state.modelLoadInFlight;
+  const task=(async()=>{try{
     const models=[],seen=new Set();let cursor=null;
     for(let page=0;page<100;page++){
       const result=await rpc('model/list',cursor?{cursor}:{});models.push(...normalizeModels(result));
@@ -443,8 +445,11 @@ async function loadModels(){
       if(page===99)throw new Error('model/list exceeded safe pagination limit');
     }
     state.models=[...new Map(models.map(model=>[modelId(model),model])).values()];
+    state.modelLastLoadAt=Date.now();
     if(!hasRequest('config/read')||state.configLoaded)renderModelControls();
-  }catch(e){console.warn(e)}
+  }catch(e){console.warn(e)}})();
+  state.modelLoadInFlight=task;
+  try{return await task}finally{if(state.modelLoadInFlight===task)state.modelLoadInFlight=null}
 }
 function modelId(model){return String(model?.model||model?.id||'')}
 function modelLabel(model){const id=modelId(model).toLowerCase(),named=T[state.lang].modelNames?.[id];if(named)return named;const display=String(model?.displayName||modelId(model)||'Codex').replace(/^GPT[- ]/i,'').replace(/-/g,' ');return display}
@@ -499,6 +504,13 @@ async function loadCodexConfig(silent=false){
 }
 async function persistModelSettings(){const model=$('modelSelect').value,effort=$('effortSelect').value;if(!model)return;state.controlChangeAt=Date.now();if(managedModelScope()){writeManagedModelSettings(model,effort);setConfigSyncStatus('configSynced');return}if(state.configSyncBusy||!hasRequest('config/batchWrite')&&!hasRequest('config/value/write'))return;state.configSyncBusy=true;setConfigSyncStatus('configSyncing');try{const edits=[{keyPath:'model',mergeStrategy:'replace',value:model}];if(effort)edits.push({keyPath:'model_reasoning_effort',mergeStrategy:'replace',value:effort});if(hasRequest('config/batchWrite'))await rpc('config/batchWrite',{edits,reloadUserConfig:true});else for(const edit of edits)await rpc('config/value/write',{...edit});await loadCodexConfig(true)}catch(error){console.warn(error);setConfigSyncStatus('configWriteFailed');toast(tr('configWriteFailed')+': '+shortText(error.message,96),'error')}finally{state.configSyncBusy=false}}
 function startConfigSync(){if(state.configSyncTimer)clearInterval(state.configSyncTimer);state.configSyncTimer=setInterval(()=>{if(document.visibilityState!=='hidden'&&!state.configSyncBusy&&Date.now()-state.controlChangeAt>1200)loadCodexConfig(true)},5000);window.addEventListener('focus',()=>{if(!state.configSyncBusy)loadCodexConfig(true)});document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&!state.configSyncBusy)loadCodexConfig(true)})}
+function startModelSync(){
+  if(state.modelSyncTimer)clearInterval(state.modelSyncTimer);
+  const sync=()=>{if(document.visibilityState!=='hidden'&&Date.now()-Number(state.modelLastLoadAt||0)>5*60_000)void loadModels()};
+  state.modelSyncTimer=window.setInterval(sync,60_000);
+  window.addEventListener('focus',sync);
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')sync()});
+}
 function defaultFromSchema(s,root){if(!s)return{};if(s.default!==undefined)return s.default;if(s.const!==undefined)return s.const;if(s.enum?.length)return s.enum[0];if(s.$ref&&root?.definitions)return defaultFromSchema(root.definitions[s.$ref.split('/').pop()],root);if(s.oneOf?.length)return defaultFromSchema(s.oneOf[0],root);if(s.anyOf?.length)return defaultFromSchema(s.anyOf.find(x=>x.type!=='null')||s.anyOf[0],root);if(s.type==='array')return[];if(s.type==='boolean')return false;if(['integer','number'].includes(s.type))return 0;if(s.type==='string')return'';const o={};for(const k of s.required||[])o[k]=defaultFromSchema(s.properties?.[k],root);return o}
 function methodBucket(){return state.methods?.[$('methodKind').value]||[]}
 function methodKindLabel(kind){return({requests:state.lang==='zh'?'客户端请求':'Client request',notifications:state.lang==='zh'?'客户端通知':'Client notification',serverRequests:state.lang==='zh'?'服务端请求':'Server request',serverNotifications:state.lang==='zh'?'服务端通知':'Server notification'})[kind]||kind}
@@ -532,7 +544,7 @@ function goHome(){if(localWebTurnActive()){toast(tr('homeBlockedWhileRunning'),'
 function clampDrawerWidth(width){return Math.max(320,Math.min(920,Math.min(window.innerWidth-24,width)))}
 function setDrawerWidth(width){const value=clampDrawerWidth(width);$('protocolPanel').style.setProperty('--drawer-width',`${value}px`);localStorage.setItem('cweb_drawer_width',String(value));return value}
 function setupDrawerResize(){const panel=$('protocolPanel'),handle=$('protocolResize');if(!panel||!handle)return;const saved=Number(localStorage.getItem('cweb_drawer_width'));if(Number.isFinite(saved)&&saved>0)setDrawerWidth(saved);let startX=0,startWidth=0,activePointer=null;const stop=()=>{document.body.classList.remove('drawer-resizing');if(activePointer!==null&&handle.hasPointerCapture?.(activePointer))handle.releasePointerCapture(activePointer);activePointer=null};handle.addEventListener('pointerdown',e=>{if(window.innerWidth<=760)return;activePointer=e.pointerId;startX=e.clientX;startWidth=panel.getBoundingClientRect().width;handle.setPointerCapture?.(e.pointerId);document.body.classList.add('drawer-resizing');e.preventDefault()});handle.addEventListener('pointermove',e=>{if(activePointer===null)return;setDrawerWidth(startWidth+startX-e.clientX)});handle.addEventListener('pointerup',stop);handle.addEventListener('pointercancel',stop);handle.addEventListener('keydown',e=>{if(e.key==='ArrowLeft'){setDrawerWidth(panel.getBoundingClientRect().width-32);e.preventDefault()}if(e.key==='ArrowRight'){setDrawerWidth(panel.getBoundingClientRect().width+32);e.preventDefault()}if(e.key==='Home'){setDrawerWidth(320);e.preventDefault()}if(e.key==='End'){setDrawerWidth(920);e.preventDefault()}})}
-async function afterLogin(){$('loginModal').classList.add('hidden');$('loginModal').setAttribute('aria-hidden','true');[state.meta,state.methods]=await Promise.all([api('/api/meta'),api('/api/methods')]);setWorkspaceHeader(state.meta.workspace);const s=state.meta.schema,p=state.meta.protocolSupport||protocolSupportSummary();$('schemaSummary').textContent=s.codexVersion+' · '+s.clientRequests+' requests · '+p.threadItemTypes+' Items · '+p.nativeServerRequests+' native · '+s.schemaDigest.slice(0,12);updateStatus();connectEvents();await Promise.all([refreshThreads(),loadModels()]);await restoreLastThread();await loadCodexConfig();startConfigSync();renderMethods();await loadControl();applyI18n();renderWriteControls();renderThreads();bridgeControlEvents(state.eventSource);startRuntimeRecoveryMonitor();window.dispatchEvent(new CustomEvent('cweb:app-ready',{detail:{scope:collectionScopeFromLocation(),meta:state.meta}}))}
+async function afterLogin(){$('loginModal').classList.add('hidden');$('loginModal').setAttribute('aria-hidden','true');[state.meta,state.methods]=await Promise.all([api('/api/meta'),api('/api/methods')]);setWorkspaceHeader(state.meta.workspace);const s=state.meta.schema,p=state.meta.protocolSupport||protocolSupportSummary();$('schemaSummary').textContent=s.codexVersion+' · '+s.clientRequests+' requests · '+p.threadItemTypes+' Items · '+p.nativeServerRequests+' native · '+s.schemaDigest.slice(0,12);updateStatus();connectEvents();await Promise.all([refreshThreads(),loadModels()]);await restoreLastThread();await loadCodexConfig();startConfigSync();startModelSync();renderMethods();await loadControl();applyI18n();renderWriteControls();renderThreads();bridgeControlEvents(state.eventSource);startRuntimeRecoveryMonitor();window.dispatchEvent(new CustomEvent('cweb:app-ready',{detail:{scope:collectionScopeFromLocation(),meta:state.meta}}))}
 async function boot(){applyI18n();setupDrawerResize();const session=await api('/api/session');if(session.authRequired&&!session.authenticated){$('loginModal').classList.remove('hidden');$('loginModal').setAttribute('aria-hidden','false');return}await afterLogin()}
 $('loginForm').addEventListener('submit',async e=>{e.preventDefault();$('loginError').textContent='';try{await api('/api/login',{method:'POST',body:JSON.stringify({token:$('token').value})});$('token').value='';await afterLogin()}catch(x){$('loginError').textContent=x.message}});
 $('newThreadForm').addEventListener('submit',async e=>{e.preventDefault();const pending=state.newThreadResolver;const thread=await createThread($('newThreadCwd').value);if(thread&&pending?.worker)await setWorkerMode(true);if(thread&&pending&&(pending.text||state.attachments.length)){if(pending.text)$('prompt').value=pending.text;await sendPrompt()}});

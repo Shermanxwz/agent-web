@@ -294,7 +294,7 @@ function buildCodexArgs(codexOptions, paths) {
   return ['app-server', ...supplied, ...configArgs, '--listen', 'stdio://'];
 }
 
-function bwrapArgs({ bwrap, paths, cwd, codexBin, codexArgs, readOnlyFiles, readOnlyDirectories = [] }) {
+function bwrapArgs({ bwrap, paths, cwd, codexBin, codexArgs, readOnlyFiles, readOnlyDirectories = [], resolverPath = '' }) {
   const args = [
     '--unshare-user',
     '--disable-userns',
@@ -316,10 +316,31 @@ function bwrapArgs({ bwrap, paths, cwd, codexBin, codexArgs, readOnlyFiles, read
     // only a disposable empty mount at the same path.
     '--tmpfs', paths.gateway,
   ];
+  if (resolverPath) {
+    // /etc/resolv.conf can point into /run/systemd/resolve. Keep /run private,
+    // but expose only that resolver file so the shared network can use DNS.
+    let parent = '/run';
+    for (const segment of path.relative('/run', path.dirname(resolverPath)).split(path.sep).filter(Boolean)) {
+      parent = path.join(parent, segment);
+      args.push('--dir', parent);
+    }
+    args.push('--ro-bind', resolverPath, resolverPath);
+  }
   for (const [source, target] of readOnlyDirectories) args.push('--ro-bind', source, target);
   for (const [source, target] of readOnlyFiles) args.push('--ro-bind', source, target);
   args.push('--chdir', cwd, '--', codexBin, ...codexArgs);
   return { command: bwrap, args };
+}
+
+async function privateRunResolverPath() {
+  let resolver;
+  try { resolver = await fs.promises.realpath('/etc/resolv.conf'); }
+  catch (error) { if (error?.code === 'ENOENT') return ''; throw error; }
+  if (resolver === '/run' || !pathInside('/run', resolver)) return '';
+  if (!await existingRegularFile(resolver)) {
+    throw runtimeError('COLLECTION_DNS_UNAVAILABLE', 'Host resolver target is not a regular file');
+  }
+  return resolver;
 }
 
 function hiddenByPrivateMount(file) {
@@ -450,6 +471,7 @@ export async function createCollectionRuntime({
     readOnlyFiles.push([codexFile, codexFile]);
   }
   const codexArgs = buildCodexArgs(codexOptions, paths);
+  const resolverPath = await privateRunResolverPath();
   const launch = bwrapArgs({
     bwrap: capabilities.bwrap.executable || bwrapBin,
     paths,
@@ -458,6 +480,7 @@ export async function createCollectionRuntime({
     codexArgs,
     readOnlyFiles,
     readOnlyDirectories,
+    resolverPath,
   });
   const launchEnvironment = { cwd, env };
   await verifySandbox(launch, launchEnvironment);
