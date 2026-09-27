@@ -10,6 +10,7 @@ import {
   buildOfficialWorkerMainTurnParams,
   createWorkerActivityView,
   createWorkerRequestCache,
+  createWorkerDismissalStore,
   createNativeWorkerSnapshotStore,
   nativeWorkerActivity,
   rememberWorkerTaskId,
@@ -35,6 +36,7 @@ const COLLECTION_SCOPED_KEYS=new Set([
   'cweb_official_worker_reasoning_by_thread_v1',
   'cweb_worker_mcp_mode_by_thread_v1',
   'cweb_worker_task_ids_v1',
+  'cweb_worker_dismissed_tasks_v1',
   'cweb_plan_mode_by_thread_v1',
   'cweb_managed_model_settings_v1',
 ]);
@@ -1673,12 +1675,13 @@ function setWorkerMcpModeLocal(threadId,enabled){const id=String(threadId||'');i
 function workerTaskForCurrentThread(task=state.workerTask){return Boolean(task&&sameThread(task.supervisorThreadId,state.currentThread?.id))}
 function stopWorkerPoll(){if(state.workerPollTimer){window.clearTimeout(state.workerPollTimer);state.workerPollTimer=null}}
 const WORKER_TASK_INDEX_KEY='cweb_worker_task_ids_v1';
+const WORKER_DISMISSED_TASKS_KEY='cweb_worker_dismissed_tasks_v1';
 let workerTaskIndex={};try{workerTaskIndex=JSON.parse(localStorage.getItem(scopedStorageKey(WORKER_TASK_INDEX_KEY))||'{}')||{}}catch{}
 const workerRecords=new Map(),workerRows=new Map(),nativeWorkerRows=new Map();
 const workerRequests=createWorkerRequestCache();
 const nativeWorkerSnapshots=createNativeWorkerSnapshotStore();
 let workerView=null,workerEpoch=0,workerViewThreadId='',workerSync=null,workerRecoveryEpoch=-1;
-const workerDismissed=new Set();
+const workerDismissed=createWorkerDismissalStore(localStorage,scopedStorageKey(WORKER_DISMISSED_TASKS_KEY));
 Object.assign(T.zh,{workerDirection:'给此 Worker 补充方向（不会中断当前工作）',workerSendDirection:'发送方向',workerDirectionSent:'已送达 Worker；主对话不受影响'});
 Object.assign(T.en,{workerDirection:'Guide this Worker without interrupting its work',workerSendDirection:'Send guidance',workerDirectionSent:'Guidance delivered; Main conversation is unchanged'});
 Object.assign(T.zh,{workerNativeInterruptNotice:'官方已中断子代理回合；此前启动的独立后台进程不保证随之结束，必要时需单独检查。'});

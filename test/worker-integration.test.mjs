@@ -8,8 +8,10 @@ import {
   buildOfficialWorkerMainTurnParams,
   createWorkerActivityView,
   createWorkerRequestCache,
+  createWorkerDismissalStore,
   createNativeWorkerSnapshotStore,
   nativeWorkerActivity,
+  workerActivityKey,
   rememberWorkerTaskId,
   normalizeWorkerTask,
   shouldAcceptWorkerPoll,
@@ -52,6 +54,46 @@ test('task references keep distinct history IDs without storing transcript or in
   for (let i = 0; i < 40; i++) index = rememberWorkerTaskId(index, 'main', String(i));
   assert.equal(index.main.length, 24);
   assert.deepEqual(index.other, ['third']);
+});
+
+test('dismissed terminal Worker cards remain hidden after reloading recovered task references', () => {
+  const data = new Map();
+  const storage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) };
+  const first = createWorkerDismissalStore(storage, 'dismissed', 2);
+  const taskKey = JSON.stringify(['main', 'third-party', 'task-1']);
+  first.add(taskKey);
+  assert.equal(first.has(taskKey), true);
+
+  const reloaded = createWorkerDismissalStore(storage, 'dismissed', 2);
+  assert.equal(reloaded.has(taskKey), true);
+  reloaded.add(JSON.stringify(['main', 'third-party', 'task-2']));
+  reloaded.add(JSON.stringify(['main', 'third-party', 'task-3']));
+  const bounded = createWorkerDismissalStore(storage, 'dismissed', 2);
+  assert.equal(bounded.has(taskKey), false);
+  assert.equal(bounded.has(JSON.stringify(['main', 'third-party', 'task-2'])), true);
+  assert.equal(bounded.has(JSON.stringify(['main', 'third-party', 'task-3'])), true);
+});
+
+test('recovered completed Worker tasks do not recreate a dismissed activity card', () => {
+  const data = new Map();
+  const storage = { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) };
+  const task = { taskId: 'task-1', supervisorThreadId: 'main', provenance: 'third-party', status: 'completed' };
+  const key = JSON.stringify(['main', 'third-party', 'task-1']);
+  createWorkerDismissalStore(storage, 'dismissed').add(key);
+  const workerDismissed = createWorkerDismissalStore(storage, 'dismissed');
+  const children = [];
+  const root = { classList: { hidden: false, toggle(name, value) { if (name === 'hidden') this.hidden = value; } }, append(node) { children.push(node); node.parentNode = this; } };
+  const timeline = { append(node) { node.parentNode = this; } };
+  const context = vm.createContext({
+    state: { currentThread: { id: 'main' } },
+    workerRecords: new Map([[key, task]]), workerRows: new Map(), workerDismissed,
+    workerTaskForCurrentThread: value => value.supervisorThreadId === 'main', workerActivityKey,
+    $: id => id === 'timeline' ? timeline : id === 'workerDock' ? root : null,
+  });
+  vm.runInContext(appSection('function renderWorkerTask(){', 'function resetWorkerNavigation('), context);
+  context.renderWorkerTask();
+  assert.equal(root.classList.hidden, true);
+  assert.deepEqual(children, []);
 });
 
 test('concurrent status/recovery reads share one request and failures release the slot', async () => {

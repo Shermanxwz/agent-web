@@ -101,6 +101,35 @@ export function rememberWorkerTaskId(index, threadId, taskId) {
   return Object.fromEntries(entries.slice(-64));
 }
 
+// A dismissed terminal card should stay dismissed when the same task is
+// recovered from the conversation's retained task IDs after a page reload.
+export function createWorkerDismissalStore(storage, key, maxEntries = 256) {
+  const limit = Math.max(1, Math.floor(Number(maxEntries) || 256));
+  const values = new Set();
+  try {
+    const saved = JSON.parse(storage?.getItem(key) || '[]');
+    if (Array.isArray(saved)) {
+      for (const value of saved.slice(-limit)) if (typeof value === 'string' && value) values.add(value);
+    }
+  } catch { /* browser storage is optional */ }
+  const persist = () => {
+    try { storage?.setItem(key, JSON.stringify([...values])); } catch { /* browser storage is optional */ }
+  };
+  return {
+    has(value) { return values.has(String(value || '')); },
+    add(value) {
+      const id = String(value || '');
+      if (!id) return this;
+      values.delete(id);
+      values.add(id);
+      while (values.size > limit) values.delete(values.values().next().value);
+      persist();
+      return this;
+    },
+    get size() { return values.size; },
+  };
+}
+
 export function createWorkerRequestCache() {
   const pending = new Map();
   return (key, request) => {

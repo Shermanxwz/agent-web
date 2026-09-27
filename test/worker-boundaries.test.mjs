@@ -101,7 +101,7 @@ test('closing during sandbox handshake releases timer/listeners and cannot deliv
     normalizeResourceCsp: x => x, buildGrantedPermissions: () => ({}), permissionAllowMap: () => ({}), buildIframeAllow: () => '',
     window: { addEventListener: (_, fn) => listeners.add(fn), removeEventListener: (_, fn) => listeners.delete(fn) },
     setTimeout: fn => { timers.add(fn); return fn; }, clearTimeout: fn => timers.delete(fn), location: { origin: 'http://localhost' },
-    sandboxProxyDataUrl: () => 'data:text/html;base64,fixture', onMessage() {}, post: (...args) => sent.push(args), notification: () => ({}),
+    sandboxProxyUrl: () => '/mcp-sandbox-proxy.html#http%3A%2F%2Flocalhost', onMessage() {}, post: (...args) => sent.push(args), notification: () => ({}),
   });
   vm.runInContext(slice(host, 'async function mountApp(', 'function mount(') + slice(host, 'function teardown(', 'const observer ='), c);
   const mounting = c.mountApp('id', card);
