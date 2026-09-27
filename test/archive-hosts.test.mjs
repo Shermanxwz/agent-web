@@ -7,7 +7,7 @@ import {
   MCP_APPS_MIME, MCP_APPS_PROTOCOL_VERSION, buildGrantedPermissions, buildIframeAllow,
   buildMcpAppCsp, normalizeResourceCsp, safeExternalUrl, toolVisibleToApp, validateMcpAppResource,
 } from '../public/mcp-app-core.js';
-import { PROXY_SOURCE } from '../public/mcp-sandbox-proxy.js';
+import { PROXY_SOURCE, sandboxProxyDataUrl } from '../public/mcp-sandbox-proxy.js';
 import { DynamicToolHost } from '../src/dynamic-tool-host.mjs';
 
 function tempDir(t) {
@@ -39,6 +39,12 @@ test('MCP Apps stable profile, resource validation and CSP are fail closed', () 
 test('MCP Apps proxy preserves the stable double-iframe isolation profile', () => {
   const proxyHtml = fs.readFileSync(path.join(process.cwd(), 'public', 'mcp-sandbox-proxy.html'), 'utf8');
   const proxyRuntime = fs.readFileSync(path.join(process.cwd(), 'public', 'mcp-sandbox-proxy-runtime.js'), 'utf8');
+  const dataUrl = sandboxProxyDataUrl('https://codex.example');
+  const proxyDocument = Buffer.from(dataUrl.slice(dataUrl.indexOf(',') + 1).split('#')[0], 'base64').toString('utf8');
+  const inlineScript = proxyDocument.split('<script>')[1]?.split('</script>')[0];
+  assert.ok(inlineScript);
+  assert.doesNotThrow(() => new Function(inlineScript));
+  assert.match(dataUrl, /#https%3A%2F%2Fcodex\.example$/);
   assert.match(PROXY_SOURCE, /sandbox-proxy-ready/);
   assert.match(PROXY_SOURCE, /sandbox-resource-ready/);
   assert.match(PROXY_SOURCE, /html,body\{height:100%;margin:0;overflow:hidden\}/);

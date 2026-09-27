@@ -2,7 +2,7 @@ import {
   MCP_APPS_PROTOCOL_VERSION, buildGrantedPermissions, buildIframeAllow, jsonRpcEnvelope,
   normalizeResourceCsp, safeExternalUrl, toolVisibleToApp, validateMcpAppResource,
 } from './mcp-app-core.js';
-import { sandboxProxyUrl } from './mcp-sandbox-proxy.js';
+import { sandboxProxyDataUrl } from './mcp-sandbox-proxy.js';
 
 const MAX_SESSIONS = 32;
 const MAX_SESSION_REQUESTS = 32;
@@ -411,9 +411,8 @@ async function mountApp(id, card) {
   const permissions = buildGrantedPermissions(validated.meta?.permissions || {}, permissionAllowMap(metadata?.capabilities?.mcpAppPermissions));
   const frame = document.createElement('iframe');
   frame.className = 'mcp-app-proxy'; frame.title = validated.meta?.title || record.item.appContext?.appName || 'MCP App';
-  // Keep the proxy origin opaque. The proxy page is same-origin only so the
-  // host CSP can permit its external runtime script; sandboxing without
-  // allow-same-origin preserves the app isolation boundary.
+  // Keep the proxy origin opaque. The data URL runs its inline bridge without
+  // depending on a nested same-origin page or external runtime script.
   frame.setAttribute('sandbox', 'allow-scripts allow-forms');
   frame.setAttribute('referrerpolicy', 'no-referrer');
   const allow = buildIframeAllow(permissions); if (allow) frame.setAttribute('allow', allow);
@@ -442,10 +441,9 @@ async function mountApp(id, card) {
     session.cancelReady = () => finish(false);
     window.addEventListener('message', listener);
   });
-  // Register the ready listener before navigation. The same-origin proxy is
-  // intentionally fast and can post its handshake before a later listener
-  // registration, which leaves an otherwise healthy App permanently blank.
-  frame.src = sandboxProxyUrl(location.origin);
+  // Register the ready listener before navigation so the proxy handshake
+  // cannot race listener setup.
+  frame.src = sandboxProxyDataUrl(location.origin);
   try {
     const initialized = await ready;
     if (!initialized || !current() || sessions.get(id) !== session) { teardown(id, 'removed'); return; }

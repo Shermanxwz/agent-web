@@ -16,14 +16,14 @@ function validRpc(v,maxBytes=MAX_MESSAGE){
 }
 function origins(values, allowWs){
   if(!Array.isArray(values)) return [];
-  const re=/^(https?|wss?):\\/\\/(?:\\*\\.)?(?:\\[[0-9a-f:]+\\]|[a-z0-9.-]+)(?::\\d{1,5})?$/i;
+  const re=/^(https?|wss?):\/\/(?:\*\.)?(?:\[[0-9a-f:]+\]|[a-z0-9.-]+)(?::\d{1,5})?$/i;
   const out=[];
   for(const raw of values){
     const v=String(raw||'').trim();
-    if(!re.test(v) || /[;\\r\\n'" ]/.test(v)) continue;
+    if(!re.test(v) || /[;\r\n'" ]/.test(v)) continue;
     const scheme=v.slice(0,v.indexOf(':')).toLowerCase();
     if(!['http','https'].includes(scheme) && !(allowWs && ['ws','wss'].includes(scheme))) continue;
-    const port=v.match(/:(\\d{1,5})$/)?.[1];
+    const port=v.match(/:(\d{1,5})$/)?.[1];
     if(port && Number(port)>65535) continue;
     if(!out.includes(v)) out.push(v);
   }
@@ -63,7 +63,7 @@ function mount(params){
   frame.setAttribute('title','MCP App');
   const allow=allowValue(params.permissions); if(allow) frame.setAttribute('allow',allow);
   frame.style.cssText='display:block;border:0;width:100%;height:100%;min-height:160px;background:transparent';
-  frame.srcdoc='<!doctype html>\\n'+doc.documentElement.outerHTML;
+  frame.srcdoc='<!doctype html>\n'+doc.documentElement.outerHTML;
   document.body.replaceChildren(frame); view=frame;
   for(const message of pending) view.contentWindow.postMessage(message,'*');
   pending=[];
