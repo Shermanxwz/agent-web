@@ -1,0 +1,16 @@
+[Unit]
+Description=Private SSH tunnel to Codex Web development-host collections
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=__SSH_COMMAND__
+Restart=always
+RestartSec=3
+KillMode=control-group
+TimeoutStopSec=10
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

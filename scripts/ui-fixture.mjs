@@ -9,6 +9,7 @@ const assets = new Map(['/styles.css', '/native.css', '/product.css', '/product.
 assets.set('/ui-fixture.js', 'test/fixtures/ui-fixture.js');
 assets.set('/product-fixture.js', 'test/fixtures/product-fixture.js');
 assets.set('/worker-panel-fixture.js', 'test/fixtures/worker-panel-fixture.js');
+assets.set('/viewport.js', 'public/viewport.js');
 const panelHtmlPath = path.resolve(process.env.DWMCP_PANEL_HTML || path.join(fileURLToPath(root), '..', 'Delegation-Worker-MCP', 'app', 'control.html'));
 const server = http.createServer(async (req, res) => {
   try {

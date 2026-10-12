@@ -1,4 +1,7 @@
 import { createOverlayFocus } from './overlay-focus.js';
+import { installViewportSizing } from './viewport.js';
+
+installViewportSizing();
 
 // Workspace settings and presentation; Codex operations retain their official handlers.
 const byId = id => document.getElementById(id);

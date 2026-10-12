@@ -20,6 +20,7 @@ rl.on('line',line=>{const m=JSON.parse(line); if(m.method==='initialize'){consol
 test('CodexAppServer performs honest handshake, RPC, and server-request response on its own child', async(t)=>{
   const fake=fakeCodex(); t.after(()=>fs.rmSync(fake.dir,{recursive:true,force:true}));
   const client=new CodexAppServer({codexBin:fake.file,cwd:fake.dir,timeoutMs:2000}); t.after(()=>client.close());
+  assert.equal(client.initializeTimeoutMs, 30_000, 'ordinary runtimes retain their startup deadline');
   const init=await client.start(); assert.equal(init.platformOs,'linux');
   assert.deepEqual(init.clientCapabilities.extensions['openai/form'],{});
   assert.equal(Object.hasOwn(init.clientCapabilities.extensions,'io.modelcontextprotocol/ui'),false);

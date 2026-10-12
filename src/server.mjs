@@ -6,6 +6,9 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { config as hostConfig } from './config.mjs';
 import { CollectionHost, collectionContext, runtimeState, scopedConfig, scopeError } from './collection-host.mjs';
+import { RemoteCollections } from './collection-remote.mjs';
+import { CollectionLocations } from './collection-locations.mjs';
+import { browseCollectionDirectories, createCollectionDirectory } from './collection-directories.mjs';
 import { applyCollectionMemory } from './collection-memory.mjs';
 const config = scopedConfig(hostConfig);
 import {
@@ -752,7 +755,12 @@ on('crash', (error) => { activeOfficialPlans.clear(); requestOwnerMap(scope)?.cl
 }
 bindCodexEvents(defaultCodex, defaultScope);
 
-const collections = new CollectionHost({ config: hostConfig, codexOptions, wire: bindCodexEvents,
+const remoteCollections = config.collectionRemoteUrl ? new RemoteCollections({
+  url: config.collectionRemoteUrl, tokenFile: config.collectionRemoteTokenFile, origin: config.publicOrigin,
+  localMount: config.collectionRemoteMount, remoteRoot: config.collectionRemoteRoot,
+  control: () => controlState, maxPending: config.maxPendingRpc,
+}) : null;
+const collections = new CollectionHost({ config: { ...hostConfig, stateDir: hostConfig.collectionLocalStateDir }, codexOptions, wire: bindCodexEvents,
   onStop(scope) {
     collectionContext.run(scope, () => pushEvent('collectionStopped', { id: scope.collection.id }));
     for (const [res, client] of sseClients) if (client.collectionId === scope.collection.id) {
@@ -761,10 +769,13 @@ const collections = new CollectionHost({ config: hostConfig, codexOptions, wire:
   },
 });
 await collections.init();
+await remoteCollections?.init();
+const collectionLocations = new CollectionLocations({ local: collections, remote: remoteCollections, stateDir: hostConfig.stateDir });
+await collectionLocations.init();
 const conversations = new ConversationStore({
   stateDir: config.stateDir,
   defaultRoot: config.conversationRoot,
-  pathGuard: (candidate) => collections.store.assertPathOutsideCollections(candidate),
+  pathGuard: (candidate) => collectionLocations.assertPathOutsideCollections(candidate),
 });
 await conversations.init();
 
@@ -1109,6 +1120,7 @@ async function api(req, res, url) {
     }
     const control = saveControlState(next);
     pushEvent('controlChanged', { control });
+    if (remoteCollections) void remoteCollections.syncControl().catch(() => {});
     return json(res, 200, { control });
   }
 
@@ -1303,19 +1315,49 @@ async function collectionApi(req, res, url) {
     if (!requireOrigin(req, res)) return;
     if (!controlState.webWriteEnabled || config.accessProfile === 'read') return rejectWebWrite(res, 'collections/manage');
   }
-  if (parts.length === 2 && req.method === 'GET') return json(res, 200, await collections.list());
+  if (parts.length === 2 && req.method === 'GET') return json(res, 200, await collectionLocations.list());
   if (parts.length === 2 && req.method === 'POST') {
+    const body = jsonObjectBody(await readJson(req, 64 * 1024));
+    const location = collectionLocations.target(body.location);
+    if (location === 'remote') {
+      await remoteCollections.syncControl();
+      const result = await remoteCollections.requestBackend('/api/collections', { method: 'POST', body: { name: body.name, location: 'local' }, timeoutMs: 45_000 });
+      return json(res, 201, { ...result, collection: { ...result.collection, location: 'remote' } });
+    }
     const capability = await collections.capabilities();
     if (!capability.supported) return json(res, 503, { error: 'COLLECTION_ISOLATION_UNAVAILABLE', message: capability.message });
-    const body = jsonObjectBody(await readJson(req, 64 * 1024));
-    return json(res, 201, { collection: await collections.store.create({ name: body.name, initializeProject: true }) });
+    return json(res, 201, { collection: { ...await collections.store.create({ name: body.name, initializeProject: true }), location: 'local' } });
   }
   if (parts.length === 3 && parts[2] === 'settings' && req.method === 'PATCH') {
     const body = jsonObjectBody(await readJson(req, 64 * 1024));
-    await collections.store.setRoot(body.root);
-    return json(res, 200, await collections.list());
+    return json(res, 200, await collectionLocations.setRoot(body.root, body.location));
+  }
+  if (parts.length === 3 && parts[2] === 'directories') {
+    const location = collectionLocations.target(url.searchParams.get('location') || undefined);
+    if (location === 'remote') {
+      const target = new URL(url); target.searchParams.set('location', 'local');
+      return await remoteCollections.forward(req, res, target);
+    }
+    if (req.method === 'GET') {
+      const directory = url.searchParams.get('path') || (await collections.store.list()).root;
+      collectionLocations.assertLocalNativePath(directory);
+      return json(res, 200, await browseCollectionDirectories(directory, { stateDir: hostConfig.collectionLocalStateDir }));
+    }
+    if (req.method === 'POST') {
+      const body = jsonObjectBody(await readJson(req, 64 * 1024));
+      return json(res, 201, await createCollectionDirectory(body.parent, body.name, {
+        pathGuard: candidate => {
+          collectionLocations.assertLocalNativePath(candidate);
+          return collectionLocations.assertPathOutsideCollections(candidate);
+        },
+      }));
+    }
+    return json(res, 405, { error: 'METHOD_NOT_ALLOWED' });
   }
   const id = parts[2];
+  if (remoteCollections && id && !await collectionLocations.ownsLocal(id)) {
+    return await remoteCollections.forward(req, res, url);
+  }
   const projectMemory = parts.length === 6 && parts[3] === 'projects' && parts[5] === 'memory';
   if (id && ((parts.length === 4 && parts[3] === 'memory') || projectMemory)) {
     const projectId = projectMemory ? parts[4] : null;
@@ -1647,7 +1689,30 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname === '/api/conversation-settings' || url.pathname === '/api/conversations') {
       return await conversationsApi(req, res, url);
     }
+    if (remoteCollections && url.pathname === '/api/control') return await api(req, res, url);
     if (url.pathname.startsWith('/api/collections')) return await collectionApi(req, res, url);
+    const remoteCollectionRoute = url.pathname.startsWith('/api/') && url.searchParams.has('collection')
+      && !['/api/login', '/api/session', '/api/logout', '/api/control'].includes(url.pathname)
+      && !await collectionLocations.ownsLocal(String(url.searchParams.get('collection') || '').trim());
+    if (remoteCollections && remoteCollectionRoute) {
+      if (!requireAuth(req, res)) return;
+      if (url.pathname !== '/api/collections' && !url.pathname.startsWith('/api/collections/')
+          && !String(url.searchParams.get('collection') || '').trim()) {
+        return json(res, 400, { error: 'INVALID_COLLECTION_SCOPE', message: '远端执行必须指定项目集合，不能访问开发机的普通运行时。' });
+      }
+      let body = null;
+      if (req.method !== 'GET') {
+        if (!requireOrigin(req, res)) return;
+        if (url.pathname === '/api/rpc') {
+          const envelope = methodEnvelope(await readJson(req, config.bodyLimit));
+          if (!config.experimental && EXPERIMENTAL_ONLY_CLIENT_REQUESTS.has(envelope.method)) return rejectExperimentalMethod(res, envelope.method);
+          if (!controlState.webWriteEnabled && methodRisk(envelope.method) !== 'read') return rejectWebWrite(res, envelope.method);
+          if (!accessAllows(envelope.method)) return json(res, 403, { error: 'METHOD_BLOCKED_BY_ACCESS_PROFILE', profile: config.accessProfile });
+          body = JSON.stringify(envelope);
+        } else if (!controlState.webWriteEnabled || config.accessProfile === 'read') return rejectWebWrite(res, 'collections/manage');
+      }
+      return await remoteCollections.forward(req, res, url, body);
+    }
     if (url.pathname.startsWith('/api/')) {
       const collectionId = url.searchParams.get('collection');
       if (collectionId && !['/api/login', '/api/session', '/api/logout'].includes(url.pathname)) {
@@ -1704,7 +1769,7 @@ async function shutdown(signal) {
   server.closeIdleConnections?.();
   codex.close();
   const force = setTimeout(() => process.exit(1), 12_000); force.unref();
-  await collections.close();
+  await Promise.all([collections.close(), remoteCollections?.close()]);
   clearTimeout(force);
   process.exit(0);
 }

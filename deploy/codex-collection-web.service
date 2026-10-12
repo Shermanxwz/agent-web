@@ -1,0 +1,19 @@
+[Unit]
+Description=Codex Web native development-host collection backend
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=__REMOTE_APP_DIR__
+ExecStart=__NODE_BIN__ __REMOTE_APP_DIR__/src/server.mjs
+EnvironmentFile=__REMOTE_ENV_FILE__
+Restart=on-failure
+RestartSec=3
+RestartPreventExitStatus=2 3
+KillMode=control-group
+TimeoutStopSec=15
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

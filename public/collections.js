@@ -114,7 +114,7 @@ export class CollectionsController {
       this.data=next; this.error=null;
       const stillExists=!previousCollection||Array.isArray(next.collections)&&next.collections.some(item=>String(item?.id||'')===previousCollection);
       if(!this.initialScopeExpanded){if(previousCollection&&stillExists)this.expanded.add(previousCollection);this.initialScopeExpanded=true;}
-      if(previousCollection&&!stillExists){
+      if(previousCollection&&!stillExists&&!next.partial){
         this.clearBrowserKeys(previousCollection);
         this.syncRuntimeContext();
         if(window.location?.assign)window.location.assign(buildCollectionScopeUrl(window.location,'',''));
@@ -135,9 +135,9 @@ export class CollectionsController {
     finally { this.busy.delete(key); this.render(); }
   }
 
-  async create(name) {
+  async create(name,location=this.data.location) {
     const value=normalizeCollectionName(name); if(!value)return null;
-    return this.perform('create',()=>this.request('/api/collections',{method:'POST',body:JSON.stringify({name:value})}));
+    return this.perform('create',()=>this.request('/api/collections',{method:'POST',body:JSON.stringify({name:value,...(location?{location}:{})})}));
   }
   async rename(collection,name) {
     const value=normalizeCollectionName(name),id=encodeURIComponent(String(collection?.id||'')); if(!value||!id)return null;
@@ -150,9 +150,9 @@ export class CollectionsController {
     if(result?.collection?.status==='active'&&!archived&&this.scope().collection===rawId)this.reloadScopedRuntime();
     return result;
   }
-  async saveRoot(root) {
+  async saveRoot(root,location=this.data.location) {
     const value=String(root??'').trim(); if(!value)return null;
-    return this.perform('settings',()=>this.request('/api/collections/settings',{method:'PATCH',body:JSON.stringify({root:value})}));
+    return this.perform('settings',()=>this.request('/api/collections/settings',{method:'PATCH',body:JSON.stringify({root:value,...(location?{location}:{})})}));
   }
   async usage(collection) {
     const id=encodeURIComponent(String(collection?.id||'')); if(!id)return null;
@@ -275,9 +275,11 @@ export class CollectionsController {
     this.bridgeApi()?.mountThreadSection?.(null);
     section.replaceChildren();
     const header=make('div','collections-heading'),title=make('div','collections-heading-copy');title.append(make('strong','collections-title',this.t('项目集合','Project collections')));
-    const actions=make('div','collections-heading-actions'),createCollection=this.button('+', 'collections-icon-button',()=>this.openNameDialog({mode:'create'}),{title:this.t('新建集合','New collection')}),rootSettings=this.button('⚙','collections-icon-button',()=>this.openRootDialog(),{title:this.t('设置集合根目录','Collection root settings')});createCollection.setAttribute('aria-label',this.t('新建集合','New collection'));rootSettings.setAttribute('aria-label',this.t('设置集合根目录','Collection root settings'));actions.append(createCollection,rootSettings);header.append(title,actions);
+    const locationPending=this.loading||(!this.data.root&&!this.data.locations?.length);
+    const actions=make('div','collections-heading-actions'),createCollection=this.button('+', 'collections-icon-button',()=>this.openNameDialog({mode:'create'}),{disabled:locationPending,title:this.t('新建集合','New collection')}),rootSettings=this.button('⚙','collections-icon-button',()=>this.openRootDialog(),{disabled:locationPending,title:this.t('设置集合根目录','Collection root settings')});createCollection.setAttribute('aria-label',this.t('新建集合','New collection'));rootSettings.setAttribute('aria-label',this.t('设置集合根目录','Collection root settings'));actions.append(createCollection,rootSettings);header.append(title,actions);
     if(this.scope().collection){const normal=this.button(this.t('普通会话','Regular conversations'),'collections-normal-workspace',()=>this.leaveCollections());section.append(normal);}
     section.append(header);
+    if(this.data.partial){const note=make('div','collections-state error',this.t('远程开发机暂时离线，本机集合仍可使用。','Remote development host is unavailable; local collections remain available.'));note.append(this.button(this.t('重试同步','Retry sync'),'collections-retry',()=>void this.load()));section.append(note)}
     if(this.data.capabilities?.supported===false){section.append(make('div','collections-note',this.data.capabilities.message||this.t('当前后端未启用项目集合。','Collections are unavailable on this server.')));this.ensureHiddenThreadHost(section);return;}
     if(this.loading&&!this.data.collections.length){section.append(make('div','collections-state',this.t('正在读取集合…','Loading collections…')));this.ensureHiddenThreadHost(section);return;}
     if(!this.data.collections.length){
@@ -305,10 +307,10 @@ export class CollectionsController {
     const copy=this.button('', 'collection-card-copy',()=>this.selectCollection(collection)),name=make('strong','collection-name',text(collection.name||id)),meta=make('small','collection-meta',this.statusLabel(status));
     copy.setAttribute('aria-label',this.t(`进入集合：${text(collection.name||id)}`,`Open collection: ${text(collection.name||id)}`));
     if(scope.collection===id&&!scope.project)copy.setAttribute('aria-current','page');
-    copy.append(name);if(status!=='active')copy.append(meta);
+    copy.append(name);if(collection.location){meta.textContent=`${this.locationLabel(collection.location)}${status!=='active'?` · ${this.statusLabel(status)}`:''}${collection.available===false?` · ${this.t('离线','Offline')}`:''}`;copy.append(meta)}else if(status!=='active')copy.append(meta);
     head.append(toggle,copy);card.append(head);
 
-    const currentCollection=scope.collection===id&&!scope.project,primary=make('div','collection-card-primary-actions'),newThread=this.button(this.t('新建会话','New conversation'),'collection-new-thread',()=>this.openNewThread(collection),{disabled:status!=='active'||runtimeStopped,title:this.t('在此集合中新建会话','Start a conversation in this collection')});
+    const currentCollection=scope.collection===id&&!scope.project,primary=make('div','collection-card-primary-actions'),newThread=this.button(this.t('新建会话','New conversation'),'collection-new-thread',()=>this.openNewThread(collection),{disabled:status!=='active'||runtimeStopped||collection.available===false,title:this.t('在此集合中新建会话','Start a conversation in this collection')});
     newThread.setAttribute('aria-label',this.t(`在「${text(collection.name||id)}」中新建会话`,`New conversation in “${text(collection.name||id)}”`));primary.append(newThread);card.append(primary);
     primary.hidden=!currentCollection||!this.expanded.has(id);
 
@@ -375,11 +377,62 @@ export class CollectionsController {
   openNameDialog({mode,collection=null}) {
     const isCreate=mode==='create',title=isCreate?this.t('新建项目集合','New project collection'):this.t('重命名项目集合','Rename project collection');
     const description=isCreate?this.t('创建后即可开始会话，文件和记忆保存在集合内。','Start a session after creation; files and memory stay in the collection.'):this.t('名称会显示在项目侧栏中。','This name appears in the project sidebar.');
-    const form=this.dialogShell(title,description);
-    const label=make('label','collection-form-label',this.t('名称','Name')),input=document.createElement('input');input.required=true;input.maxLength=160;input.autocomplete='off';input.value=isCreate?'':text(collection?.name||'');label.append(input);form.append(label);const error=make('p','error');form.append(error);const actions=make('div','modal-actions');actions.append(this.button(this.t('取消','Cancel'),'secondary-button',()=>this.closeDialog()),this.button(isCreate?this.t('创建','Create'):this.t('保存','Save'),'primary-button',async()=>{const value=normalizeCollectionName(input.value);if(!value){error.textContent=this.t('请输入名称。','Enter a name.');input.focus();return}const submit=actions.lastElementChild;submit.disabled=true;error.textContent='';let result;try{result=isCreate?await this.create(value):await this.rename(collection,value);if(result){const resultCollection=result?.collection||result;this.closeDialog();if(isCreate&&resultCollection?.id)this.selectCollection(resultCollection);}else{const id=encodeURIComponent(String(collection?.id||'')),key=isCreate?'create':`rename:${id}`;error.textContent=this.actionErrors.get(key)?.message||this.t('操作失败，请重试。','The operation failed. Try again.');submit.disabled=false;}}catch(e){error.textContent=e.message;submit.disabled=false;}}));form.append(actions);form.addEventListener('submit',event=>{event.preventDefault();actions.lastElementChild.click()});requestAnimationFrame(()=>input.focus());
+    const form=this.dialogShell(title,description),creationLocation=this.data.location;
+    if(isCreate&&creationLocation)form.append(make('p','collection-location-note',`${this.locationLabel(creationLocation)} · ${text(this.data.root)}`));
+    const label=make('label','collection-form-label',this.t('名称','Name')),input=document.createElement('input');input.required=true;input.maxLength=160;input.autocomplete='off';input.value=isCreate?'':text(collection?.name||'');label.append(input);form.append(label);const error=make('p','error');form.append(error);const actions=make('div','modal-actions');actions.append(this.button(this.t('取消','Cancel'),'secondary-button',()=>this.closeDialog()),this.button(isCreate?this.t('创建','Create'):this.t('保存','Save'),'primary-button',async()=>{const value=normalizeCollectionName(input.value);if(!value){error.textContent=this.t('请输入名称。','Enter a name.');input.focus();return}const submit=actions.lastElementChild;submit.disabled=true;error.textContent='';let result;try{result=isCreate?await this.create(value,creationLocation):await this.rename(collection,value);if(result){const resultCollection=result?.collection||result;this.closeDialog();if(isCreate&&resultCollection?.id)this.selectCollection(resultCollection);}else{const id=encodeURIComponent(String(collection?.id||'')),key=isCreate?'create':`rename:${id}`;error.textContent=this.actionErrors.get(key)?.message||this.t('操作失败，请重试。','The operation failed. Try again.');submit.disabled=false;}}catch(e){error.textContent=e.message;submit.disabled=false;}}));form.append(actions);form.addEventListener('submit',event=>{event.preventDefault();actions.lastElementChild.click()});requestAnimationFrame(()=>input.focus());
   }
+  locationLabel(location) { return location==='remote'?this.t('远程开发机','Remote development host'):this.t('本机服务器','Local Web server'); }
   openRootDialog() {
-    const form=this.dialogShell(this.t('集合根目录','Collection root'),this.t('新集合会创建在这个绝对路径下。','New collections are created under this absolute path.'));const label=make('label','collection-form-label',this.t('根目录','Root directory')),input=document.createElement('input');input.required=true;input.type='text';input.value=text(this.data.root||'');label.append(input);form.append(label);const error=make('p','error');form.append(error);const actions=make('div','modal-actions');actions.append(this.button(this.t('取消','Cancel'),'secondary-button',()=>this.closeDialog()),this.button(this.t('保存','Save'),'primary-button',async()=>{const value=input.value.trim();if(!value){error.textContent=this.t('请输入路径。','Enter a path.');return}const submit=actions.lastElementChild;submit.disabled=true;try{if(await this.saveRoot(value))this.closeDialog();else{error.textContent=this.actionErrors.get('settings')?.message||this.t('保存失败，请重试。','Could not save the root directory.');submit.disabled=false;}}catch(e){error.textContent=e.message;submit.disabled=false;}}));form.append(actions);form.addEventListener('submit',event=>{event.preventDefault();actions.lastElementChild.click()});requestAnimationFrame(()=>input.focus());
+    const form=this.dialogShell(this.t('集合根目录','Collection root'),this.t('先选择机器，再选择该机器上的目录。仅影响新集合，不会搬迁已有集合。','Choose a host and a directory on that host. Existing collections are not moved.'));
+    form.className+=' collection-root-dialog';
+    const dialog=this.dialog;dialog.overlay.className+=' collection-root-modal';
+    const locations=Array.isArray(this.data.locations)?this.data.locations:[{id:'local',root:this.data.root}],drafts=new Map(locations.map(item=>[item.id,item.root||'']));
+    const hostLabel=make('label','collection-form-label',this.t('存储与运行位置','Storage & execution host')),host=document.createElement('select');host.setAttribute('aria-label',this.t('存储与运行位置','Storage & execution host'));
+    for(const id of ['local','remote']){const option=make('option','',this.locationLabel(id));option.value=id;option.disabled=!locations.some(item=>item.id===id);if(option.disabled)option.textContent+=this.t('（未配置）',' (not configured)');host.append(option)}
+    host.value=this.data.location||'local';hostLabel.append(host);form.append(hostLabel,make('p','collection-location-note',this.t('本机指运行 Web 的服务器，不是当前手机或电脑。','Local means the server running this Web app, not your phone or browser computer.')));
+    const label=make('label','collection-form-label',this.t('根目录','Root directory')),input=document.createElement('input');input.required=true;input.type='text';input.autocomplete='off';input.value=text(drafts.get(host.value)||this.data.root||'');input.setAttribute('aria-label',this.t('根目录','Root directory'));label.append(input);form.append(label);
+    const toolbar=make('div','collection-directory-toolbar'),browse=this.button(this.t('浏览路径','Browse path'),'secondary-button',()=>void navigate(input.value.trim())),up=this.button(this.t('上一级','Parent directory'),'secondary-button',()=>{if(current?.parent)void navigate(current.parent)});up.disabled=true;toolbar.append(browse,up);form.append(toolbar);
+    const status=make('p','collection-directory-status');status.setAttribute('aria-live','polite');form.append(status);
+    const list=make('div','collection-directory-list');list.setAttribute('role','group');list.setAttribute('aria-label',this.t('子文件夹','Subfolders'));form.append(list);
+    const folderLabel=make('label','collection-form-label',this.t('新建文件夹','New folder')),folderRow=make('div','collection-directory-new'),folder=document.createElement('input');folder.type='text';folder.autocomplete='off';folder.maxLength=255;folder.placeholder=this.t('文件夹名称','Folder name');folder.setAttribute('aria-label',this.t('文件夹名称','Folder name'));
+    const mkdir=this.button(this.t('新建并进入','Create & open'),'secondary-button',()=>void createFolder());folderRow.append(folder,mkdir);folderLabel.append(folderRow);form.append(folderLabel);
+    const error=make('p','error');error.setAttribute('role','alert');form.append(error);
+    let current=null,sequence=0,loading=false,saving=false;
+    const active=()=>this.dialog===dialog;
+    const controls=()=>{host.disabled=saving;input.disabled=saving;browse.disabled=loading||saving;up.disabled=loading||saving||!current?.parent;mkdir.disabled=loading||saving||!current?.writable;folder.disabled=loading||saving;save.disabled=loading||saving;cancel.disabled=saving};
+    const navigate=async value=>{
+      const ticket=++sequence,location=host.value;current=null;loading=true;list.replaceChildren();error.textContent='';status.textContent=this.t('正在读取目录…','Loading directories…');controls();
+      try {
+        const result=await this.request(`/api/collections/directories?location=${encodeURIComponent(location)}&path=${encodeURIComponent(value||'/')}`);
+        if(!active()||ticket!==sequence)return;
+        current=result;input.value=result.path;drafts.set(location,result.path);status.textContent=`${this.locationLabel(location)} · ${result.path}${result.truncated?this.t('（目录较多，列表已截断）',' (list truncated)'):''}`;
+        for(const item of result.directories||[])list.append(this.button(`📁 ${item.name}`,'collection-directory-item',()=>void navigate(item.path)));
+        if(!result.directories?.length)list.append(make('p','collection-location-note',this.t('此目录没有子文件夹。','No subfolders in this directory.')));
+        if(!result.selectable)status.textContent+=this.t(' · 请进入或新建子文件夹后选择。',' · Choose or create a subfolder.');
+      } catch(e){if(active()&&ticket===sequence){status.textContent='';error.textContent=e.message}}
+      finally{if(active()&&ticket===sequence){loading=false;controls()}}
+    };
+    const createFolder=async()=>{
+      if(!current||loading||saving)return;
+      const parent=current.path,name=folder.value.trim(),location=host.value;if(!name){error.textContent=this.t('请输入文件夹名称。','Enter a folder name.');return}
+      saving=true;controls();error.textContent='';
+      try{const result=await this.request(`/api/collections/directories?location=${encodeURIComponent(location)}`,{method:'POST',body:JSON.stringify({parent,name})});if(!active())return;folder.value='';saving=false;await navigate(result.path)}
+      catch(e){if(active())error.textContent=e.message}
+      finally{if(active()){saving=false;controls()}}
+    };
+    const actions=make('div','modal-actions'),cancel=this.button(this.t('取消','Cancel'),'secondary-button',()=>this.closeDialog()),save=this.button(this.t('保存','Save'),'primary-button',async()=>{
+      const value=input.value.trim();if(loading||saving)return;if(!value){error.textContent=this.t('请输入路径。','Enter a path.');return}
+      saving=true;controls();error.textContent='';
+      try{if(await this.saveRoot(value,host.value)){if(active())this.closeDialog()}else if(active())error.textContent=this.actionErrors.get('settings')?.message||this.t('保存失败，请重试。','Could not save the root directory.')}
+      catch(e){if(active())error.textContent=e.message}
+      finally{if(active()){saving=false;controls()}}
+    });actions.append(cancel,save);form.append(actions);
+    let previousHost=host.value;
+    host.addEventListener('change',()=>{drafts.set(previousHost,input.value);previousHost=host.value;input.value=text(drafts.get(host.value)||'/');void navigate(input.value)});
+    input.addEventListener('input',()=>{drafts.set(host.value,input.value)});
+    folder.addEventListener('keydown',event=>{if(event.key==='Enter'){event.preventDefault();void createFolder()}});
+    form.addEventListener('submit',event=>{event.preventDefault();save.click()});
+    controls();void navigate(input.value);requestAnimationFrame(()=>host.focus());
   }
   openDeleteDialog(collection) {
     const expected=text(collection?.name||''),id=String(collection?.id||''),form=this.dialogShell(this.t('彻底删除项目集合','Permanently delete project collection'),this.t('这会停止并删除集合管理的本地环境、项目数据、会话和缓存，不会删除 GitHub、部署或云端资源。此操作不可恢复。','This stops and removes the collection-managed local environment, project data, threads, and caches. GitHub, deployments, and cloud resources are not deleted. This cannot be undone.'));form.append(make('p','collection-delete-warning',this.t(`请输入集合名称「${expected}」确认删除。`,`Type the collection name “${expected}” to confirm deletion.`)));const label=make('label','collection-form-label',this.t('确认名称','Confirmation name')),input=document.createElement('input');input.required=true;input.autocomplete='off';input.setAttribute('aria-describedby','collection-delete-confirmation');label.append(input);form.append(label);const error=make('p','error');error.id='collection-delete-confirmation';form.append(error);const actions=make('div','modal-actions'),cancel=this.button(this.t('取消','Cancel'),'secondary-button',()=>this.closeDialog()),submit=this.button(this.t('删除集合','Delete collection'),'danger-button',async()=>{submit.disabled=true;try{const result=await this.delete(collection,input.value);if(result)this.closeDialog();else{error.textContent=this.actionErrors.get(`delete:${encodeURIComponent(id)}`)?.message||this.t('删除失败，可重试。','Deletion failed; you can retry.');submit.disabled=false;}}catch(e){error.textContent=e.message;submit.disabled=false;}});submit.disabled=true;actions.append(cancel,submit);form.append(actions);input.addEventListener('input',()=>{const matches=input.value===expected;submit.disabled=!matches;error.textContent=matches?'':this.t('名称必须完全一致。','The name must match exactly.')});form.addEventListener('submit',event=>{event.preventDefault();if(!submit.disabled)submit.click()});requestAnimationFrame(()=>input.focus());

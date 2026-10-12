@@ -51,6 +51,12 @@ rl.on('line', (line) => {
     };
     if (process.env.MEMORY_TARGET) { try { result.memoryRead = fs.readFileSync(process.env.MEMORY_TARGET, 'utf8'); } catch (error) { result.memoryRead = error.code; } }
     if (process.env.PROBE_FILE) { try { fs.writeFileSync(process.env.PROBE_FILE, JSON.stringify(result)); } catch (error) { result.probeError = error.code; } }
+    try {
+      const aliasDir = process.env.CODEX_HOME + '/tmp/arg0';
+      fs.mkdirSync(aliasDir, { recursive: true });
+      fs.symlinkSync(process.execPath, aliasDir + '/probe-alias');
+      result.privateCodexTmp = true;
+    } catch (error) { result.privateCodexTmp = error.code; }
     if (process.env.PROJECT_FILE) { try { fs.writeFileSync(process.env.PROJECT_FILE, 'project-write'); } catch (error) { result.projectError = error.code; } }
     if (process.env.HOST_SENTINEL) { try { fs.writeFileSync(process.env.HOST_SENTINEL, 'host-write'); result.hostWrite = true; } catch (error) { result.hostWrite = error.code; } }
     if (process.env.AUTH_TARGET) { try { fs.appendFileSync(process.env.AUTH_TARGET, 'mutated'); result.authWrite = true; } catch (error) { result.authWrite = error.code; } }
@@ -119,6 +125,7 @@ test('collection runtime launches the official stdio server with collection-owne
   });
   t.after(() => client.close());
   const initialize = await client.start();
+  assert.equal(client.initializeTimeoutMs, 120_000);
   assert.equal(initialize.platformOs, 'linux');
   const paths = client.collectionPaths;
   assert.equal(fs.existsSync(paths.projects), true);
@@ -127,9 +134,13 @@ test('collection runtime launches the official stdio server with collection-owne
   assert.equal(fs.existsSync(paths.cache), true);
   assert.equal(fs.existsSync(paths.tmp), true);
   const probe = JSON.parse(fs.readFileSync(probeFile, 'utf8'));
-  for (const key of ['home', 'codexHome', 'sqliteHome', 'tmp', 'xdgCache', 'npmCache', 'pipCache', 'cargoHome', 'goPath', 'uvCache']) {
+  for (const key of ['home', 'codexHome', 'sqliteHome', 'xdgCache', 'npmCache', 'pipCache', 'cargoHome', 'goPath', 'uvCache']) {
     assert.equal(probe[key].startsWith(paths.root), true, `${key} escaped collection`);
   }
+  assert.equal(probe.tmp, '/tmp', 'transient Codex files must use the private sandbox tmpfs');
+  assert.equal(probe.privateCodexTmp, true);
+  assert.equal(fs.existsSync(path.join(paths.codexTmp, 'arg0', 'probe-alias')), false,
+    'startup helper aliases must not be written to the collection filesystem');
   assert.equal(probe.cwebSecretPresent, false);
   if (fs.realpathSync('/etc/resolv.conf').startsWith('/run/')) assert.equal(probe.resolverReadable, true);
   assert.equal(probe.memoryRead, 'ENOENT');

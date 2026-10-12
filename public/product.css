@@ -260,3 +260,76 @@ button:disabled { cursor:not-allowed; }
 .conversation-existing-directory:hover { color:var(--text); }
 #conversationRootShortcut[hidden],#existingDirectoryConversation[hidden],#retryConversationRoot[hidden] { display:none; }
 @media(max-width:760px){.conversation-root-input-row input{font-size:16px}.conversation-root-input-row{flex-wrap:wrap}.conversation-root-input-row input{flex-basis:180px}}
+
+/* Mobile fit: keep the app canvas inside the visible viewport and let the
+   collection header and composer wrap instead of widening the page. */
+@media(max-width:760px){
+  html,body,#app{width:100%;max-width:100%;min-width:0}
+  body{overflow-x:clip}
+  .shell,.shell.sidebar-collapsed{position:fixed;inset:var(--cweb-viewport-top,0px) 0 auto;width:100%;max-width:100%;min-width:0;height:100vh;height:var(--cweb-viewport-height,100dvh);max-height:var(--cweb-viewport-height,100dvh);overflow:hidden;grid-template-columns:minmax(0,1fr)}
+  .main{width:100%;max-width:100%;min-width:0;min-height:0;overflow:hidden;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) auto}
+  .topbar{width:100%;max-width:100%;min-width:0;min-height:68px;gap:6px;padding:12px max(12px,env(safe-area-inset-right)) 12px max(12px,env(safe-area-inset-left));overflow:hidden}
+  .topbar-left{flex:1 1 0%;width:auto;max-width:none;min-width:0;gap:5px;overflow:hidden}
+  .thread-heading{flex:1 1 0%;width:auto;max-width:100%;min-width:0;overflow:hidden}
+  .thread-heading-line,.thread-subline{width:100%;max-width:100%;min-width:0;overflow:hidden}
+  .thread-heading h1{width:100%;max-width:100%;min-width:0;font-size:14px}
+  .thread-subline{white-space:nowrap;text-overflow:ellipsis}
+  .top-actions{flex:0 0 auto;width:auto;max-width:45%;min-width:0;margin:0;gap:1px;overflow:hidden}
+  .top-actions .icon-button{width:32px;min-width:32px;height:36px;flex:0 0 32px}
+  .top-actions #reloadThread,.top-actions #homeButtonTop{display:none}
+  .top-actions .stop-button{max-width:64px;padding-inline:7px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .connection-banner{box-sizing:border-box;width:calc(100% - 16px);max-width:calc(100% - 16px);min-width:0;margin:6px 8px 0;overflow-wrap:anywhere}
+  .connection-banner.collection-sync-error{display:flex;align-items:center;justify-content:space-between;gap:8px}
+  .connection-banner.collection-sync-error>span{flex:1 1 150px;min-width:0;line-height:1.45}
+  .connection-banner-retry{flex:0 0 auto;min-height:34px;padding:0 10px;border:1px solid color-mix(in srgb,var(--warn) 38%,var(--line));border-radius:8px;background:var(--panel);color:var(--text);font-size:12px;white-space:nowrap}
+  .empty-state{min-width:0;min-height:0;overflow:auto;overscroll-behavior:contain}
+  .empty-state.collection-home{padding:clamp(12px,3vh,24px) 14px}
+  .collection-home .empty-inner{width:100%;max-width:560px;min-width:0}
+  .empty-state.collection-home h2{font-size:clamp(21px,6vw,25px);line-height:1.28;overflow-wrap:anywhere}
+  .empty-state.collection-home p{max-width:36em;font-size:12px;line-height:1.65;margin-bottom:16px;overflow-wrap:anywhere}
+  .collection-home .empty-logo{width:40px;height:40px;margin-bottom:14px}
+  .collection-home .home-eyebrow{font-size:10px;margin-bottom:8px}
+  .collection-home .home-footnote{font-size:10px;margin-top:14px;overflow-wrap:anywhere}
+  .collection-home .home-actions{gap:7px}
+  .collection-home .home-actions button{min-height:42px;max-width:100%;padding-inline:12px;font-size:12px;white-space:normal}
+  .timeline{min-width:0;max-width:100%;overflow-x:hidden}
+  .composer-wrap{box-sizing:border-box;width:100%;max-width:100%;min-width:0;min-height:0;padding:0 max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));overflow:visible}
+  .composer-card{box-sizing:border-box;width:100%;max-width:100%;min-width:0;padding:10px;border-radius:18px}
+  .composer-card textarea{box-sizing:border-box;width:100%;min-width:0;min-height:42px;max-height:120px;font-size:16px}
+  .composer-card:focus-within{border-color:var(--strong);box-shadow:0 0 0 1px var(--strong)}
+  .composer-card textarea:focus-visible{outline:none}
+  .composer-toolbar{display:grid;width:100%;min-width:0;max-width:100%;grid-template-columns:minmax(0,1fr);align-items:stretch;gap:5px}
+  .composer-left{display:flex;flex:1 1 auto;width:100%;max-width:100%;min-width:0;gap:4px;overflow:visible;flex-wrap:wrap}
+  .composer-left>*{flex:0 1 auto;min-width:0;max-width:100%}
+  .composer-right{display:flex;flex:0 1 auto;width:100%;max-width:100%;min-width:0;justify-content:flex-end;gap:5px;flex-wrap:nowrap}
+  .attach-button{max-width:min(112px,30vw);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pill-select{box-sizing:border-box;min-width:0;max-width:32vw;padding-inline:7px 19px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #modelSelect{width:min(116px,34vw);max-width:min(116px,34vw);flex:0 1 116px}
+  #effortSelect{width:min(84px,24vw);max-width:min(84px,24vw);flex:0 1 84px}
+  .composer-mode{flex:0 1 auto;min-width:0;max-width:34%;overflow:hidden;text-overflow:ellipsis}
+  .context-usage{flex:0 1 auto;min-width:0;max-width:40%}
+  .context-usage>summary{max-width:100%;min-width:30px;overflow:hidden}
+  .composer-sync-status{display:grid;place-items:center;flex:0 0 18px;width:18px;height:18px;overflow:hidden;font-size:0;line-height:1}
+  .composer-sync-status[data-state="configSynced"]{display:none}
+  .composer-sync-status[data-state="configSyncing"]{border:2px solid var(--line);border-top-color:var(--warn);border-radius:50%;color:transparent;animation:cweb-sync-spin .8s linear infinite}
+  .composer-sync-status[data-state="configSyncFailed"],.composer-sync-status[data-state="configWriteFailed"]{border:1px solid var(--bad);border-radius:50%;color:var(--bad)}
+  .composer-sync-status[data-state="configSyncFailed"]::after,.composer-sync-status[data-state="configWriteFailed"]::after{content:'!';font-size:12px;font-weight:700}
+  .send-button{flex:0 0 36px;width:36px;height:36px}
+}
+@media(max-width:420px){
+  .composer-left{gap:4px}
+  .attach-button{max-width:26vw}
+  #modelSelect{width:min(108px,32vw);max-width:min(108px,32vw)}
+  #effortSelect{width:min(78px,23vw);max-width:min(78px,23vw)}
+  #autoScrollLabel,#autoScrollState{display:none}
+  #autoScrollToggle{flex:0 0 30px;width:30px;justify-content:center;padding:0}
+  .context-usage{max-width:34%}
+}
+@media(max-height:700px) and (max-width:760px){
+  .empty-state{padding:8px 12px}
+  .empty-logo,.home-eyebrow,.home-footnote{display:none}
+  .empty-state h2{font-size:clamp(20px,5.5vw,23px);margin-bottom:8px}
+  .empty-state p{margin-bottom:12px}
+  .composer-card textarea{max-height:88px}
+}
+@keyframes cweb-sync-spin{to{transform:rotate(360deg)}}

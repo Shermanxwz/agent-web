@@ -42,7 +42,7 @@ function assertNoSymlinkedPath(pathname) {
 export class CodexAppServer extends EventEmitter {
   constructor({
     codexBin = 'codex', cwd, transport = 'stdio', serverUrl = 'ws://127.0.0.1:43999',
-    experimental = false, capabilities = {}, timeoutMs = 600_000,
+    experimental = false, capabilities = {}, timeoutMs = 600_000, initializeTimeoutMs = 30_000,
     maxPending = 64, maxServerRequests = maxPending, maxStdinBufferBytes = 4 * 1024 * 1024,
     maxLineBytes = 32 * 1024 * 1024, env = null, launch = null, stderrPath = '', stderrMaxBytes = 2 * 1024 * 1024,
     closeGraceMs = 4_000,
@@ -55,6 +55,8 @@ export class CodexAppServer extends EventEmitter {
     this.experimental = experimental;
     this.capabilities = capabilities && typeof capabilities === 'object' ? capabilities : {};
     this.timeoutMs = timeoutMs;
+    this.initializeTimeoutMs = Number.isFinite(initializeTimeoutMs) && initializeTimeoutMs > 0
+      ? initializeTimeoutMs : 30_000;
     this.maxPending = maxPending;
     this.maxServerRequests = maxServerRequests;
     this.maxStdinBufferBytes = maxStdinBufferBytes;
@@ -192,7 +194,7 @@ export class CodexAppServer extends EventEmitter {
       const result = await this.#requestRaw('initialize', {
         clientInfo: { name: 'codex_app_server_web', title: 'Codex App Server Web', version: '0.4.0' },
         capabilities: this.#initializeCapabilities(),
-      }, 30_000);
+      }, this.initializeTimeoutMs);
       if (this.child !== child || generation !== this.generation) throw new Error('Codex App Server changed during initialization');
       this.#send({ method: 'initialized', params: {} });
       this.initializeResult = result;
@@ -268,7 +270,7 @@ export class CodexAppServer extends EventEmitter {
       const result = await this.#requestRaw('initialize', {
         clientInfo: { name: 'codex_app_server_web', title: 'Codex App Server Web', version: '0.4.0' },
         capabilities: this.#initializeCapabilities(),
-      }, 30_000);
+      }, this.initializeTimeoutMs);
       if (this.socket !== socket || generation !== this.generation || ended) throw new Error('Codex App Server WebSocket changed during initialization');
       this.#send({ method: 'initialized', params: {} });
       this.initializeResult = result;

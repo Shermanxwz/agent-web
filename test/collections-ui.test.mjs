@@ -76,6 +76,41 @@ function response(body,ok=true,status=ok?200:401) { return {ok,status,json:async
 function settle() { return new Promise(resolve=>setImmediate(resolve)); }
 function allNodes(node) { return [node,...node.children.flatMap(allNodes)]; }
 
+test('root picker switches hosts, browses and creates on the selected host, then saves its explicit location', async () => {
+  const browser=installBrowser(),calls=[];
+  const fetchImpl=async(route,options={})=>{calls.push({route,options});if(route==='/api/collections')return response({root:'/local',location:'local',collections:[],locations:[{id:'local',root:'/local'},{id:'remote',root:'/srv/development'}]});if(options.method==='PATCH')return response({root:'/local/new',location:'local',collections:[]});if(options.method==='POST')return response({path:'/local/new',created:true});const url=new URL(route,'https://example.test');return response({path:url.searchParams.get('path'),parent:'/',writable:true,selectable:true,directories:[{name:'child',path:url.searchParams.get('path')+'/child'}]})};
+  try {
+    const controller=new CollectionsController({root:browser.root,fetchImpl});controller.data={root:'/srv/development',location:'remote',collections:[],locations:[{id:'local',root:'/local'},{id:'remote',root:'/srv/development'}]};controller.openRootDialog();await settle();
+    const nodes=()=>allNodes(controller.dialog.form),host=nodes().find(node=>node.tagName==='SELECT');assert.equal(host.value,'remote');assert.equal(host.children.length,2);
+    host.value='local';host.listeners.get('change')();await settle();assert(calls.at(-1).route.includes('location=local&path=%2Flocal'));
+    const folder=nodes().find(node=>node.getAttribute('aria-label')==='文件夹名称');folder.value='new';nodes().find(node=>node.textContent==='新建并进入').click();await settle();await settle();
+    const created=calls.find(item=>item.options.method==='POST');assert.equal(created.route,'/api/collections/directories?location=local');assert.deepEqual(JSON.parse(created.options.body),{parent:'/local',name:'new'});
+    const input=nodes().find(node=>node.getAttribute('aria-label')==='根目录');assert.equal(input.value,'/local/new');
+    nodes().find(node=>node.textContent==='保存').click();await settle();await settle();
+    assert.deepEqual(JSON.parse(calls.find(item=>item.options.method==='PATCH').options.body),{root:'/local/new',location:'local'});assert.equal(controller.dialog,null);
+  } finally { browser.restore(); }
+});
+
+test('late directory responses from a previous host do not overwrite the selected host', async () => {
+  const browser=installBrowser();let resolveRemote;
+  const fetchImpl=async route=>route.includes('location=remote')?new Promise(resolve=>{resolveRemote=resolve}):response({path:'/local',parent:'/',writable:true,selectable:true,directories:[]});
+  try {
+    const controller=new CollectionsController({root:browser.root,fetchImpl});controller.data={root:'/remote',location:'remote',collections:[],locations:[{id:'local',root:'/local'},{id:'remote',root:'/remote'}]};controller.openRootDialog();
+    const host=allNodes(controller.dialog.form).find(node=>node.tagName==='SELECT');host.value='local';host.listeners.get('change')();await settle();
+    resolveRemote(response({path:'/wrong-remote',parent:'/',writable:true,directories:[]}));await settle();
+    assert.equal(allNodes(controller.dialog.form).find(node=>node.getAttribute('aria-label')==='根目录').value,'/local');
+    controller.closeDialog();
+  } finally { browser.restore(); }
+});
+
+test('partial offline inventory never clears or redirects an unknown current remote collection', async () => {
+  const browser=installBrowser('?collection=remote-current');
+  try {
+    const controller=new CollectionsController({root:browser.root,fetchImpl:async()=>response({root:'/local',collections:[],partial:true,capabilities:{supported:true}})});await controller.load();
+    assert.equal(browser.window.location.assigned,undefined);assert.equal(controller.data.partial,true);
+  } finally { browser.restore(); }
+});
+
 test('collection URL scope preserves unrelated query state', () => {
   const value=buildCollectionScopeUrl('https://example.test/?lang=zh#workspace','col-1','proj-2');
   assert.equal(value,'https://example.test/?lang=zh&collection=col-1&project=proj-2#workspace');

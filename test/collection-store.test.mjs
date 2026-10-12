@@ -185,6 +185,10 @@ test('persists root changes while retaining old collection paths after restart',
   const inventory = await restarted.list();
   assert.equal(inventory.root, nextRoot);
   assert.deepEqual(inventory.collections.map((item) => item.id), [first.id, second.id]);
+  await restarted.setRoot(root);
+  assert.equal((await restarted.get(first.id)).path, first.path);
+  assert.equal((await restarted.get(second.id)).path, second.path);
+  assert.equal((await restarted.list()).root, root, 'a recorded historical root can be selected again');
 });
 
 test('rejects dangerous roots and roots nested with existing collections', async (t) => {

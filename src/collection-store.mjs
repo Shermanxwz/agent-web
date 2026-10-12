@@ -962,6 +962,11 @@ export class CollectionStore {
     }
   }
 
+  async has(id) {
+    await this._ready();
+    return this._enqueue(() => this._collections.some(item => item.id === id));
+  }
+
   async list() {
     await this._ready();
     return this._enqueue(async () => {
@@ -1000,7 +1005,9 @@ export class CollectionStore {
       const absolute = this._validateRootSyntax(root, 'root');
       await this._rejectSymlinkComponents(absolute);
       const identity = await this._validateRoot(absolute, { allowCreate: false, label: 'root' });
-      this._assertNoNestedCollectionRoots(absolute, { allowCurrentRoot: absolute === this._root });
+      // An exact recorded root can be selected again without moving its
+      // collections. Arbitrary ancestors/descendants remain forbidden.
+      this._assertNoNestedCollectionRoots(absolute, { allowCurrentRoot: true });
       this._root = absolute;
       this._rootIdentity = identity;
       this._rootError = null;

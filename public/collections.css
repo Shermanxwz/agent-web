@@ -106,3 +106,22 @@
 .modal.collection-modal .collection-modal-card .collection-memory-textarea{min-height:280px;padding:12px;border-radius:12px;font-size:13px;line-height:1.6}
 .modal.collection-modal .collection-modal-card .modal-actions>*{min-height:44px;border-radius:12px;font-size:13px}
 @media(max-width:760px){.modal.collection-modal .collection-modal-card{padding:16px;border-radius:12px}.modal.collection-modal .collection-modal-card .collection-form-label input,.modal.collection-modal .collection-modal-card .collection-memory-textarea{font-size:13px}}
+
+.modal.collection-modal.collection-root-modal{inset:var(--cweb-viewport-top,0px) 0 auto;height:var(--cweb-viewport-height,100dvh);padding:12px;box-sizing:border-box}
+.modal.collection-modal .collection-root-dialog{max-height:calc(var(--cweb-viewport-height,100dvh) - 28px);overflow:auto;min-width:0;box-sizing:border-box}
+.collection-root-dialog .collection-form-label{margin-top:12px}
+.collection-form-label select{width:100%;min-height:44px;box-sizing:border-box;border:1px solid var(--line);border-radius:12px;padding:8px 12px;background:var(--panel);color:var(--text);font:inherit}
+.collection-location-note{margin:8px 0 0;color:var(--muted);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.collection-directory-toolbar{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+.collection-directory-toolbar>button,.collection-directory-new>button{min-height:44px;padding:8px 12px;border-radius:10px;font-size:13px;white-space:normal}
+.collection-directory-status{margin:10px 0 6px;color:var(--muted);font-size:12px;line-height:1.4;overflow-wrap:anywhere}
+.collection-directory-list{max-height:min(190px,25dvh);overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:10px;padding:4px;min-width:0}
+.collection-directory-item{display:block;width:100%;min-height:44px;padding:9px 10px;border:0;border-radius:6px;background:transparent;color:var(--text);text-align:left;font-size:13px;line-height:1.4;overflow-wrap:anywhere;cursor:pointer}
+.collection-directory-item:hover{background:var(--hover)}
+.collection-directory-new{display:flex;gap:8px;align-items:stretch;min-width:0}
+.collection-directory-new>input{flex:1;min-width:0}
+.collection-directory-new>button{flex:0 0 auto;max-width:45%}
+@media(max-width:760px){
+  .modal.collection-modal .collection-root-dialog .collection-form-label input,.collection-root-dialog .collection-form-label select{font-size:16px}
+  .collection-root-dialog .modal-actions{flex-wrap:wrap}
+}

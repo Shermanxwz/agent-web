@@ -244,9 +244,12 @@ function cacheEnvironment(paths, base) {
     CODEX_HOME: paths.codexHome,
     CODEX_SQLITE_HOME: paths.sqliteHome,
     CODEX_LOG_DIR: paths.logs,
-    TMPDIR: paths.tmp,
-    TMP: paths.tmp,
-    TEMP: paths.tmp,
+    // The collection may live on SSHFS or another remote mount. Codex creates
+    // transient files during startup. Keep them on the private tmpfs rather
+    // than the project FS; CODEX_HOME/tmp needs a separate mount below too.
+    TMPDIR: '/tmp',
+    TMP: '/tmp',
+    TEMP: '/tmp',
     XDG_CONFIG_HOME: paths.configHome,
     XDG_CACHE_HOME: paths.cache,
     XDG_DATA_HOME: paths.dataHome,
@@ -315,6 +318,11 @@ function bwrapArgs({ bwrap, paths, cwd, codexBin, codexArgs, readOnlyFiles, read
     // namespace. The host still writes the real directory; the child sees
     // only a disposable empty mount at the same path.
     '--tmpfs', paths.gateway,
+    // Codex helper executables live under CODEX_HOME/tmp, not TMPDIR. SSHFS
+    // symlink creation and stale-alias cleanup can exhaust initialize's RPC
+    // deadline here. Only this disposable directory is private; sessions,
+    // SQLite, config, and other collection state retain their existing paths.
+    '--tmpfs', paths.codexTmp,
   ];
   if (resolverPath) {
     // /etc/resolv.conf can point into /run/systemd/resolve. Keep /run private,
@@ -403,6 +411,7 @@ export async function createCollectionRuntime({
     projects: path.join(root, 'projects'),
     home: path.join(root, 'home'),
     codexHome: path.join(root, 'home', '.codex'),
+    codexTmp: path.join(root, 'home', '.codex', 'tmp'),
     cache: path.join(root, 'cache'),
     tmp: path.join(root, 'tmp'),
     run: path.join(root, 'run'),
@@ -490,6 +499,10 @@ export async function createCollectionRuntime({
     delete clientOptions[key];
   }
   const client = new CodexAppServer({
+    // Persistent collection state may be on a high-latency remote mount.
+    // Give its bounded cold start time to finish instead of restarting every
+    // 30 seconds while SQLite and the configuration tree are still loading.
+    initializeTimeoutMs: 120_000,
     ...clientOptions,
     codexBin,
     cwd,

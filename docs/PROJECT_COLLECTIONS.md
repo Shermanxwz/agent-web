@@ -2,7 +2,20 @@
 
 Collections are opt-in, gateway-managed development environments. The ordinary workspace continues to use its existing official App Server. A collection is the cleanup unit and the product's top-level development surface; conversations are its only user-facing children. The backend may retain one or more ordinary project records for generated working directories and official project mappings. Collections use the installed Codex binary and host base tools without installing a VM or a separate Linux distribution.
 
+For collections stored on a separate development host, use the [native remote collection backend](REMOTE_COLLECTIONS.md). It runs the same collection lifecycle and official App Server on that host's native filesystem, rather than running SQLite and development workloads through an SSHFS mount. Ordinary conversations stay on their existing host.
+
 ## Product workflow
+
+Collection root settings offer **Local Web server** and, when configured,
+**Remote development host**. Browse folders on the selected host, navigate to
+parents, create a folder, or enter an existing absolute path. Save to choose
+the default host/root for future collections; existing collections are not
+moved. The sidebar identifies each collection's host. “Local” refers to the
+Web server, not the browser device.
+
+集合根目录先选“本机服务器 / 远程开发机”，再浏览目录、新建文件夹或输入已有绝对路径。
+保存只影响以后新建的集合；已有集合不会搬迁，侧栏会标明其所在机器。
+本机指 Web 服务器，不是当前手机或电脑。
 
 1. Create a collection in the sidebar. The create operation atomically creates its first ordinary working directory, using the collection as the display name, and opens the collection's conversation view.
 2. **New conversation** creates or selects the collection-owned working directory directly and opens the resulting official conversation. The product surface stays collection → conversations; backend project records do not become a second user-facing project or memory layer.

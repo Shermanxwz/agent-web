@@ -1,4 +1,5 @@
 import os from 'node:os';
+import fs from 'node:fs';
 import path from 'node:path';
 
 function bool(name, fallback) {
@@ -50,13 +51,18 @@ export const config = Object.freeze({
   // wins after the first explicit PATCH.
   conversationRoot: path.resolve(process.env.CWEB_CONVERSATION_ROOT || path.join(home, 'CodexConversations')),
   collectionMaxActive: integer('CWEB_COLLECTION_MAX_ACTIVE', 3, 1, 32),
+  collectionRemoteUrl: process.env.CWEB_COLLECTION_REMOTE_URL || '',
+  collectionRemoteTokenFile: process.env.CWEB_COLLECTION_REMOTE_TOKEN_FILE || '',
+  collectionRemoteMount: process.env.CWEB_COLLECTION_REMOTE_MOUNT || '',
+  collectionRemoteRoot: process.env.CWEB_COLLECTION_REMOTE_ROOT || '',
+  collectionLocalStateDir: path.resolve(process.env.CWEB_COLLECTION_LOCAL_STATE_DIR || (process.env.CWEB_COLLECTION_REMOTE_URL ? path.join(process.env.CWEB_STATE_DIR || path.join(stateHome, 'codex-app-server-web'), 'local-collections') : process.env.CWEB_STATE_DIR || path.join(stateHome, 'codex-app-server-web'))),
   requireAuth: bool('CWEB_REQUIRE_AUTH', true),
   // Negotiate experimental pagination when the installed runtime exports it.
   // The browser checks the actual schema and falls back to stable reads if
   // optional history methods are absent or rejected by the runtime.
   experimental: bool('CWEB_EXPERIMENTAL', true),
   publicOrigin: process.env.CWEB_PUBLIC_ORIGIN || '',
-  token: process.env.CWEB_TOKEN || '',
+  token: process.env.CWEB_TOKEN || (process.env.CWEB_TOKEN_FILE ? fs.readFileSync(process.env.CWEB_TOKEN_FILE, 'utf8').trim() : ''),
   accessProfile: choice('CWEB_ACCESS_PROFILE', 'full', ['read', 'coding', 'admin', 'full']),
   // Opt-in bridge to the official Codex Full access combination. The Web
   // control file can change this after startup without touching Codex config.
