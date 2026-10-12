@@ -7,6 +7,7 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
+import http from 'node:http';
 import { attachmentStagingDirectory } from '../src/attachment-maintenance.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
@@ -299,6 +300,17 @@ test('declared and chunked oversized attachments return 413 and leave no staging
   assert.equal(streamed.status,413,logs);assert.equal((await streamed.json()).error,'ATTACHMENT_TOO_LARGE');
   const staging=attachmentStagingDirectory(state);assert.deepEqual(fs.readdirSync(staging),[]);
   assert.equal(fs.existsSync(path.join(workspace,'.cweb-uploads')),false);
+  const pending=[];
+  for(let i=0;i<2;i++){
+    const request=http.request(url+'/api/attachments',{method:'POST',headers:{...headers,'content-length':'1024','X-CWEB-File':`file-held123${i}`}});
+    request.on('error',()=>{});request.write(Buffer.alloc(1));pending.push(request);t.after(()=>request.destroy());
+  }
+  for(let i=0;i<100&&fs.readdirSync(staging).length!==2;i++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.equal(fs.readdirSync(staging).length,2,logs);
+  const busy=await fetch(url+'/api/attachments',{method:'POST',headers,body:Buffer.alloc(1)});assert.equal(busy.status,503);assert.equal((await busy.json()).error,'CODEX_CLIENT_BUSY');
+  for(const request of pending)request.destroy();
+  for(let i=0;i<100&&fs.readdirSync(staging).length!==0;i++)await new Promise(resolve=>setTimeout(resolve,10));
+  assert.deepEqual(fs.readdirSync(staging),[]);
   const accepted=await fetch(url+'/api/attachments',{method:'POST',headers,body:Buffer.alloc(1024)});assert.equal(accepted.status,200,logs);assert.equal((await accepted.json()).attachment.bytes,1024);
   child.kill('SIGTERM');await new Promise(resolve=>child.once('exit',resolve));
 });
