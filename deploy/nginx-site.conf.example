@@ -1,0 +1,42 @@
+# Replace the example host and certificate paths, and set CWEB_PUBLIC_ORIGIN
+# to the exact HTTPS origin. Keep the gateway bound to 127.0.0.1:4173.
+server {
+    listen 80;
+    server_name codex.example.com;
+    return 301 https://$host$request_uri;
+}
+
+server {
+    listen 443 ssl;
+    server_name codex.example.com;
+    ssl_certificate /etc/letsencrypt/live/codex.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/codex.example.com/privkey.pem;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Real-IP $remote_addr;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Host $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Connection "";
+    proxy_buffering off;
+    proxy_request_buffering off;
+    proxy_read_timeout 1h;
+    proxy_send_timeout 1h;
+
+    # Raw attachments and JSON image previews have separate bounded budgets.
+    # Authentication and Origin checks remain enforced by the gateway.
+    location = /api/attachments {
+        client_max_body_size 50m;
+        proxy_pass http://127.0.0.1:4173;
+    }
+
+    location = /api/rpc {
+        client_max_body_size 16m;
+        proxy_pass http://127.0.0.1:4173;
+    }
+
+    location / {
+        proxy_pass http://127.0.0.1:4173;
+    }
+}

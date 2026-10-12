@@ -19,11 +19,13 @@ import {
   pruneTrackedAttachmentArtifacts,
   rememberAttachmentWorkspace,
 } from './attachment-maintenance.mjs';
-import { CodexAppServer, CodexRpcError } from './codex-client.mjs';
+import { CodexAppServer, CodexClientBusyError, CodexRpcError } from './codex-client.mjs';
 import { DynamicToolHost } from './dynamic-tool-host.mjs';
 import { OfficialSchemaRegistry } from './schema-registry.mjs';
 import { pruneStateArtifacts } from './state-maintenance.mjs';
 import { ConversationStore } from './conversation-store.mjs';
+import { assertDeclaredAttachmentSize, boundedAttachmentBody } from './attachment-upload.mjs';
+import { writeAttachmentViaStdio } from './attachment-file-client.mjs';
 import {
   SessionStore, SlidingRateLimit, canonicalExactOrigin, isLoopbackHost, json, parseCookies,
   readJson, safeEqualText, sameOrigin, secureHeaders,
@@ -928,8 +930,20 @@ function encodedAttachmentHeader(req, name, { required = true, maxLength = 16 * 
   }
 }
 
+const MAX_CONCURRENT_ATTACHMENT_UPLOADS = 2;
+let activeAttachmentUploads = 0;
 async function uploadAttachment(req, res) {
   if (!requireOrigin(req, res)) return;
+  if (activeAttachmentUploads >= MAX_CONCURRENT_ATTACHMENT_UPLOADS) {
+    throw new CodexClientBusyError('File upload capacity reached; retry after the current uploads finish');
+  }
+  activeAttachmentUploads += 1;
+  try { return await receiveAttachment(req, res); }
+  finally { activeAttachmentUploads -= 1; }
+}
+
+async function receiveAttachment(req, res) {
+  assertDeclaredAttachmentSize(req.headers['content-length'], config.maxAttachmentBytes);
   const requiredMethods = ['fs/createDirectory', 'fs/writeFile'];
   const missing = requiredMethods.filter((method) => !registry.getRequest(method));
   if (missing.length) return json(res, 501, {
@@ -975,13 +989,21 @@ async function uploadAttachment(req, res) {
   try {
     // Stream the browser body to a gateway-owned temporary file. The official
     // fs/writeFile contract accepts base64, so only the final protocol call
-    // needs the complete byte sequence in memory; the HTTP route has no
-    // application-level file-size cap.
-    await pipeline(req, fs.createWriteStream(stagingPath, { flags: 'wx', mode: 0o600 }));
+    // needs the complete byte sequence in memory. Bound both declared and
+    // chunked bodies before allocating that base64 sequence.
+    await pipeline(boundedAttachmentBody(req, config.maxAttachmentBytes),
+      fs.createWriteStream(stagingPath, { flags: 'wx', mode: 0o600 }));
     const stat = fs.statSync(stagingPath);
     const dataBase64 = fs.readFileSync(stagingPath, 'base64');
     await requestOfficial('fs/createDirectory', { path: path.dirname(filePath), recursive: true }, disconnect.signal);
-    await requestOfficial('fs/writeFile', { path: filePath, dataBase64 }, disconnect.signal);
+    const params = { path: filePath, dataBase64 };
+    if (!collectionContext.getStore()?.collection && hostConfig.codexTransport === 'websocket') {
+      await writeAttachmentViaStdio(config, params, disconnect.signal);
+    } else {
+      // Collection runtimes already use stdio inside their own isolated
+      // launcher. Never replace those clients with an unisolated helper.
+      await requestOfficial('fs/writeFile', params, disconnect.signal);
+    }
     return json(res, 200, {
       attachment: {
         path: filePath,
@@ -1150,7 +1172,8 @@ async function api(req, res, url) {
           supported: Boolean(registry.getRequest('fs/createDirectory') && registry.getRequest('fs/writeFile')),
           retentionDays: collectionContext.getStore()?.collection ? null : ATTACHMENT_RETENTION_DAYS,
           directory: ATTACHMENT_DIRECTORY,
-          sizeLimit: null,
+          sizeLimit: config.maxAttachmentBytes,
+          maxConcurrent: MAX_CONCURRENT_ATTACHMENT_UPLOADS,
           officialMethods: ['fs/createDirectory', 'fs/writeFile'],
         },
       },
@@ -1730,12 +1753,16 @@ const server = http.createServer(async (req, res) => {
     const publicMessage = rpcError?.message || String(error.message || '').replace(/\s+/g, ' ').slice(0, 1200);
     const requestContext = error.requestMethod ? ` method=${error.requestMethod}` : '';
     console.error(`[request]${requestContext} ${error.code || (rpcError ? 'CODEX_RPC_ERROR' : 'INTERNAL_ERROR')}: ${publicMessage}`);
-    json(res, errorStatus(error), { error: error.code || (rpcError ? 'CODEX_RPC_ERROR' : 'INTERNAL_ERROR'), message: publicMessage, ...(rpcError ? { rpc: rpcError } : {}) });
+    const status = errorStatus(error);
+    json(res, status, { error: error.code || (rpcError ? 'CODEX_RPC_ERROR' : 'INTERNAL_ERROR'), message: publicMessage, ...(rpcError ? { rpc: rpcError } : {}) },
+      status === 413 ? { Connection: 'close' } : {});
   }
 });
 
 server.headersTimeout = 10_000;
-server.requestTimeout = 30_000;
+// A bounded 50 MiB upload over a slower connection may legitimately take
+// longer than 30 seconds; header and keepalive deadlines stay short.
+server.requestTimeout = 5 * 60_000;
 server.keepAliveTimeout = 5_000;
 server.maxHeadersCount = 64;
 server.maxRequestsPerSocket = 1_000;

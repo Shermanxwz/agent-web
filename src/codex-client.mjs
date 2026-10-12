@@ -43,7 +43,7 @@ export class CodexAppServer extends EventEmitter {
   constructor({
     codexBin = 'codex', cwd, transport = 'stdio', serverUrl = 'ws://127.0.0.1:43999',
     experimental = false, capabilities = {}, timeoutMs = 600_000, initializeTimeoutMs = 30_000,
-    maxPending = 64, maxServerRequests = maxPending, maxStdinBufferBytes = 4 * 1024 * 1024,
+    maxPending = 64, maxServerRequests = maxPending, maxStdinBufferBytes = 96 * 1024 * 1024,
     maxLineBytes = 32 * 1024 * 1024, env = null, launch = null, stderrPath = '', stderrMaxBytes = 2 * 1024 * 1024,
     closeGraceMs = 4_000,
   }) {

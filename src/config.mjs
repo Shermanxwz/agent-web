@@ -32,6 +32,14 @@ function allowedList(name, allowed) {
 const home = os.homedir();
 const stateHome = process.env.XDG_STATE_HOME || path.join(home, '.local', 'state');
 const configHome = process.env.XDG_CONFIG_HOME || path.join(home, '.config');
+// 50 MiB of file data needs about 67 MiB on the base64-only filesystem RPC.
+// Reserve room for protocol/path metadata, and keep explicitly smaller
+// transport budgets honest by reducing the advertised file limit with them.
+const maxStdinBufferBytes = integer('CWEB_MAX_STDIN_BUFFER', 96 * 1024 * 1024, 64 * 1024, 128 * 1024 * 1024);
+const maxAttachmentBytes = Math.min(
+  integer('CWEB_ATTACHMENT_MAX_BYTES', 50 * 1024 * 1024, 1024, 64 * 1024 * 1024),
+  Math.max(0, Math.floor((maxStdinBufferBytes - 64 * 1024) / 4) * 3),
+);
 
 export const config = Object.freeze({
   host: process.env.CWEB_HOST || '127.0.0.1',
@@ -75,9 +83,12 @@ export const config = Object.freeze({
   mcpAppPermissions: allowedList('CWEB_MCP_APP_PERMISSIONS', ['camera', 'microphone', 'geolocation', 'clipboardWrite']),
   dynamicToolsFile: process.env.CWEB_DYNAMIC_TOOLS_FILE ? path.resolve(process.env.CWEB_DYNAMIC_TOOLS_FILE) : '',
   rpcTimeoutMs: integer('CWEB_RPC_TIMEOUT_MS', 600_000, 1_000, 3_600_000),
-  bodyLimit: integer('CWEB_BODY_LIMIT', 2 * 1024 * 1024, 16 * 1024, 32 * 1024 * 1024),
+  // Up to ten native image previews can share one Turn request. Raw files
+  // have their own streamed endpoint and never count against this JSON limit.
+  bodyLimit: integer('CWEB_BODY_LIMIT', 16 * 1024 * 1024, 16 * 1024, 32 * 1024 * 1024),
+  maxAttachmentBytes,
   maxPendingRpc: integer('CWEB_MAX_PENDING_RPC', 64, 1, 512),
-  maxStdinBufferBytes: integer('CWEB_MAX_STDIN_BUFFER', 4 * 1024 * 1024, 64 * 1024, 64 * 1024 * 1024),
+  maxStdinBufferBytes,
   // A loaded official thread can legitimately arrive as one large JSONL response.
   // Keep the hard upper bound, but make the default large enough for real history.
   maxJsonlLineBytes: integer('CWEB_MAX_JSONL_LINE', 128 * 1024 * 1024, 1024 * 1024, 128 * 1024 * 1024),

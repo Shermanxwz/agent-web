@@ -94,7 +94,7 @@ Host 页面
 
 网关不把聊天历史、模型输出或运行日志复制到项目目录；持久会话数据仍由官方 Codex Runtime 管理。项目维护官方 schema 缓存和明确隔离的 `.cweb-uploads` 附件目录；启动时及每小时会自动清理超过 7 天的网关附件，以及自己生成且已过期的 schema 交换 `.tmp/.bak` 临时物。`scripts/prune-state.mjs` 可手动执行同一清理。它不会自动删除 `~/.codex` 中的官方会话历史，避免误删用户数据。
 
-输入框现在也支持选择任意浏览器文件和粘贴剪贴板文件。Turn 开始前，网关通过官方 App Server v2 的 `fs/createDirectory` 与 `fs/writeFile` 将附件写入当前工作区的 `.cweb-uploads/<批次>/`，再把绝对路径作为官方文本输入交给 Codex；图片同时保留官方原生 `image` 输入。网关创建的附件按单文件修改时间保留 7 天后自动清理，不增加应用层文件大小上限，也不会选择清理工作区中的其他文件。
+输入框支持选择浏览器文件和粘贴剪贴板文件，默认每个文件最多 50 MiB。Turn 开始前，网关通过官方 App Server v2 的 `fs/createDirectory` 与 `fs/writeFile` 将附件写入当前工作区的 `.cweb-uploads/<批次>/`，再把绝对路径作为官方文本输入交给 Codex；图片同时保留官方原生 `image` 输入。默认 96 MiB 传输缓冲覆盖 Base64 膨胀，独立的 16 MiB JSON 上限覆盖多张压缩预览图；代理层也应分别放行附件和 JSON 接口，见[上传限制说明](docs/UPLOADS.md)和 [Nginx 示例](deploy/nginx-site.conf.example)。网关创建的附件按单文件修改时间保留 7 天后自动清理，不会选择清理工作区中的其他文件。
 
 ## 环境要求
 

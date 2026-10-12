@@ -6,6 +6,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { Readable } from 'node:stream';
+import { attachmentStagingDirectory } from '../src/attachment-maintenance.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 function getFreePort(){return new Promise((resolve,reject)=>{const s=net.createServer();s.once('error',reject);s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p));});});}
@@ -270,10 +272,34 @@ test('authenticated attachments are written through the official filesystem meth
   const child=spawn(process.execPath,['src/server.mjs'],{cwd:root,env:{...process.env,CWEB_CODEX_BIN:codex,CWEB_STATE_DIR:path.join(dir,'state'),CWEB_COLLECTION_ROOT:path.join(dir,'collections'),CWEB_WORKSPACE:workspace,CWEB_HOST:'127.0.0.1',CWEB_PORT:String(port),CWEB_REQUIRE_AUTH:'1',CWEB_TOKEN:token,CWEB_MCP_APPS:'0'},stdio:['ignore','pipe','pipe']});
   child.stdout.on('data',x=>logs+=x);child.stderr.on('data',x=>logs+=x);t.after(()=>{if(child.exitCode===null)child.kill('SIGTERM')});await waitReady(url,child);
   const origin=url,login=await fetch(url+'/api/login',{method:'POST',headers:{'content-type':'application/json',origin},body:JSON.stringify({token})});assert.equal(login.status,200,logs);const cookie=login.headers.get('set-cookie').split(';',1)[0];
-  const meta=await (await fetch(url+'/api/meta',{headers:{cookie}})).json();assert.equal(meta.capabilities.fileUploads.supported,true);assert.equal(meta.capabilities.fileUploads.retentionDays,7);assert.equal(meta.capabilities.fileUploads.sizeLimit,null);
+  const meta=await (await fetch(url+'/api/meta',{headers:{cookie}})).json();assert.equal(meta.capabilities.fileUploads.supported,true);assert.equal(meta.capabilities.fileUploads.retentionDays,7);assert.equal(meta.capabilities.fileUploads.sizeLimit,50*1024*1024);
   const payload=Buffer.from('official filesystem upload ✓');
   const response=await fetch(url+'/api/attachments',{method:'POST',headers:{origin,cookie,'content-type':'text/plain','X-CWEB-Workspace':encodeURIComponent(workspace),'X-CWEB-Batch':encodeURIComponent('upload-batch123'),'X-CWEB-File':encodeURIComponent('file-file1234'),'X-CWEB-Filename':encodeURIComponent('../note.txt')},body:payload});
   assert.equal(response.status,200,logs);const body=await response.json();assert.equal(body.attachment.retentionDays,7);assert.equal(body.attachment.bytes,payload.length);assert.match(body.attachment.path,new RegExp(`^${workspace.replace(/[.*+?^${}()|[\]\\]/g,'\\$&')}/\\.cweb-uploads/upload-batch123/`));assert.equal(fs.readFileSync(body.attachment.path,'utf8'),'official filesystem upload ✓');
+  const large=Buffer.alloc(5*1024*1024,97);
+  const uploaded=await fetch(url+'/api/attachments',{method:'POST',headers:{origin,cookie,'content-type':'application/octet-stream','X-CWEB-Workspace':encodeURIComponent(workspace),'X-CWEB-Batch':'upload-large123','X-CWEB-File':'file-large123','X-CWEB-Filename':'large.bin'},body:large});
+  assert.equal(uploaded.status,200,logs);const result=await uploaded.json();assert.equal(result.attachment.bytes,large.length);assert.deepEqual(fs.readFileSync(result.attachment.path),large);
+  child.kill('SIGTERM');await new Promise(resolve=>child.once('exit',resolve));
+});
+
+test('declared and chunked oversized attachments return 413 and leave no staging files', async(t)=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cweb-http-upload-limits-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const workspace=path.join(dir,'workspace');fs.mkdirSync(workspace,{recursive:true});
+  const codex=fakeFileCodex(dir),port=await getFreePort(),url=`http://127.0.0.1:${port}`,token='attachment-limits-test-token';let logs='';
+  const state=path.join(dir,'state');
+  const child=spawn(process.execPath,['src/server.mjs'],{cwd:root,env:{...process.env,CWEB_CODEX_BIN:codex,CWEB_STATE_DIR:state,CWEB_COLLECTION_ROOT:path.join(dir,'collections'),CWEB_WORKSPACE:workspace,CWEB_HOST:'127.0.0.1',CWEB_PORT:String(port),CWEB_REQUIRE_AUTH:'1',CWEB_TOKEN:token,CWEB_MCP_APPS:'0',CWEB_ATTACHMENT_MAX_BYTES:'1024'},stdio:['ignore','pipe','pipe']});
+  child.stdout.on('data',x=>logs+=x);child.stderr.on('data',x=>logs+=x);t.after(()=>{if(child.exitCode===null)child.kill('SIGTERM')});await waitReady(url,child);
+  const login=await fetch(url+'/api/login',{method:'POST',headers:{'content-type':'application/json',origin:url},body:JSON.stringify({token})});
+  assert.equal(login.status,200,logs);const cookie=login.headers.get('set-cookie').split(';',1)[0];
+  const headers={origin:url,cookie,'content-type':'application/octet-stream','X-CWEB-Workspace':encodeURIComponent(workspace),'X-CWEB-Batch':'upload-limit123','X-CWEB-File':'file-limit123','X-CWEB-Filename':'limit.bin'};
+  const anonymous=await fetch(url+'/api/attachments',{method:'POST',headers:{...headers,cookie:''},body:Buffer.alloc(1025)});assert.equal(anonymous.status,401);
+  const foreign=await fetch(url+'/api/attachments',{method:'POST',headers:{...headers,origin:'https://foreign.invalid'},body:Buffer.alloc(1025)});assert.equal(foreign.status,403);
+  const declared=await fetch(url+'/api/attachments',{method:'POST',headers,body:Buffer.alloc(1025)});assert.equal(declared.status,413);assert.equal((await declared.json()).error,'ATTACHMENT_TOO_LARGE');
+  const streamed=await fetch(url+'/api/attachments',{method:'POST',headers,duplex:'half',body:Readable.from([Buffer.alloc(512),Buffer.alloc(513)])});
+  assert.equal(streamed.status,413,logs);assert.equal((await streamed.json()).error,'ATTACHMENT_TOO_LARGE');
+  const staging=attachmentStagingDirectory(state);assert.deepEqual(fs.readdirSync(staging),[]);
+  assert.equal(fs.existsSync(path.join(workspace,'.cweb-uploads')),false);
+  const accepted=await fetch(url+'/api/attachments',{method:'POST',headers,body:Buffer.alloc(1024)});assert.equal(accepted.status,200,logs);assert.equal((await accepted.json()).attachment.bytes,1024);
   child.kill('SIGTERM');await new Promise(resolve=>child.once('exit',resolve));
 });
 

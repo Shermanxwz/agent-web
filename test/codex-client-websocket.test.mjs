@@ -31,6 +31,8 @@ async function fakeWebSocketAppServer() {
         // The official server accepts this notification after initialize.
       } else if (message.method === 'thread/list') {
         send({ id: message.id, result: { data: [{ id: 'thread-ws', preview: 'persistent' }] } });
+      } else if (message.method === 'fs/writeFile') {
+        send({ id: message.id, result: { bytes: Buffer.byteLength(message.params.dataBase64, 'base64') } });
       } else if (message.method === 'test/requestServer') {
         send({ id: message.id, result: { ok: true } });
         send({ id: 99, method: 'item/commandExecution/requestApproval', params: { threadId: 'thread-ws' } });
@@ -100,4 +102,25 @@ test('CodexAppServer supports the persistent official WebSocket transport', { sk
   assert.equal(request.method, 'item/commandExecution/requestApproval');
   client.respond(request.id, { decision: 'accept' });
   client.close();
+});
+
+test('default WebSocket buffer accepts a 5 MiB file after base64 expansion', { skip: typeof globalThis.WebSocket !== 'function' }, async (t) => {
+  const fixture = await fakeWebSocketAppServer();
+  t.after(() => fixture.close());
+  const client = new CodexAppServer({ transport: 'websocket', serverUrl: fixture.url, timeoutMs: 15_000 });
+  t.after(() => client.close());
+  const bytes = 5 * 1024 * 1024;
+  const result = await client.request('fs/writeFile', { path: '/tmp/upload-fixture.png', dataBase64: Buffer.alloc(bytes, 97).toString('base64') });
+  assert.equal(result.bytes, bytes);
+});
+
+test('custom WebSocket backpressure limits still reject oversized writes without losing the connection', { skip: typeof globalThis.WebSocket !== 'function' }, async (t) => {
+  const fixture = await fakeWebSocketAppServer();
+  t.after(() => fixture.close());
+  const client = new CodexAppServer({ transport: 'websocket', serverUrl: fixture.url, timeoutMs: 2_000, maxStdinBufferBytes: 64 * 1024 });
+  t.after(() => client.close());
+  await assert.rejects(client.request('fs/writeFile', { path: '/tmp/upload-fixture.png', dataBase64: Buffer.alloc(128 * 1024).toString('base64') }),
+    (error) => error.code === 'CODEX_CLIENT_BUSY' && error.status === 503);
+  assert.equal(client.pending.size, 0);
+  assert.equal((await client.request('thread/list', {})).data[0].id, 'thread-ws');
 });

@@ -16,6 +16,7 @@
     "smoke:gateway": "node scripts/gateway-smoke.mjs",
     "smoke:plan-mode": "node scripts/plan-mode-smoke.mjs",
     "smoke:runtime": "node scripts/runtime-smoke.mjs",
+    "smoke:uploads": "node scripts/upload-smoke.mjs",
     "smoke:collections": "node scripts/collections-smoke.mjs",
     "smoke:conversations": "node scripts/conversations-smoke.mjs",
     "seal": "node scripts/seal.mjs",
