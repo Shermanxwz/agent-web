@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import http from 'node:http';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { config as hostConfig } from './config.mjs';
 import { CollectionHost, collectionContext, runtimeState, scopedConfig, scopeError } from './collection-host.mjs';
@@ -24,7 +23,7 @@ import { DynamicToolHost } from './dynamic-tool-host.mjs';
 import { OfficialSchemaRegistry } from './schema-registry.mjs';
 import { pruneStateArtifacts } from './state-maintenance.mjs';
 import { ConversationStore } from './conversation-store.mjs';
-import { assertDeclaredAttachmentSize, boundedAttachmentBody } from './attachment-upload.mjs';
+import { assertDeclaredAttachmentSize, pipeAttachmentBody } from './attachment-upload.mjs';
 import { writeAttachmentViaStdio } from './attachment-file-client.mjs';
 import {
   SessionStore, SlidingRateLimit, canonicalExactOrigin, isLoopbackHost, json, parseCookies,
@@ -991,8 +990,8 @@ async function receiveAttachment(req, res) {
     // fs/writeFile contract accepts base64, so only the final protocol call
     // needs the complete byte sequence in memory. Bound both declared and
     // chunked bodies before allocating that base64 sequence.
-    await pipeline(boundedAttachmentBody(req, config.maxAttachmentBytes),
-      fs.createWriteStream(stagingPath, { flags: 'wx', mode: 0o600 }));
+    await pipeAttachmentBody(req,
+      fs.createWriteStream(stagingPath, { flags: 'wx', mode: 0o600 }), config.maxAttachmentBytes);
     const stat = fs.statSync(stagingPath);
     const dataBase64 = fs.readFileSync(stagingPath, 'base64');
     await requestOfficial('fs/createDirectory', { path: path.dirname(filePath), recursive: true }, disconnect.signal);

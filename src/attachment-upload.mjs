@@ -1,3 +1,5 @@
+import { pipeline } from 'node:stream/promises';
+
 function tooLarge(maxBytes) {
   const error = new Error(`Attachment exceeds the ${maxBytes} byte upload limit`);
   error.status = 413;
@@ -18,5 +20,19 @@ export async function* boundedAttachmentBody(request, maxBytes) {
     bytes += chunk.length;
     if (bytes > maxBytes) throw tooLarge(maxBytes);
     yield chunk;
+  }
+}
+// Pipeline can reject while a filesystem destination is still opening. Wait
+// for its actual close before the caller unlinks its staging path, otherwise a
+// late open can recreate the file after cleanup and the error response.
+export async function pipeAttachmentBody(request, destination, maxBytes) {
+  const closed = destination.closed
+    ? Promise.resolve()
+    : new Promise(resolve => destination.once('close', resolve));
+  try {
+    await pipeline(boundedAttachmentBody(request, maxBytes), destination);
+  } finally {
+    destination.destroy();
+    await closed;
   }
 }
