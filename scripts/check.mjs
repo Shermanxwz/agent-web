@@ -32,7 +32,7 @@ for(const file of files){const rel=path.relative(root,file),text=fs.readFileSync
 const required=[
  'src/collection-store.mjs','src/collection-runtime.mjs','src/collection-host.mjs','public/collections.js','public/collections.css','docs/PROJECT_COLLECTIONS.md','scripts/collections-smoke.mjs',
  'src/schema-registry.mjs','src/codex-client.mjs','src/server.mjs','src/attachment-maintenance.mjs','src/dynamic-tool-host.mjs','scripts/official-interface-audit.mjs','scripts/runtime-smoke.mjs','scripts/gateway-smoke.mjs','scripts/proxy-env.mjs',
- 'public/index.html','public/app.js','public/worker-integration.js','public/plan-mode-state.js','public/history-compat.js','public/official-events.js','public/protocol-support.js','public/mcp-app-core.js','public/mcp-app-host.js','public/mcp-sandbox-proxy.js','public/mcp-app.css',
+ 'public/index.html','public/app.js','public/native-agents.js','public/plan-mode-state.js','public/history-compat.js','public/official-events.js','public/protocol-support.js','public/mcp-app-core.js','public/mcp-app-host.js','public/mcp-sandbox-proxy.js','public/mcp-app.css',
  'README.md','README.zh-CN.md','SECURITY.md','ARCHITECTURE.md','docs/PRODUCTION_SEAL.md','docs/ARCHIVE_CONTRACT.md','docs/PROTOCOL_PARITY.md','docs/UPSTREAM_VALIDATION.md','docs/HOSTS.md','scripts/plan-mode-smoke.mjs',
  'deploy/codex-app-server-web.service','deploy/codex-official-app-server.service','scripts/source-manifest.mjs','SOURCE_MANIFEST.sha256'
 ];

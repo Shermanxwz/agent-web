@@ -2,38 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
-import { buildOfficialWorkerMainTurnParams } from '../public/worker-integration.js';
 
 const app = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
 const host = fs.readFileSync(new URL('../public/mcp-app-host.js', import.meta.url), 'utf8');
 const slice = (source, start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
 function deferred() { let resolve, reject; const promise = new Promise((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; }
-
-test('native selections are re-read per conversation and passed as explicit spawn settings without global writes', async () => {
-  const globalConfig = { agents: { default_subagent_model: 'user-default' } };
-  const selections = { A: { officialWorkerModelId: 'worker-a', officialWorkerReasoningEffort: 'low' }, B: { officialWorkerModelId: 'worker-b', officialWorkerReasoningEffort: 'high' } };
-  const c = vm.createContext({ state: { workerModelByThread: {}, workerReasoningByThread: {}, codexConfig: globalConfig },
-    workerModeEnabledForThread: () => true, hasRequestField: () => true, effortValue: x => x || '', tr: x => x,
-    readWorkerConfiguration: async id => selections[id], officialWorkerModels: () => [{ id: 'worker-a' }, { id: 'worker-b' }],
-    modelId: x => x.id, officialWorkerEfforts: () => ['low', 'high'], writeWorkerModelStore() {}, writeWorkerReasoningStore() {},
-    rpc() { throw new Error('No global configuration RPC allowed'); },
-  });
-  vm.runInContext(slice(app, 'function validateOfficialWorkerSettings(', 'function renderEfforts('), c);
-  for (const id of ['A', 'B', 'A']) {
-    await c.prepareOfficialWorkerTurn(id);
-    const request = buildOfficialWorkerMainTurnParams({ threadId: id, model: 'main-model', effort: 'medium' }, { enabled: true, workerModel: c.state.workerModelByThread[id], workerEffort: c.state.workerReasoningByThread[id], planMode: true });
-    assert.equal(request.model, 'main-model'); assert.equal(request.effort, 'medium');
-    assert.equal(request.collaborationMode.mode, 'plan');
-    assert.equal(request.collaborationMode.settings.reasoning_effort, 'medium');
-    assert.ok(request.collaborationMode.settings.developer_instructions.includes(JSON.stringify({ model: selections[id].officialWorkerModelId, reasoning_effort: selections[id].officialWorkerReasoningEffort })));
-    assert.equal(globalConfig.agents.default_subagent_model, 'user-default');
-  }
-  selections.A.officialWorkerReasoningEffort = 'high'; await c.prepareOfficialWorkerTurn('A');
-  assert.equal(c.state.workerReasoningByThread.A, 'high', 'panel saves apply to the next turn without reactivating mode');
-  selections.A.officialWorkerModelId = 'removed-upstream'; await assert.rejects(() => c.prepareOfficialWorkerTurn('A'));
-  c.hasRequestField = () => false; await assert.rejects(() => c.prepareOfficialWorkerTurn('B'));
-  assert.doesNotMatch(slice(app, 'function validateOfficialWorkerSettings(', 'function renderEfforts('), /config\/batchWrite|config\/value\/write/);
-});
 
 function panelHarness() {
   let view = { threadId: 'A', navigationGeneration: 1, homeView: false }, resolveInventory = null, resolveRpc = null, resolveMount = null;
@@ -46,12 +19,12 @@ function panelHarness() {
   };
   const c = vm.createContext({ document, readNavigationContext: () => view, standaloneApps: new Map(), items: new Map(), cssEscape: x => x,
     inventory: () => resolveInventory ? resolveInventory.promise : {},
-    toolFromInventory: () => ({ title: 'Worker', _meta: { ui: { resourceUri: 'ui://worker' } } }), toolVisibleToApp: () => true,
+    toolFromInventory: () => ({ title: 'Fixture panel', _meta: { ui: { resourceUri: 'ui://fixture/panel' } } }), toolVisibleToApp: () => true,
     rpc: () => { calls++; return resolveRpc ? resolveRpc.promise : {}; },
     mount: () => { mounts++; return resolveMount ? resolveMount.promise : undefined; }, teardown() {}, showError() {},
   });
   vm.runInContext(slice(host, 'export async function openStandaloneMcpApp(', 'window.cwebOpenMcpApp =').replace('export ', ''), c);
-  return { c, timeline, open: () => c.openStandaloneMcpApp({ threadId: 'A', server: 'fixture', tool: 'worker_panel' }), calls: () => calls, mounts: () => mounts,
+  return { c, timeline, open: () => c.openStandaloneMcpApp({ threadId: 'A', server: 'fixture', tool: 'panel' }), calls: () => calls, mounts: () => mounts,
     gate(stage) { const gate = deferred(); if (stage === 'inventory') resolveInventory = gate; if (stage === 'rpc') resolveRpc = gate; if (stage === 'mount') resolveMount = gate; return gate; },
     navigate(threadId) { view = { ...view, threadId, navigationGeneration: view.navigationGeneration + 1 }; timeline.children = []; },
   };
@@ -84,7 +57,7 @@ test('stale panel cannot initiate a write after an inventory wait', async () => 
   const c = vm.createContext({ recordThreadId: () => true, inventory: () => gate.promise, toolFromInventory: () => ({}), toolVisibleToApp: () => true,
     rpc: () => { writes++; }, window: { dispatchEvent() {} }, CustomEvent: class {} });
   vm.runInContext(slice(host, 'async function callServerTool(', 'function recordThreadId('), c);
-  const write = c.callServerTool({ threadId: 'A', item: { server: 'fixture' }, isCurrent: () => current }, { name: 'worker_config_set' });
+  const write = c.callServerTool({ threadId: 'A', item: { server: 'fixture' }, isCurrent: () => current }, { name: 'config_set' });
   current = false; gate.resolve({}); await assert.rejects(write, /previous conversation/); assert.equal(writes, 0);
 });
 

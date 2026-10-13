@@ -7,4 +7,3 @@
 .mcp-standalone-head strong{font-weight:550;overflow-wrap:anywhere}
 .mcp-standalone-close{width:32px;height:32px;flex:none;font-size:20px;border-radius:8px;background:transparent}
 .mcp-standalone-card .mcp-app-slot{margin:0;border:0;border-radius:0;background:var(--panel);max-height:clamp(260px,calc(100dvh - 340px),720px)}
-.mcp-standalone-card[data-mcp-tool="worker_panel"] .mcp-app-slot{height:clamp(260px,calc(100dvh - 340px),720px)!important}

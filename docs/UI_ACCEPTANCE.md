@@ -22,28 +22,22 @@ Checked the running local gateway with Codex CLI 0.156.1 and the opt-in, loopbac
 | Language and sync failures | Switching language immediately updates the collection tree; the `?view=product&sync=error` fixture keeps configuration failures visible on phone. |
 | Tools drawer | Tabs support arrows/Home/End; narrow drawers stack method list and details; mobile background is inert and focus returns to the visible opener. |
 | Collapsed capability content | Shift+Tab skips controls inside closed disclosures and cycles through visible controls. |
-| Worker regression fixture | At 390 × 844 and 1440 × 900, input controls remain within the viewport; desktop Worker details do not cover the composer. |
+| Agent activity regression fixture | At 390 × 844 and 1440 × 900, input controls remain within the viewport; desktop agent details do not cover the composer. |
 
-Browser verification used existing live data for rendering and disposable in-memory fixtures for memory editing. It did not submit a paid model turn or change real credentials. An MCP startup warning in an older conversation was historical; the current Delegation Worker panel was subsequently opened successfully through the running official App Server.
+Browser verification used existing live data for rendering and disposable in-memory fixtures for memory editing. It did not submit a paid model turn or change real credentials.
 
-## Appearance and embedded Worker panel
+## Appearance and embedded MCP Apps
 
-Settings now offers System, Light and Dark. The choice is remembered in this browser and applied before the main styles paint. Open MCP Apps receive the effective theme through the standard `ui/initialize` host context and `ui/notifications/host-context-changed` notification. The embedded app applies the host theme, with system appearance as its standalone fallback. This adds no runtime dependencies or new provider API.
+Settings offers System, Light and Dark. The choice is remembered in this browser and applied before the main styles paint. Open MCP Apps receive the effective theme through the standard `ui/initialize` host context and `ui/notifications/host-context-changed` notification. Each embedded app owns its response to that context. This adds no runtime dependencies or new provider API.
 
-The Worker panel groups mode, model, permissions and model-source settings. A bounded, scrollable panel keeps the save bar available above the chat composer. Saving configuration remains separate from starting a Worker; existing permission confirmation and backend behavior are preserved.
-
-The `?view=worker-panel` fixture loads the real panel HTML and production double-iframe host, replacing only App Server RPC with in-memory responses. It defaults to the adjacent `Delegation-Worker-MCP/app/control.html`; set `DWMCP_PANEL_HTML` for another checkout. Its top-bar failure toggle supports retry acceptance without changing real profiles or credentials.
+The loopback fixture is self-contained and renders official native agent activity without an adjacent application checkout. Generic MCP Apps host, proxy isolation and message handling remain covered by their bridge tests. The previous external configuration-panel fixture has been retired.
 
 | Check | Result |
 | --- | --- |
-| Running gateway / official App Server | Existing panel opens; changing host appearance updates the open panel immediately. |
 | Manual appearance versus system | Explicit light overrides an emulated dark system; reload preserves the choice. System follows subsequent changes. |
-| Save feedback | Editing marks a draft; successful save leaves active mode Native. Simulated failure retains the draft and shows an error; retry succeeds. |
-| Draft and theme | Changing theme preserves unsaved selection and failure feedback. |
-| Responsive panel | Phone, tablet and desktop layouts reviewed, including save bar, source settings and theme controls; no horizontal page or panel overflow. |
-| Keyboard | Tab reaches iframe controls and save; Enter saves; settings modal retains its focus handling. |
+| Keyboard | Settings modal retains its focus handling. |
 
-Theme regression tests additionally cover cross-tab resets, unavailable storage, initialization races, duplicate notifications, forged sources and removal of closed/stale sessions. Worker tests cover initial theme, partial host-context updates and standalone fallback.
+Theme regression tests additionally cover cross-tab resets, unavailable storage, initialization races, duplicate notifications, forged sources and removal of closed/stale sessions.
 
 The repository tests, static check, source manifest and official protocol/runtime seals remain the release gates. This record describes observed coverage, not a guarantee for every device, external integration or future upstream version.
 
@@ -56,7 +50,7 @@ This revision was checked through the running local gateway: create a disposable
 
 The in-memory fixture additionally covers single- and multi-workspace navigation, light/dark appearance and a 390 × 844 viewport without horizontal page overflow. The last conversation's action menu can extend beyond its collection card; narrow-screen menu bounds were checked. No paid model turn was submitted for this UI acceptance.
 
-Regression tests cover repeated creation clicks, first-prompt and Worker intent, creation failures, late official responses, sending while creation is pending, and navigation away before completion. The actual collection smoke passed using the newly created default workspace, including official runtime/thread routing, independent memories, archive/restore, gateway restart, deletion blocked by an external open file, successful retry, process exit and measured disk-space recovery.
+Regression tests cover repeated creation clicks, first-prompt intent, creation failures, late official responses, sending while creation is pending, and navigation away before completion. The actual collection smoke passed using the newly created default workspace, including official runtime/thread routing, independent memories, archive/restore, gateway restart, deletion blocked by an external open file, successful retry, process exit and measured disk-space recovery.
 
 ## Ordinary conversation roots and simpler collection actions
 
@@ -64,7 +58,7 @@ Ordinary **New conversation** now creates a separate generated directory under t
 
 The product fixture was checked for root save feedback, reopening the editor with its saved value, the explicit existing-directory action, light/dark presentation and a 390 × 844 layout without horizontal overflow. A single-workspace collection opens its conversations directly; its action menu retains usage, instructions/memory, archive, rename and delete. The final interface removes workspace-specific controls and the workspace selector entirely. Only collection-wide instructions are applied through the collection-only route; older saved instructions can be reviewed as unapplied historical material in the same editor.
 
-Regression coverage includes automatic creation, the first prompt and Worker flow, navigation during creation, the existing-directory route, settings-save failure with draft retention, and stale settings responses. Directory lifecycle and official-runtime acceptance are checked separately from the in-memory UI fixture.
+Regression coverage includes automatic creation, the first prompt, navigation during creation, the existing-directory route, settings-save failure with draft retention, and stale settings responses. Directory lifecycle and official-runtime acceptance are checked separately from the in-memory UI fixture.
 
 The final running gateway was also checked through the browser: two ordinary new-conversation clicks returned different real directories without a path dialog; a disposable collection opened at a collection-only URL, created an official conversation directly, and saved/reloaded collection instructions. Its UI had no workspace branch or workspace-memory editor. Test conversations were unloaded and their empty test directories removed; the disposable collection was deleted and its on-disk path verified absent.
 

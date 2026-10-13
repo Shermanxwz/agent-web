@@ -423,7 +423,6 @@ body.drawer-resizing{cursor:ew-resize!important;user-select:none}
 .official-plan-dock .official-plan-details .official-plan-steps{margin-bottom:0}
 .official-plan-completed{display:block;margin-top:7px;color:var(--muted);font-size:9px}
 .timeline .official-plan{display:none}
-.worker-dock{width:min(100%,var(--content));margin:12px auto;display:grid;gap:6px}
 .worker-card{display:flex;align-items:center;min-width:0;margin:6px 0;border:1px solid var(--line);border-radius:10px;background:var(--panel);overflow:hidden}
 .worker-card-summary{flex:1;min-width:0;width:100%;text-align:left;border:0;background:transparent;color:inherit;font:inherit}
 .worker-card-dismiss{flex:none;margin:0 8px;width:26px;height:26px;border:0;border-radius:50%;background:var(--soft);color:var(--muted)}
@@ -441,9 +440,6 @@ body.drawer-resizing{cursor:ew-resize!important;user-select:none}
 .worker-detail-guidance small{font-size:11px;color:var(--muted)}
 #menuToggle,.shell:not(.sidebar-collapsed) #expandSidebar{display:none}
 .main{grid-template-columns:minmax(0,1fr)}
-#workerExitModal .modal-actions{flex-wrap:wrap}
-#workerExitModal .modal-actions button{min-height:40px;white-space:normal;overflow-wrap:anywhere}
-#workerExitModal h2{font-size:18px}
 @media(min-width:761px){
   .shell:has(.worker-detail-panel:not(.hidden)){padding-right:min(440px,42vw)}
 }
@@ -470,14 +466,12 @@ body.drawer-resizing{cursor:ew-resize!important;user-select:none}
 .plan-mode-toggle:disabled{cursor:wait;opacity:.68}
 .plan-mode-close{display:grid;place-items:center;width:15px;height:15px;border-radius:50%;background:color-mix(in srgb,var(--muted) 28%,transparent);color:var(--muted);font-size:11px;line-height:1}
 .plan-mode-toggle:hover:not(:disabled) .plan-mode-close{background:var(--accent);color:var(--accentText)}
-.worker-mode-toggle{border-color:color-mix(in srgb,var(--ok) 28%,var(--line));color:var(--ok);background:color-mix(in srgb,var(--ok) 8%,var(--soft));font-weight:650}.worker-mode-toggle:hover:not(:disabled){border-color:var(--ok);color:var(--ok)}
 .auto-scroll-icon{font-size:12px;line-height:1}
 .auto-scroll-state{font-weight:700}
 @media(max-width:760px){
   .history-search{align-items:stretch;flex-direction:column;gap:3px;padding-bottom:8px}
   .history-search-meta{padding-left:8px;font-size:10px}
   .official-plan-dock{width:100%;margin-bottom:6px}
-  .worker-dock{width:100%;margin-bottom:6px}
   .official-plan-dock .official-plan-details{position:static;width:auto;max-height:42vh;margin-top:7px;padding:8px;border-radius:9px;overflow:auto}
   .official-plan-dock>.official-plan{padding:8px}
   .official-plan-dock .official-plan-step{font-size:11px}

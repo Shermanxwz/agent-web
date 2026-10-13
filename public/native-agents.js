@@ -1,20 +1,8 @@
-import { buildCollaborationMode } from './plan-mode-state.js';
 import { createOverlayFocus } from './overlay-focus.js';
 
 export const WORKER_TERMINAL_STATUSES = new Set([
-  'completed', 'failed', 'timedout', 'cancelled', 'verificationfailed', 'needsfollowup',
-  'interrupted', 'errored', 'shutdown', 'notfound',
+  'completed', 'failed', 'cancelled', 'interrupted', 'errored', 'shutdown', 'notfound',
 ]);
-
-export const THIRD_PARTY_MAIN_DEVELOPER_INSTRUCTIONS = [
-  'You are the official Codex Main and remain the primary conversation owner.',
-  'The user enabled Delegation Worker MCP in third-party WORKER mode using the configuration selected in the MCP panel.',
-  'Handle conversation, explanations, reasoning, and planning yourself. Delegate only a bounded execution step when it is useful, and keep the task scoped to the user request.',
-  'When you delegate, supervise the Worker, review its evidence and verification, and give the user your own clear final answer. You may also do work yourself under the current official permissions; this instruction does not claim that Main is read-only.',
-  'Delegate execution-only work: ask the Worker to return its primary result, never to await its own automatic verifier. The runtime starts automatic verification after that result; Main waits for terminal status and reviews the evidence before answering.',
-  'Treat later user messages as directions to Main. Decide whether to continue, steer, review, or replace Worker execution; never hand conversation ownership to the Worker.',
-  'Do not change the Worker provider, model, reasoning, access, or supervision settings; those remain panel-owned.',
-].join(' ');
 
 export function workerStatusKey(value) {
   return String(value?.type || value || '').toLowerCase().replace(/[\s_-]/g, '');
@@ -39,7 +27,7 @@ export function nativeWorkerActivity(item, threadId) {
 }
 
 export function workerActivityKey(task) {
-  return JSON.stringify([task?.supervisorThreadId || '', task?.provenance || 'third-party', task?.taskId || '']);
+  return JSON.stringify([task?.supervisorThreadId || '', 'native', task?.taskId || '']);
 }
 
 // History items describe a tool call at that time; a child read describes its
@@ -91,18 +79,8 @@ export function createNativeWorkerSnapshotStore() {
   return { begin, save, resolve, observe };
 }
 
-// Persist references only. Status/output must always come back from worker_status.
-export function rememberWorkerTaskId(index, threadId, taskId) {
-  const id = String(threadId || ''), task = String(taskId || '');
-  if (!id || !task) return index;
-  const entries = Object.entries(index || {}).filter(([key]) => key !== id);
-  const previous = Array.isArray(index?.[id]) ? index[id].filter(value => typeof value === 'string') : [];
-  entries.push([id, [...previous.filter(value => value !== task), task].slice(-24)]);
-  return Object.fromEntries(entries.slice(-64));
-}
-
-// A dismissed terminal card should stay dismissed when the same task is
-// recovered from the conversation's retained task IDs after a page reload.
+// A dismissed terminal card stays hidden when official history is rendered
+// again after navigation or a page reload.
 export function createWorkerDismissalStore(storage, key, maxEntries = 256) {
   const limit = Math.max(1, Math.floor(Number(maxEntries) || 256));
   const values = new Set();
@@ -130,24 +108,12 @@ export function createWorkerDismissalStore(storage, key, maxEntries = 256) {
   };
 }
 
-export function createWorkerRequestCache() {
-  const pending = new Map();
-  return (key, request) => {
-    if (pending.has(key)) return pending.get(key);
-    const promise = Promise.resolve().then(request).finally(() => {
-      if (pending.get(key) === promise) pending.delete(key);
-    });
-    pending.set(key, promise);
-    return promise;
-  };
-}
-
 export function boundedWorkerText(value, limit = 16000) {
   const text = typeof value === 'string' ? value : value == null ? '' : JSON.stringify(value);
   return text.length > limit ? `…\n${text.slice(-limit)}` : text;
 }
 
-/** Stable DOM shared by native activity and the third-party task adapter. */
+/** Stable DOM for official native subagent activity and child details. */
 export function createWorkerActivityView({ document, panel, body, meta, label = key => key,
   onStop, canStop = () => false, onOpenThread, canOpenThread = () => false, onSteer, canSteer = () => false, onDismiss, onError = () => {} }) {
   const node = (tag, className, text = '') => {
@@ -157,7 +123,7 @@ export function createWorkerActivityView({ document, panel, body, meta, label = 
     return result;
   };
   const text = (element, value) => { if (element.textContent !== value) element.textContent = value; };
-  const source = task => label(task.provenance === 'native' ? 'workerNativeSource' : 'workerThirdPartySource');
+  const source = () => label('workerNativeSource');
   const status = task => String(task.status?.type || task.status || task.phase || label('workerWorking'));
   const button = (className, title) => { const result = node('button', className, title); result.type = 'button'; return result; };
   const statusNode = node('div', 'worker-detail-status');
@@ -193,23 +159,18 @@ export function createWorkerActivityView({ document, panel, body, meta, label = 
     text(meta, [source(task), task.model?.name || task.model?.id || '', task.reasoning].filter(Boolean).join(' · '));
     text(statusNode, [task.phase, status(task)].filter(Boolean).join(' · '));
     text(progress, boundedWorkerText([
-      task.latestAction?.text, task.progressEvidence?.summary,
-      task.verification?.verdict && `${label('workerVerifier')}: ${task.verification.verdict} ${task.verification.summary || ''}`,
-      task.pendingInteractions?.length && `${label('workerPending')}: ${task.pendingInteractions.length}`,
-      task.supervision?.review && `Main: ${task.supervision.review.status} · ${task.supervision.review.reason || task.supervision.review.error || ''}`,
-      task.provenance === 'native' && workerStatusKey(task.status) === 'interrupted' && label('workerNativeInterruptNotice'),
+      task.latestAction?.text,
+      workerStatusKey(task.status) === 'interrupted' && label('workerNativeInterruptNotice'),
     ].filter(Boolean).join('\n'), 4000));
     const visibleOutput = [
-      task.result?.output || task.liveOutput,
+      task.result?.output,
       task.error?.message,
-      task.liveToolOutput?.text && `${label('workerToolOutput')}${task.liveToolOutput.stage === 'verification' ? ` · ${label('workerVerifier')}` : ''}:\n${task.liveToolOutput.text}`,
     ].filter(Boolean).join('\n\n');
     text(output, boundedWorkerText(visibleOutput || label('workerNoOutput')));
     stop.disabled = workerTaskTerminal(task) || !canStop(task) || stopping === workerActivityKey(task);
     stop.title = !workerTaskTerminal(task) && !canStop(task) ? label('workerStopUnavailable') : '';
-    openThread.hidden = task.provenance !== 'native';
     openThread.disabled = !canOpenThread(task);
-    dismiss.hidden = task.provenance === 'native' || !workerTaskTerminal(task);
+    dismiss.hidden = !workerTaskTerminal(task);
     sendDirection.disabled = workerTaskTerminal(task) || !canSteer(task) || Boolean(steering);
     direction.disabled = sendDirection.disabled;
     body.scrollTop = bodyTop;
@@ -225,7 +186,7 @@ export function createWorkerActivityView({ document, panel, body, meta, label = 
     focus.open(trigger);
     // Persisted spawn acknowledgements are not authoritative child status.
     // Every explicit open refreshes it, without recreating the panel or scrolling.
-    if (task.provenance === 'native' && canOpenThread(task)) {
+    if (canOpenThread(task)) {
       Promise.resolve().then(() => onOpenThread(task)).catch(onError);
     }
   }
@@ -270,10 +231,10 @@ export function createWorkerActivityView({ document, panel, body, meta, label = 
     card.append(summary, hide);
     function refresh(next) {
       value = next;
-      card.dataset.taskId = next.taskId; card.dataset.workerProvenance = next.provenance;
+      card.dataset.taskId = next.taskId; card.dataset.workerProvenance = 'native';
       text(subtitle, [source(next), next.model?.name || next.model?.id, next.phase].filter(Boolean).join(' · '));
       text(state, status(next));
-      hide.hidden = next.provenance === 'native' || !workerTaskTerminal(next);
+      hide.hidden = !workerTaskTerminal(next);
       update(next);
     }
     refresh(task);
@@ -284,72 +245,4 @@ export function createWorkerActivityView({ document, panel, body, meta, label = 
 
 export function workerTaskTerminal(task) {
   return WORKER_TERMINAL_STATUSES.has(workerStatusKey(task?.status));
-}
-
-export function normalizeWorkerTask(task, threadId) {
-  if (!task || typeof task !== 'object') return null;
-  const id = String(threadId || task.supervisorThreadId || '');
-  return {
-    ...task,
-    ...(id && !task.supervisorThreadId ? { supervisorThreadId: id } : {}),
-    provenance: task.provenance || task.source || 'third-party',
-  };
-}
-
-export function buildThirdPartyMainTurnParams(params, {
-  enabled = false,
-  planMode = false,
-  model = '',
-  effort = null,
-} = {}) {
-  if (!enabled) return { ...params };
-  const existing = params?.collaborationMode;
-  const mode = planMode ? 'plan' : existing?.mode || 'default';
-  const base = existing || buildCollaborationMode(mode, model || params?.model || 'gpt-5', effort ?? params?.effort ?? null);
-  return {
-    ...params,
-    collaborationMode: {
-      ...base,
-      settings: {
-        ...(base.settings || {}),
-        model: model || base.settings?.model || params?.model || 'gpt-5',
-        reasoning_effort: effort ?? base.settings?.reasoning_effort ?? params?.effort ?? null,
-        developer_instructions: THIRD_PARTY_MAIN_DEVELOPER_INSTRUCTIONS,
-      },
-    },
-  };
-}
-
-// The installed turn/settings protocol has no per-thread subagent-default
-// fields. Use the native spawn tool's explicit model/effort arguments via
-// turn-scoped instructions, never mutate the user's global Codex defaults.
-export function buildOfficialWorkerMainTurnParams(params, { enabled = false, workerModel = '', workerEffort = '', planMode = false } = {}) {
-  if (!enabled) return { ...params };
-  if (!workerModel) throw new Error('Official Worker model is not configured');
-  const base = params.collaborationMode || buildCollaborationMode(planMode ? 'plan' : 'default', params.model, params.effort ?? null);
-  const selection = { model: workerModel, ...(workerEffort ? { reasoning_effort: workerEffort } : {}) };
-  return { ...params, collaborationMode: { ...base, settings: { ...base.settings,
-    developer_instructions: [
-      'You are Main and remain the primary conversation owner. The user enabled native Delegation Worker for this conversation.',
-      'Handle conversation and planning yourself. Use official native subagents only for useful scoped execution, supervise them, review their evidence, and provide your own final answer.',
-      'For each new native subagent call the official spawn_agent tool (not an MCP worker tool) with these exact explicit arguments selected by the user in the MCP panel:', JSON.stringify(selection),
-      'These settings apply to Workers only, never to your own Main model or effort. Do not silently substitute a model or effort, edit global Codex settings, or route this native delegation through third-party worker_start.',
-      'If the native tool cannot honor the selection, report that limitation to the user. A changed selection applies to newly created Workers, not to a child already running.',
-    ].join(' '),
-  } } };
-}
-
-export function shouldAcceptWorkerPoll({
-  threadId,
-  currentThreadId,
-  taskId,
-  currentTaskId,
-  requestToken,
-  currentRequestToken,
-} = {}) {
-  return Boolean(
-    String(threadId || '') && String(threadId) === String(currentThreadId || '') &&
-    String(taskId || '') && String(taskId) === String(currentTaskId || '') &&
-    Number(requestToken) === Number(currentRequestToken),
-  );
 }

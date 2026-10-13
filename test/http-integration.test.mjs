@@ -237,7 +237,7 @@ test('full HTTP gateway admits only methods exported by official schema', async(
   const login=await fetch(`${url}/api/login`,{method:'POST',headers:{'content-type':'application/json',origin},body:JSON.stringify({token})});
   assert.equal(login.status,200,logs); const cookie=login.headers.get('set-cookie').split(';',1)[0];
   assert.equal((await fetch(`${url}/healthz`)).status,200); assert.equal((await fetch(`${url}/readyz`)).status,200);
-  for(const asset of ['app.js','worker-integration.js','plan-mode-state.js']){
+  for(const asset of ['app.js','native-agents.js','plan-mode-state.js']){
     const response=await fetch(`${url}/${asset}`,{headers:{cookie}});
     assert.equal(response.status,200,asset);
     assert.match(response.headers.get('content-type'),/javascript/);

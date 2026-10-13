@@ -1,5 +1,4 @@
-import { createWorkerActivityView, nativeWorkerActivity } from '/worker-integration.js';
-import { createActionConfirmation } from '/overlay-focus.js';
+import { createWorkerActivityView, nativeWorkerActivity } from '/native-agents.js';
 const $ = id => document.getElementById(id);
 document.title = 'TEST FIXTURE — no live agents';
 $('threadTitle').textContent = 'TEST FIXTURE — no live agents';
@@ -9,33 +8,32 @@ $('emptyState').classList.add('hidden');
 $('timeline').classList.remove('hidden');
 $('timeline').replaceChildren();
 $('threadList').textContent = 'Fixture Main remains selected';
-const labels = { workerNativeSource: 'Official native (fixture)', workerThirdPartySource: 'Third-party (fixture)', workerTask: 'Worker activity', workerOutput: 'Output', workerCancel: 'Stop fixture', workerDismiss: 'Dismiss fixture', workerOpenThread: 'Refresh fixture' };
+const labels = { workerNativeSource: 'Official native (fixture)', workerTask: 'Native agent activity', workerOutput: 'Output', workerCancel: 'Stop fixture', workerDismiss: 'Dismiss fixture', workerOpenThread: 'Refresh fixture' };
 let ticks = 0, stopped = 0;
 const view = createWorkerActivityView({ document, panel: $('workerDetailPanel'), body: $('workerDetailBody'), meta: $('workerDetailMeta'),
   label: key => labels[key] || key, canStop: () => true, onStop: async () => { stopped++; counter.textContent = `Stops: ${stopped}`; },
   onDismiss: task => rows.get(task.taskId)?.node.remove() });
 $('closeWorkerDetail').onclick = () => view.close();
 const counter = document.createElement('p'); counter.id = 'fixtureCounter'; counter.textContent = 'Updates: 0 · Stops: 0';
-const exitFixture = document.createElement('button'); exitFixture.textContent = 'Fixture active Exit confirmation';
-const confirmExit = createActionConfirmation({ document, panel: $('workerExitModal'), cancel: $('cancelWorkerExit'), confirm: $('confirmWorkerExit'), background: [$('app')] });
-exitFixture.onclick = async () => { counter.textContent = await confirmExit() ? 'Fixture exit accepted (no backend)' : 'Fixture continues (no mutation)'; };
-const update = document.createElement('button'); update.id = 'fixtureUpdate'; update.textContent = 'Start fixture polling';
-$('timeline').append(counter, update, exitFixture);
+const update = document.createElement('button'); update.id = 'fixtureUpdate'; update.textContent = 'Start fixture updates';
+$('timeline').append(counter, update);
 const longOutput = Array.from({ length: 700 }, (_, i) => `Fixture output ${i}: ` + 'wide_token_'.repeat(15)).join('\n');
-const tasks = [nativeWorkerActivity({ id: 'native', type: 'collabAgentToolCall', tool: 'spawnAgent', model: 'fixture-model', receiverThreadIds: ['fixture-child'], agentsStates: { 'fixture-child': { status: 'completed', message: longOutput } } }, 'fixture-main'),
-  { taskId: 'thirdparty', supervisorThreadId: 'fixture-main', provenance: 'third-party', status: 'running', model: { id: 'fixture-model' }, result: { output: longOutput } }];
+const tasks = [
+  nativeWorkerActivity({ id: 'native-completed', type: 'collabAgentToolCall', tool: 'spawnAgent', model: 'fixture-model', receiverThreadIds: ['fixture-completed-child'], agentsStates: { 'fixture-completed-child': { status: 'completed', message: longOutput } } }, 'fixture-main'),
+  nativeWorkerActivity({ id: 'native-running', type: 'collabAgentToolCall', tool: 'spawnAgent', model: 'fixture-model', receiverThreadIds: ['fixture-running-child'], agentsStates: { 'fixture-running-child': { status: 'running', message: longOutput } } }, 'fixture-main'),
+];
 const rows = new Map(tasks.map(task => { const row = view.activity(task); $('timeline').append(row.node); return [task.taskId, row]; }));
 let timer;
 update.onclick = () => {
-  if (timer) { clearInterval(timer); timer = null; update.textContent = 'Start fixture polling'; return; }
-  update.textContent = 'Pause fixture polling';
+  if (timer) { clearInterval(timer); timer = null; update.textContent = 'Start fixture updates'; return; }
+  update.textContent = 'Pause fixture updates';
   timer = setInterval(() => {
     ticks++; counter.textContent = `Updates: ${ticks} · Stops: ${stopped}`;
-    for (const task of tasks) rows.get(task.taskId).update({ ...task, phase: `Fixture update ${ticks}`, latestAction: { text: 'Synthetic progress; no real Worker is running.' } });
+    for (const task of tasks) rows.get(task.taskId).update({ ...task, phase: `Fixture update ${ticks}`, latestAction: { text: 'Synthetic progress; no live agent is running.' } });
   }, 250);
 };
 for (const id of ['modelSelect', 'effortSelect']) $(id).append(new Option('Fixture only', 'fixture'));
-for (const id of ['planModeToggle', 'workerModeToggle', 'contextUsage']) { $(id).classList.remove('hidden'); $(id).setAttribute('aria-hidden', 'false'); }
+for (const id of ['planModeToggle', 'contextUsage']) { $(id).classList.remove('hidden'); $(id).setAttribute('aria-hidden', 'false'); }
 $('prompt').oninput = () => { $('prompt').style.height = 'auto'; $('prompt').style.height = Math.min($('prompt').scrollHeight, 190) + 'px'; };
 $('send').onclick = () => { counter.textContent = 'Fixture does not send model requests'; };
 // Repeatable real-browser layout gate; run at each acceptance viewport via CUA.
@@ -45,7 +43,7 @@ function checkLayout() {
   const open = !panel.classList.contains('hidden'), mobile = innerWidth <= 760;
   if (document.documentElement.scrollWidth > innerWidth + 1) failures.push('page horizontal overflow');
   if (open && (rect.right > innerWidth + 1 || rect.bottom > innerHeight + 1)) failures.push('panel outside viewport');
-  if (!open || !mobile) for (const id of ['attachButton', 'planModeToggle', 'workerModeToggle', 'modelSelect', 'effortSelect', 'contextUsage', 'autoScrollToggle', 'send']) {
+  if (!open || !mobile) for (const id of ['attachButton', 'planModeToggle', 'modelSelect', 'effortSelect', 'contextUsage', 'autoScrollToggle', 'send']) {
     const r = $(id).getBoundingClientRect();
     if (r.left < 0 || r.right > (open ? rect.left : innerWidth) + 1 || r.bottom > innerHeight + 1) failures.push(`${id} clipped/occluded`);
   }

@@ -75,7 +75,7 @@ function harness({ managed = true, writable = true, create } = {}) {
     collectionScopeFromLocation: () => managed ? { collection: 'collection' } : {},
     requestAnimationFrame: fn => fn(), requireWebWrite: () => writable, invalidateThreadSelection: () => { state.navigationGeneration = (state.navigationGeneration || 0) + 1; },
     createThread: async cwd => { calls.push(['create', cwd]); const thread = create ? await create() : { id: 'thread-1' }; if (thread) state.currentThread = thread; return thread; },
-    closeMobileSidebar: () => calls.push(['close']), setWorkerMode: async enabled => calls.push(['worker', enabled]),
+    closeMobileSidebar: () => calls.push(['close']),
     sendPrompt: async () => calls.push(['send', node('prompt').value]),
   });
   vm.runInContext(section('function openNewThreadModal(', 'function closeNewThreadModal('), c);
@@ -92,10 +92,10 @@ test('managed conversation opens directly and double clicks share one official c
   assert.equal(h.calls.some(([kind]) => kind === 'send'), false);
 });
 
-test('first managed prompt and Worker intent survive automatic conversation creation exactly once', async () => {
+test('first managed prompt and attachments survive automatic conversation creation exactly once', async () => {
   const h = harness();
-  await h.c.openNewThreadModal({ text: 'Build this', worker: true });
-  assert.deepEqual(h.calls, [['create', '/collection/project'], ['close'], ['worker', true], ['send', 'Build this']]);
+  await h.c.openNewThreadModal({ text: 'Build this' });
+  assert.deepEqual(h.calls, [['create', '/collection/project'], ['close'], ['send', 'Build this']]);
   const attachment = harness(); attachment.state.attachments = [{ name: 'fixture.txt' }];
   await attachment.c.openNewThreadModal({ text: '' });
   assert.equal(attachment.calls.filter(([kind]) => kind === 'send').length, 1);
