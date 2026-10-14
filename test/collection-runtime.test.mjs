@@ -87,7 +87,7 @@ test('collection runtime reports real bubblewrap capability and refuses an unava
   );
 });
 
-test('collection runtime launches the official stdio server with collection-owned state and read-only shared auth', async (t) => {
+test('collection runtime launches the official stdio server with collection-owned state, read-only shared config and a private owner login copy', async (t) => {
   if (skipWithoutBubblewrap(t)) return;
   const root = makeRoot(t);
   const sourceHome = path.join(root, 'source-codex-home');
@@ -146,7 +146,7 @@ test('collection runtime launches the official stdio server with collection-owne
   assert.equal(probe.memoryRead, 'ENOENT');
   assert.equal(probe.hostWrite, 'EROFS');
   assert.equal(probe.projectError, undefined);
-  assert.equal(probe.authWrite, 'EROFS');
+  assert.equal(probe.authWrite, true, 'the collection login copy is writable inside the collection');
   assert.equal(probe.configWrite, 'EROFS');
   assert.equal(fs.readFileSync(projectFile, 'utf8'), 'project-write');
   assert.equal(fs.readFileSync(hostSentinel, 'utf8'), 'original');
@@ -250,6 +250,24 @@ test('collection runtime disables a 150-character server name and the 300th list
   assert.equal(args.includes(`mcp_servers.${longName}.enabled=false`), true);
   assert.equal(args.includes('mcp_servers.srv-297.enabled=false'), true);
   assert.equal(args.filter((arg) => arg.startsWith('mcp_servers.')).length, names.length - 1);
+});
+
+test('collection runtime copies the owner login with a blank refresh token instead of binding it', async (t) => {
+  const root = makeRoot(t);
+  const sourceHome = path.join(root, 'source-codex-home');
+  fs.mkdirSync(sourceHome);
+  fs.writeFileSync(path.join(sourceHome, 'auth.json'), JSON.stringify({ tokens: { access_token: 'a', refresh_token: 'r' } }));
+  const client = await createCollectionRuntime({
+    collection: { root, id: '123e4567-e89b-12d3-a456-426614174115' },
+    sourceCodexHome: sourceHome,
+    bwrapBin: writeStubBwrap(root),
+  });
+  t.after(() => client.close());
+  const copy = path.join(client.collectionPaths.codexHome, 'auth.json');
+  assert.deepEqual(JSON.parse(fs.readFileSync(copy, 'utf8')), { tokens: { access_token: 'a', refresh_token: '' } });
+  assert.equal(fs.statSync(copy).mode & 0o777, 0o600);
+  assert.equal(client.collectionRuntime.launch.args.some((arg) => arg.endsWith('/auth.json')), false);
+  client.releaseOwnerAuth();
 });
 
 test('legacy collections keep today\'s MCP servers and a choice that cannot be listed never starts', async (t) => {

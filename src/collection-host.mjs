@@ -6,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 import { CollectionStore, normalizeMcpServerNames } from './collection-store.mjs';
 import { createCollectionRuntime, getCapabilities } from './collection-runtime.mjs';
 import { listCodexMcpServers, readCodexMcpServers } from './mcp-servers.mjs';
+import { OwnerAuth } from './owner-auth.mjs';
 
 export const collectionContext = new AsyncLocalStorage();
 
@@ -70,7 +71,8 @@ async function assertNoExternalReferences(collectionPath) {
 // leases. A deleting collection cannot acquire another process or write lease.
 export class CollectionHost {
   constructor({ config, codexOptions, wire, onStop, runtimeFactory = createCollectionRuntime,
-    capabilityProbe = getCapabilities, stopTimeoutMs = 30_000 }) {
+    capabilityProbe = getCapabilities, stopTimeoutMs = 30_000,
+    ownerAuth = new OwnerAuth({ sourceCodexHome: sourceCodexHome(), codexBin: codexOptions.codexBin }) }) {
     this.config = config;
     this.options = codexOptions;
     this.wire = wire;
@@ -78,6 +80,8 @@ export class CollectionHost {
     this.runtimeFactory = runtimeFactory;
     this.capabilityProbe = capabilityProbe;
     this.stopTimeoutMs = stopTimeoutMs;
+    // One instance shares the owner refresh and sync timers across collections.
+    this.ownerAuth = ownerAuth;
     this.store = new CollectionStore({ stateDir: config.stateDir, defaultRoot: config.collectionRoot });
     this.runtimes = new Map();
     this.operations = new Map();
@@ -198,6 +202,7 @@ export class CollectionHost {
       scope.client = await this.runtimeFactory({ collection: scope.collection,
         codexOptions: { ...this.options, cwd: scope.collection.projectsPath || path.join(scope.collection.path, 'projects') },
         sourceCodexHome: sourceCodexHome(),
+        ownerAuth: this.ownerAuth,
       });
       this.wire(scope.client, scope);
     } catch (error) {
@@ -233,6 +238,7 @@ export class CollectionHost {
       // Retain the handle so retry/shutdown can still reap the process.
       throw error;
     }
+    scope.client?.releaseOwnerAuth?.();
     scope.state.plans.clear(); scope.state.dedupe.clear();
     this.runtimes.delete(id);
   }
@@ -274,6 +280,7 @@ export class CollectionHost {
     await Promise.allSettled([...this.operations.values()]);
     const results = await Promise.allSettled([...this.runtimes.keys()].map((id) => this.stop(id)));
     for (const result of results) if (result.status === 'rejected') console.error(`Collection shutdown failed: ${result.reason.message}`);
+    this.ownerAuth.close();
   }
 }
 

@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 
 import { CodexAppServer, sanitizedCodexEnv } from './codex-client.mjs';
 import { mcpDisabledConfigArgs, readCodexMcpServers } from './mcp-servers.mjs';
+import { OwnerAuth } from './owner-auth.mjs';
 
 const DEFAULT_BWRAP = process.env.CWEB_BWRAP_BIN || 'bwrap';
 const DEFAULT_CODEX = process.env.CWEB_CODEX_BIN || 'codex';
@@ -387,6 +388,7 @@ export async function createCollectionRuntime({
   codexOptions = {},
   sourceCodexHome = process.env.CODEX_HOME || path.join(os.homedir(), '.codex'),
   bwrapBin = DEFAULT_BWRAP,
+  ownerAuth = null,
 } = {}) {
   const inputs = collectionInputs(collection);
   const capabilities = getCapabilities({ bwrapBin });
@@ -457,18 +459,20 @@ export async function createCollectionRuntime({
   } catch (error) {
     if (error?.code !== 'ENOENT') throw error;
   }
-  for (const name of ['auth.json', 'config.toml']) {
-    const source = await existingRegularFile(path.join(sourceHome, name));
-    if (!source) continue;
-    if (pathInside(root, path.resolve(source))) {
-      throw runtimeError('COLLECTION_AUTH_INVALID', `${name} source must be outside the collection`);
+  // The owner's auth.json is never bound into a collection: a bind pins the
+  // old inode after the owner's Codex refreshes, and a collection that rotates
+  // the token could not save it. OwnerAuth writes a private copy instead.
+  const configSource = await existingRegularFile(path.join(sourceHome, 'config.toml'));
+  if (configSource) {
+    if (pathInside(root, path.resolve(configSource))) {
+      throw runtimeError('COLLECTION_AUTH_INVALID', 'config.toml source must be outside the collection');
     }
-    const target = path.join(paths.codexHome, name);
+    const target = path.join(paths.codexHome, 'config.toml');
     await ensureRegularTarget(target);
-    if (path.resolve(source) === path.resolve(target)) {
-      throw runtimeError('COLLECTION_AUTH_INVALID', `${name} source must be outside the collection`);
+    if (path.resolve(configSource) === path.resolve(target)) {
+      throw runtimeError('COLLECTION_AUTH_INVALID', 'config.toml source must be outside the collection');
     }
-    readOnlyFiles.push([source, target]);
+    readOnlyFiles.push([configSource, target]);
   }
 
   const baseEnvironment = sanitizedCodexEnv({
@@ -527,10 +531,12 @@ export async function createCollectionRuntime({
   });
   // Keep runtime metadata available to the collection host without making it
   // part of the protocol or serializing secrets into logs/events.
+  const releaseOwnerAuth = await (ownerAuth || new OwnerAuth({ sourceCodexHome: sourceHome, codexBin })).attach(path.join(paths.codexHome, 'auth.json'));
   Object.defineProperties(client, {
     collectionRuntime: { value: Object.freeze({ id: inputs.id, paths: Object.freeze(paths), capabilities, launch: Object.freeze({ command: launch.command, args: [...launch.args] }) }), enumerable: false },
     collectionPaths: { value: Object.freeze(paths), enumerable: false },
     collectionCapabilities: { value: capabilities, enumerable: false },
+    releaseOwnerAuth: { value: releaseOwnerAuth, enumerable: false },
   });
   return client;
 }
