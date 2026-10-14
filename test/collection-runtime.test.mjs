@@ -233,6 +233,25 @@ test('collection runtime starts only its chosen MCP servers and disables the res
   assert.equal(args.some((arg) => arg.includes('SECRET-COMMAND')), false);
 });
 
+test('collection runtime disables a 150-character server name and the 300th listed server when not chosen', async (t) => {
+  const root = makeRoot(t);
+  const sourceHome = path.join(root, 'source-codex-home');
+  fs.mkdirSync(sourceHome);
+  const longName = 'L'.repeat(150);
+  const names = ['alpha', longName, ...Array.from({ length: 298 }, (_, index) => `srv-${index}`)];
+  const client = await createCollectionRuntime({
+    collection: { root, id: '123e4567-e89b-12d3-a456-426614174114', mcpServers: ['alpha'] },
+    sourceCodexHome: sourceHome,
+    bwrapBin: writeStubBwrap(root),
+    codexOptions: { codexBin: writeMcpListingCodex(root, { names }) },
+  });
+  t.after(() => client.close());
+  const args = client.collectionRuntime.launch.args;
+  assert.equal(args.includes(`mcp_servers.${longName}.enabled=false`), true);
+  assert.equal(args.includes('mcp_servers.srv-297.enabled=false'), true);
+  assert.equal(args.filter((arg) => arg.startsWith('mcp_servers.')).length, names.length - 1);
+});
+
 test('legacy collections keep today\'s MCP servers and a choice that cannot be listed never starts', async (t) => {
   const root = makeRoot(t);
   const sourceHome = path.join(root, 'source-codex-home');

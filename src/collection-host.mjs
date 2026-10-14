@@ -5,7 +5,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import { CollectionStore, normalizeMcpServerNames } from './collection-store.mjs';
 import { createCollectionRuntime, getCapabilities } from './collection-runtime.mjs';
-import { listCodexMcpServers } from './mcp-servers.mjs';
+import { listCodexMcpServers, readCodexMcpServers } from './mcp-servers.mjs';
 
 export const collectionContext = new AsyncLocalStorage();
 
@@ -88,9 +88,9 @@ export class CollectionHost {
 
   async capabilities() { return this.capabilityProbe(); }
 
-  async mcpServers() {
-    return listCodexMcpServers({ codexBin: this.options.codexBin, codexHome: sourceCodexHome() });
-  }
+  mcpCliOptions() { return { codexBin: this.options.codexBin, codexHome: sourceCodexHome() }; }
+
+  async mcpServers() { return listCodexMcpServers(this.mcpCliOptions()); }
 
   // Names already stored on the collection may stay even if this host no
   // longer lists them, so a removed server can always be unchecked. A new
@@ -99,7 +99,7 @@ export class CollectionHost {
     const names = normalizeMcpServerNames(value);
     const added = names.filter((name) => !known.includes(name));
     if (added.length) {
-      const available = new Set((await this.mcpServers()).map((server) => server.name));
+      const available = new Set((await readCodexMcpServers(this.mcpCliOptions())).map((server) => server.name));
       if (added.some((name) => !available.has(name))) {
         throw failure('MCP_SERVER_UNAVAILABLE', '所选 MCP 服务器不在这台主机上，请刷新列表后重试。', 400);
       }

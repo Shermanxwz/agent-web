@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { listCodexMcpServers, mcpDisabledConfigArgs } from '../src/mcp-servers.mjs';
+import { listCodexMcpServers, mcpDisabledConfigArgs, readCodexMcpServers } from '../src/mcp-servers.mjs';
 
 function fakeCli(t, body) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cweb-mcp-list-'));
@@ -60,4 +60,29 @@ test('disabled MCP arguments cover every unchosen server, quote unusual names an
     '-c', 'mcp_servers."c d".enabled=false',
   ]);
   assert.deepEqual(mcpDisabledConfigArgs(['alpha'], ['alpha', 'stale-name']), []);
+});
+
+test('the runtime reads every configured name, while the display list may drop long names and cap the count', async (t) => {
+  const longName = 'L'.repeat(150);
+  const names = [longName, ...Array.from({ length: 299 }, (_, index) => `srv-${index}`)];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cweb-mcp-full-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const listing = path.join(dir, 'listing.json');
+  fs.writeFileSync(listing, JSON.stringify(names.map((name) => ({ name, transport: { type: 'stdio' } }))));
+  const codexBin = fakeCli(t, `cat ${JSON.stringify(listing)}`);
+  const all = await readCodexMcpServers({ codexBin, codexHome: os.tmpdir() });
+  assert.equal(all.length, 300);
+  assert.equal(all[0].name, longName);
+  const disabled = mcpDisabledConfigArgs(all.map((server) => server.name), ['srv-0']).filter((arg) => arg !== '-c');
+  assert.equal(disabled.includes(`mcp_servers.${longName}.enabled=false`), true);
+  assert.equal(disabled.includes('mcp_servers.srv-298.enabled=false'), true);
+  assert.equal(disabled.length, 299);
+  const display = await listCodexMcpServers({ codexBin, codexHome: os.tmpdir() });
+  assert.equal(display.some((server) => server.name === longName), false);
+  assert.equal(display.length, 256);
+});
+
+test('an entry without a usable name fails the whole listing instead of being skipped', async (t) => {
+  const codexBin = fakeCli(t, 'echo \'[{"name":"ok"},{"transport":{"type":"stdio"}}]\'');
+  await assert.rejects(readCodexMcpServers({ codexBin, codexHome: os.tmpdir() }), { code: 'MCP_SERVERS_UNAVAILABLE' });
 });

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 import { CodexAppServer, sanitizedCodexEnv } from './codex-client.mjs';
-import { listCodexMcpServers, mcpDisabledConfigArgs } from './mcp-servers.mjs';
+import { mcpDisabledConfigArgs, readCodexMcpServers } from './mcp-servers.mjs';
 
 const DEFAULT_BWRAP = process.env.CWEB_BWRAP_BIN || 'bwrap';
 const DEFAULT_CODEX = process.env.CWEB_CODEX_BIN || 'codex';
@@ -489,7 +489,7 @@ export async function createCollectionRuntime({
   let mcpArgs = [];
   if (Array.isArray(collection.mcpServers)) {
     let available;
-    try { available = await listCodexMcpServers({ codexBin, codexHome: sourceHome }); }
+    try { available = await readCodexMcpServers({ codexBin, codexHome: sourceHome }); }
     catch (error) { throw Object.assign(runtimeError('COLLECTION_MCP_UNAVAILABLE', '无法确认这台主机的 MCP 服务器，集合未启动。', error), { status: 503 }); }
     mcpArgs = mcpDisabledConfigArgs(available.map((server) => server.name), collection.mcpServers);
   }

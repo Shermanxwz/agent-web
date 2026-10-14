@@ -6,7 +6,7 @@ import { sanitizedCodexEnv } from './codex-client.mjs';
 const execFileAsync = promisify(execFile);
 const LIST_TIMEOUT_MS = 10_000;
 const LIST_MAX_BYTES = 1024 * 1024;
-const MAX_SERVERS = 256;
+const MAX_DISPLAY_SERVERS = 256;
 const NAME_LIMIT = 100;
 
 function failure(code, message, status = 503) {
@@ -18,10 +18,10 @@ function transportType(transport) {
   return typeof type === 'string' && type ? type.slice(0, 32) : 'unknown';
 }
 
-// Only the name, a fixed kind and the transport type leave this module. The
-// CLI output also carries URLs, headers, commands and environment values; they
-// are dropped here and never logged or echoed in an error message.
-export async function listCodexMcpServers({ codexBin = 'codex', codexHome, timeoutMs = LIST_TIMEOUT_MS } = {}) {
+// Every configured server name, without display limits. The collection runtime
+// must disable each name it was not given, so an unusable entry is a failure
+// rather than a silently skipped server.
+export async function readCodexMcpServers({ codexBin = 'codex', codexHome, timeoutMs = LIST_TIMEOUT_MS } = {}) {
   let stdout;
   try {
     ({ stdout } = await execFileAsync(codexBin, ['mcp', 'list', '--json'], {
@@ -40,20 +40,29 @@ export async function listCodexMcpServers({ codexBin = 'codex', codexHome, timeo
   const servers = [];
   for (const entry of entries) {
     const name = typeof entry?.name === 'string' ? entry.name : '';
-    if (!name || name.length > NAME_LIMIT || seen.has(name)) continue;
+    if (!name) throw failure('MCP_SERVERS_UNAVAILABLE', '这台主机的 MCP 服务器列表包含无法识别的名称。');
+    if (seen.has(name)) continue;
     seen.add(name);
+    // Only the name, a fixed kind and the transport type leave this module.
+    // URLs, headers, commands and environment values are dropped here.
     servers.push({ name, kind: 'config', transport: { type: transportType(entry.transport) } });
-    if (servers.length >= MAX_SERVERS) break;
   }
   return servers;
+}
+
+// The display list for the create and edit dialogs. It may drop names longer
+// than a user can choose and cap the count; the runtime never uses it.
+export async function listCodexMcpServers(options) {
+  const servers = await readCodexMcpServers(options);
+  return servers.filter((server) => server.name.length <= NAME_LIMIT).slice(0, MAX_DISPLAY_SERVERS);
 }
 
 function tomlKey(name) {
   return /^[A-Za-z0-9_-]+$/.test(name) ? name : JSON.stringify(name);
 }
 
-// Returns flat `-c key=value` pairs that disable every available server the
-// collection did not choose. Callers append them last so nothing earlier can
+// Returns flat `-c key=value` pairs that disable every server in `available`
+// that the collection did not choose. Callers append them last so nothing earlier can
 // re-enable them.
 export function mcpDisabledConfigArgs(available, chosen) {
   const allowed = new Set(chosen);
