@@ -64,3 +64,14 @@ test('colliding IDs fail closed rather than routing a different machine by accid
   s.remote.requestBackend = async () => ({ root: '/srv', collections: [{ id: c.id }] });
   await assert.rejects(s.locations.list(), { code: 'COLLECTION_LOCATION_CONFLICT' });
 });
+
+test('two tabs share a remote inventory read and use the normal host read budget', async t => {
+  const s = await setup(t); let release, reads = 0, budget;
+  const pending = new Promise(resolve => { release = resolve; });
+  s.remote.requestBackend = async (_route, options) => { reads++; budget = options.timeoutMs; return pending; };
+  const a = s.locations.list(), b = s.locations.list();
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(reads, 1); assert.equal(budget, 15_000);
+  release({ root: '/srv/development', collections: [], capabilities: { supported: true } });
+  assert.equal((await a).partial, false); assert.equal((await b).partial, false);
+});

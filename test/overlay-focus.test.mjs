@@ -3,6 +3,14 @@ import assert from 'node:assert/strict';
 import { createOverlayFocus, createActionConfirmation } from '../public/overlay-focus.js';
 import { spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
+import fs from 'node:fs';
+
+test('opening the sidebar focuses its non-input container instead of summoning the mobile keyboard', () => {
+  const source = fs.readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
+  assert.match(source, /\$\('sidebar'\)\.tabIndex=-1/);
+  assert.match(source, /const sidebarFocus=createOverlayFocus\(\{document,panel:\$\('sidebar'\),initialFocus:\$\('sidebar'\)/);
+  assert.doesNotMatch(source, /initialFocus:\$\('threadSearch'\)/);
+});
 
 function harness(mobile = true) {
   const document = { activeElement: null };

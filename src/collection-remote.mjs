@@ -2,9 +2,12 @@ import fs from 'node:fs';
 import http from 'node:http';
 import https from 'node:https';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
 import { pipeline } from 'node:stream/promises';
 
 const HOP_HEADERS = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
+const SUBMISSION_TTL_MS = 10 * 60 * 1000;
+const UNCERTAIN_SUBMISSION_ERRORS = new Set(['COLLECTION_REMOTE_UNAVAILABLE', 'COLLECTION_REMOTE_INVALID_REPLY', 'CODEX_RPC_TIMEOUT', 'CODEX_APP_SERVER_EXITED', 'CODEX_WEBSOCKET_DISCONNECTED']);
 function failure(code, message, status = 503) { return Object.assign(new Error(message), { code, status }); }
 function inside(root, candidate) { const relative = path.relative(root, candidate); return !relative || (!relative.startsWith('..' + path.sep) && relative !== '..' && !path.isAbsolute(relative)); }
 
@@ -33,6 +36,8 @@ export class RemoteCollections {
     this.policy = '';
     this.policyTask = null;
     this.pending = new Set();
+    this.submissions = new Map();
+    this.submitting = 0;
     this.closed = false;
     this.store = { assertPathOutsideCollections: candidate => this.assertPathOutsideCollections(candidate) };
   }
@@ -68,17 +73,58 @@ export class RemoteCollections {
     await this.login;
   }
 
-  async requestBackend(pathname, { method = 'GET', body, timeoutMs = 15_000 } = {}) {
+  async requestBackend(pathname, { method = 'GET', body, timeoutMs = 15_000, refreshAuth = true } = {}) {
     await this.ensureSession();
     let response;
+    const requestCookie = this.cookie;
     try {
       response = await fetch(new URL(pathname, this.url), { method, headers: { cookie: this.cookie, origin: this.origin, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
     } catch { throw failure('COLLECTION_REMOTE_UNAVAILABLE', '开发机集合后端暂时无法连接，请稍后重试。'); }
-    if (response.status === 401) { this.cookie = ''; this.policy = ''; }
+    if (response.status === 401) {
+      if (this.cookie === requestCookie) { this.cookie = ''; this.policy = ''; }
+      // A stale private relay session is not an offline development host.
+      // Retry authentication once for reads only; never replay a write.
+      if (refreshAuth && (method === 'GET' || method === 'HEAD')) {
+        await response.body?.cancel();
+        return this.requestBackend(pathname, { method, body, timeoutMs, refreshAuth: false });
+      }
+    }
     let value;
     try { value = await response.json(); } catch { throw failure('COLLECTION_REMOTE_INVALID_REPLY', '开发机集合后端返回了无效响应，请重试同步。'); }
-    if (!response.ok) throw failure(value.error || 'COLLECTION_REMOTE_ERROR', value.message || '开发机集合后端请求失败。', response.status === 401 ? 503 : response.status);
+    if (!response.ok) throw Object.assign(failure(value.error || 'COLLECTION_REMOTE_ERROR', value.message || '开发机集合后端请求失败。', response.status === 401 ? 503 : response.status), { backendReply: value });
     return value;
+  }
+
+  // Reserve remote writes at the public entry point as well. Older isolated
+  // gateways need not be restarted during an active turn to gain this guard.
+  // Only bounded JSON acknowledgments are buffered; SSE/files still stream.
+  async submit(url, envelope) {
+    const id = envelope.clientRequestId || envelope.params?.clientUserMessageId;
+    const thread = envelope.params?.threadId;
+    if (!['turn/start', 'turn/steer'].includes(envelope.method) || !id || !thread) throw failure('INVALID_CLIENT_REQUEST_ID', 'A scoped turn submission requires a message ID and thread.', 400);
+    if (this.closed) throw failure('COLLECTION_REMOTE_CLOSED', 'Remote collection connection is closed.');
+    const now = Date.now();
+    for (const [key, entry] of this.submissions) if (entry.expiresAt <= now) this.submissions.delete(key);
+    const key = JSON.stringify([url.searchParams.get('collection'), envelope.method, thread, id]);
+    const fingerprint = createHash('sha256').update(JSON.stringify([envelope.params.input, envelope.params.expectedTurnId || ''])).digest('hex');
+    const existing = this.submissions.get(key);
+    if (existing) {
+      if (existing.fingerprint !== fingerprint) throw failure('SUBMISSION_ID_CONFLICT', 'The message ID was already used for different input', 409);
+      return existing.promise;
+    }
+    if (this.pending.size + this.submitting >= this.maxPending) throw failure('COLLECTION_REMOTE_BUSY', '开发机集合连接繁忙，请稍后重试。');
+    this.submitting++;
+    const entry = { expiresAt: now + SUBMISSION_TTL_MS, fingerprint, promise: null };
+    entry.promise = Promise.resolve().then(async () => {
+      await this.syncControl();
+      return this.requestBackend(url.pathname + url.search, { method: 'POST', body: envelope, timeoutMs: 150_000 });
+    }).catch(error => {
+      if (!UNCERTAIN_SUBMISSION_ERRORS.has(error.code) && this.submissions.get(key) === entry) this.submissions.delete(key);
+      throw error;
+    }).finally(() => { this.submitting--; });
+    this.submissions.set(key, entry);
+    while (this.submissions.size > 1024) this.submissions.delete(this.submissions.keys().next().value);
+    return entry.promise;
   }
 
   async syncControl() {

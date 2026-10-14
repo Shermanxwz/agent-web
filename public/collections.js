@@ -65,6 +65,8 @@ export class CollectionsController {
     this.reloadPending=false;
     this.loadInFlight=null;
     this.bound=false;
+    this.refreshTimer=null;
+    this.refreshFailures=0;
   }
 
   get language() { return document.documentElement.lang?.startsWith('en')?'en':'zh'; }
@@ -125,7 +127,21 @@ export class CollectionsController {
       return this.data;
     }
     catch(error) { this.error=error; this.actionErrors.set('load',error); return null; }
-    finally { this.loading=false; this.render(); }
+    finally { this.loading=false; this.render(); this.scheduleRefresh(); }
+  }
+
+  scheduleRefresh() {
+    if(this.refreshTimer)clearTimeout(this.refreshTimer);
+    const failed=Boolean(this.error||this.data.partial);
+    this.refreshFailures=failed?Math.min(this.refreshFailures+1,4):0;
+    const delay=failed?Math.min(30_000,3000*2**(this.refreshFailures-1)):60_000;
+    this.refreshTimer=setTimeout(()=>{
+      this.refreshTimer=null;
+      if(typeof document==='undefined'||typeof window==='undefined')return;
+      if(document.visibilityState==='hidden'){this.scheduleRefresh();return}
+      void this.load({silent:true});
+    },delay);
+    this.refreshTimer?.unref?.();
   }
 
   async perform(key,action,{reload=true}={}) {
@@ -279,7 +295,7 @@ export class CollectionsController {
     const actions=make('div','collections-heading-actions'),createCollection=this.button('+', 'collections-icon-button',()=>this.openNameDialog({mode:'create'}),{disabled:locationPending,title:this.t('新建集合','New collection')}),rootSettings=this.button('⚙','collections-icon-button',()=>this.openRootDialog(),{disabled:locationPending,title:this.t('设置集合根目录','Collection root settings')});createCollection.setAttribute('aria-label',this.t('新建集合','New collection'));rootSettings.setAttribute('aria-label',this.t('设置集合根目录','Collection root settings'));actions.append(createCollection,rootSettings);header.append(title,actions);
     if(this.scope().collection){const normal=this.button(this.t('普通会话','Regular conversations'),'collections-normal-workspace',()=>this.leaveCollections());section.append(normal);}
     section.append(header);
-    if(this.data.partial){const note=make('div','collections-state error',this.t('远程开发机暂时离线，本机集合仍可使用。','Remote development host is unavailable; local collections remain available.'));note.append(this.button(this.t('重试同步','Retry sync'),'collections-retry',()=>void this.load()));section.append(note)}
+    if(this.data.partial){const note=make('div','collections-state warning',this.t('远程集合列表暂未同步，正在自动重试；已连接的会话可能仍正常运行。','Remote collection list is not synced yet. Retrying automatically; connected conversations may still be running.'));note.setAttribute('role','status');const error=this.data.locations?.find(item=>item.id==='remote')?.error;if(error?.message)note.title=error.message;note.append(this.button(this.t('重试同步','Retry sync'),'collections-retry',()=>void this.load()));section.append(note)}
     if(this.data.capabilities?.supported===false){section.append(make('div','collections-note',this.data.capabilities.message||this.t('当前后端未启用项目集合。','Collections are unavailable on this server.')));this.ensureHiddenThreadHost(section);return;}
     if(this.loading&&!this.data.collections.length){section.append(make('div','collections-state',this.t('正在读取集合…','Loading collections…')));this.ensureHiddenThreadHost(section);return;}
     if(!this.data.collections.length){
@@ -307,7 +323,7 @@ export class CollectionsController {
     const copy=this.button('', 'collection-card-copy',()=>this.selectCollection(collection)),name=make('strong','collection-name',text(collection.name||id)),meta=make('small','collection-meta',this.statusLabel(status));
     copy.setAttribute('aria-label',this.t(`进入集合：${text(collection.name||id)}`,`Open collection: ${text(collection.name||id)}`));
     if(scope.collection===id&&!scope.project)copy.setAttribute('aria-current','page');
-    copy.append(name);if(collection.location){meta.textContent=`${this.locationLabel(collection.location)}${status!=='active'?` · ${this.statusLabel(status)}`:''}${collection.available===false?` · ${this.t('离线','Offline')}`:''}`;copy.append(meta)}else if(status!=='active')copy.append(meta);
+    copy.append(name);if(collection.location){meta.textContent=`${this.locationLabel(collection.location)}${status!=='active'?` · ${this.statusLabel(status)}`:''}${collection.available===false?` · ${this.t('未同步','Not synced')}`:''}`;copy.append(meta)}else if(status!=='active')copy.append(meta);
     head.append(toggle,copy);card.append(head);
 
     const currentCollection=scope.collection===id&&!scope.project,primary=make('div','collection-card-primary-actions'),newThread=this.button(this.t('新建会话','New conversation'),'collection-new-thread',()=>this.openNewThread(collection),{disabled:status!=='active'||runtimeStopped||collection.available===false,title:this.t('在此集合中新建会话','Start a conversation in this collection')});
@@ -514,7 +530,7 @@ export function clearCollectionBrowserKeys(storage,id) {
 
 export function initCollectionsUI(options={}) {
   if(typeof window==='undefined'||typeof document==='undefined')return null;
-  const controller=new CollectionsController(options);controller.render();void controller.load();window.addEventListener('cweb:app-ready',()=>{controller.syncRuntimeContext();void controller.load({silent:true})});window.addEventListener('cweb:collection-stopped',event=>{const id=String(event.detail?.id||event.detail?.collectionId||'');if(!id||id===String(controller.scope().collection||'')){controller.syncRuntimeContext();void controller.load({silent:true})}});window.addEventListener('cweb:create-collection',()=>controller.openNameDialog({mode:'create'}));window.addEventListener('focus',()=>{if(controller.scope().collection&&controller.bridge?.getState?.()?.collectionStopped)void controller.load({silent:true})});window.addEventListener('storage',event=>{if(event.key==='cweb_lang')controller.render()});if(typeof MutationObserver==='function')new MutationObserver(()=>controller.render()).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});return controller;
+  const controller=new CollectionsController(options);controller.render();void controller.load();window.addEventListener('cweb:app-ready',()=>{controller.syncRuntimeContext();void controller.load({silent:true})});window.addEventListener('cweb:collection-stopped',event=>{const id=String(event.detail?.id||event.detail?.collectionId||'');if(!id||id===String(controller.scope().collection||'')){controller.syncRuntimeContext();void controller.load({silent:true})}});window.addEventListener('cweb:create-collection',()=>controller.openNameDialog({mode:'create'}));window.addEventListener('focus',()=>{if(controller.data.partial||controller.error||controller.scope().collection&&controller.bridge?.getState?.()?.collectionStopped)void controller.load({silent:true})});document.addEventListener?.('visibilitychange',()=>{if(document.visibilityState==='visible'&&(controller.data.partial||controller.error))void controller.load({silent:true})});window.addEventListener('storage',event=>{if(event.key==='cweb_lang')controller.render()});if(typeof MutationObserver==='function')new MutationObserver(()=>controller.render()).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});return controller;
 }
 
 if(typeof window!=='undefined'&&typeof document!=='undefined') {

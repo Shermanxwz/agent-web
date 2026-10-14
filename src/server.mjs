@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import http from 'node:http';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, createHash } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { config as hostConfig } from './config.mjs';
@@ -256,10 +256,10 @@ const runtimeBootId = defaultScope.state.bootId;
 const runtimeStartedAt = defaultScope.state.startedAt;
 const MACHINE_ONLY_SERVER_REQUESTS = new Set(PLATFORM_ONLY_SERVER_REQUESTS);
 
-function turnStartDedupeKey(method, params) {
+function turnStartDedupeKey(method, params, clientRequestId = '') {
   if (method !== 'turn/start' && method !== 'turn/steer') return '';
   const threadId = String(params?.threadId || '');
-  const clientUserMessageId = String(params?.clientUserMessageId || '');
+  const clientUserMessageId = String(clientRequestId || params?.clientUserMessageId || '');
   if (!threadId || !clientUserMessageId || clientUserMessageId.length > 256) return '';
   // `turn/start` and `turn/steer` use the same official client id field, but
   // are different operations. Never let a retry of one operation reuse the
@@ -272,13 +272,15 @@ function pruneTurnStartDedupe(now = Date.now()) {
   while (turnStartDedupe.size > TURN_START_DEDUPE_MAX) turnStartDedupe.delete(turnStartDedupe.keys().next().value);
 }
 
-async function requestOfficial(method, params, signal = null) {
-  const key = turnStartDedupeKey(method, params);
+async function requestOfficial(method, params, signal = null, clientRequestId = '') {
+  const key = turnStartDedupeKey(method, params, clientRequestId);
   if (!key) return codex.request(method, params, config.rpcTimeoutMs, signal);
+  const fingerprint = createHash('sha256').update(JSON.stringify([params.input, params.expectedTurnId || ''])).digest('hex');
   const now = Date.now();
   pruneTurnStartDedupe(now);
   const existing = turnStartDedupe.get(key);
   if (existing && existing.expiresAt > now) {
+    if (existing.fingerprint !== fingerprint) throw Object.assign(new Error('The message ID was already used for different input'), { status: 409, code: 'SUBMISSION_ID_CONFLICT' });
     turnStartDedupe.delete(key);
     turnStartDedupe.set(key, existing);
     return existing.promise;
@@ -286,12 +288,14 @@ async function requestOfficial(method, params, signal = null) {
   // A browser disconnect must not cancel a turn request after the official
   // runtime may already have accepted it; the client-side message id and this
   // cache are the duplicate-submission boundary for turn/start and turn/steer.
-  const entry = { expiresAt: now + TURN_START_DEDUPE_TTL_MS, promise: codex.request(method, params, config.rpcTimeoutMs) };
+  const entry = { expiresAt: now + TURN_START_DEDUPE_TTL_MS, fingerprint, promise: codex.request(method, params, config.rpcTimeoutMs) };
   turnStartDedupe.set(key, entry);
   pruneTurnStartDedupe(now);
   try { return await entry.promise; }
   catch (error) {
-    if (turnStartDedupe.get(key) === entry) turnStartDedupe.delete(key);
+    // An upstream timeout/disconnection does not prove rejection. Keep that
+    // uncertain result reserved; retrying its ID must not submit a new Turn.
+    if (!['CODEX_RPC_TIMEOUT', 'CODEX_APP_SERVER_EXITED', 'CODEX_WEBSOCKET_DISCONNECTED'].includes(error.code) && turnStartDedupe.get(key) === entry) turnStartDedupe.delete(key);
     throw error;
   }
 }
@@ -897,6 +901,9 @@ function jsonObjectBody(body) {
 
 function methodEnvelope(body) {
   const value = jsonObjectBody(body);
+  if (value.clientRequestId !== undefined && (typeof value.clientRequestId !== 'string' || !value.clientRequestId || value.clientRequestId.length > 256 || /[\u0000-\u001f\u007f]/.test(value.clientRequestId))) {
+    throw Object.assign(new Error('Invalid client request ID'), { status: 400, code: 'INVALID_CLIENT_REQUEST_ID' });
+  }
   if (typeof value.method !== 'string' || !value.method.trim() || value.method.length > 256) {
     const error = new Error('JSON-RPC method must be a non-empty string of at most 256 characters');
     error.status = 400;
@@ -1287,7 +1294,7 @@ async function api(req, res, url) {
     try {
       const params = managedParams(body.method, body.params);
       await guardCollectionRequest(body.method, params);
-      result = await requestOfficial(body.method, params, disconnect?.signal);
+      result = await requestOfficial(body.method, params, disconnect?.signal, body.clientRequestId);
       const scope = collectionContext.getStore();
       if (scope?.collection && scope.collectionOnly && body.method === 'thread/list') {
         result = filterCollectionThreadList(scope, result);
@@ -1782,6 +1789,10 @@ const server = http.createServer(async (req, res) => {
           if (!config.experimental && EXPERIMENTAL_ONLY_CLIENT_REQUESTS.has(envelope.method)) return rejectExperimentalMethod(res, envelope.method);
           if (!controlState.webWriteEnabled && methodRisk(envelope.method) !== 'read') return rejectWebWrite(res, envelope.method);
           if (!accessAllows(envelope.method)) return json(res, 403, { error: 'METHOD_BLOCKED_BY_ACCESS_PROFILE', profile: config.accessProfile });
+          if (req.method === 'POST' && turnStartDedupeKey(envelope.method, envelope.params, envelope.clientRequestId)) {
+            try { return json(res, 200, await remoteCollections.submit(url, envelope)); }
+            catch (error) { if (error.backendReply) return json(res, error.status, error.backendReply); throw error; }
+          }
           body = JSON.stringify(envelope);
         } else if (!controlState.webWriteEnabled || config.accessProfile === 'read') return rejectWebWrite(res, 'collections/manage');
       }

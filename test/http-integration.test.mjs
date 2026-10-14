@@ -93,7 +93,7 @@ process.exit(2);
 `,{mode:0o755});return file;
 }
 
-function fakeTurnStartDedupeCodex(dir){
+function fakeTurnStartDedupeCodex(dir,{legacy=false,responseDelay=30}={}){
   const file=path.join(dir,'codex');
   fs.writeFileSync(file,`#!/usr/bin/env node
 const fs=require('node:fs'), path=require('node:path'), readline=require('node:readline');
@@ -102,7 +102,7 @@ if(args[0]==='--version'){console.log('codex-cli 9.9.9-dedupe-test');process.exi
 if(args[0]==='app-server'&&args[1]==='generate-json-schema'){
  const out=args[args.indexOf('--out')+1];fs.mkdirSync(out,{recursive:true});
  const variant=(method,ref)=>({title:method,properties:{id:{},method:{enum:[method]},params:{$ref:'#/definitions/'+ref}},required:['id','method','params']});
- const req={definitions:{InitializeParams:{type:'object',properties:{clientInfo:{type:'object'}}},TurnStartParams:{type:'object',properties:{threadId:{type:'string'},input:{type:'array'},clientUserMessageId:{type:['string','null']}},required:['threadId','input']}},oneOf:[variant('initialize','InitializeParams'),variant('turn/start','TurnStartParams')]};
+ const req={definitions:{InitializeParams:{type:'object',properties:{clientInfo:{type:'object'}}},TurnStartParams:{type:'object',properties:{threadId:{type:'string'},input:{type:'array'},${legacy?'':"clientUserMessageId:{type:['string','null']}"}},required:['threadId','input']}},oneOf:[variant('initialize','InitializeParams'),variant('turn/start','TurnStartParams')]};
  const empty={definitions:{},oneOf:[]};
  for(const [name,data] of [['ClientRequest.json',req],['ClientNotification.json',empty],['ServerRequest.json',empty],['ServerNotification.json',empty]])fs.writeFileSync(path.join(out,name),JSON.stringify(data));process.exit(0);
 }
@@ -113,7 +113,7 @@ if(args[0]==='app-server'&&args[1]==='generate-ts'){
 }
 if(args[0]==='app-server'){
  let starts=0;const rl=readline.createInterface({input:process.stdin});
- rl.on('line',line=>{const m=JSON.parse(line);if(m.method==='initialize')return console.log(JSON.stringify({id:m.id,result:{codexHome:'/fake',platformFamily:'unix',platformOs:'linux'}}));if(m.method==='initialized')return;if(m.method==='turn/start'){const count=++starts;return setTimeout(()=>console.log(JSON.stringify({id:m.id,result:{turn:{id:'turn-'+count,status:'inProgress'},count}})),30)}if(m.id!==undefined)console.log(JSON.stringify({id:m.id,result:{}}));});return;
+ rl.on('line',line=>{const m=JSON.parse(line);if(m.method==='initialize')return console.log(JSON.stringify({id:m.id,result:{codexHome:'/fake',platformFamily:'unix',platformOs:'linux'}}));if(m.method==='initialized')return;if(m.method==='turn/start'){const count=++starts;fs.writeFileSync(${JSON.stringify(path.join(dir,'native-start-count'))},String(count));return setTimeout(()=>console.log(JSON.stringify({id:m.id,result:{turn:{id:'turn-'+count,status:'inProgress'},count,sawNativeClientId:Object.hasOwn(m.params,'clientUserMessageId')}})),${responseDelay})}if(m.id!==undefined)console.log(JSON.stringify({id:m.id,result:{}}));});return;
 }
 process.exit(2);
 `,{mode:0o755});return file;
@@ -336,6 +336,32 @@ test('repeating one Web turn/start id reuses the in-flight official result', asy
   const send=clientUserMessageId=>fetch(url+'/api/rpc',{method:'POST',headers:{'content-type':'application/json',origin,cookie},body:JSON.stringify({method:'turn/start',params:{threadId:'thread-1',input:[{type:'text',text:'dedupe',text_elements:[]}],clientUserMessageId}})});
   const [first,second]=await Promise.all([send('web-dedupe-1'),send('web-dedupe-1')]);assert.equal(first.status,200,logs);assert.equal(second.status,200,logs);const a=await first.json(),b=await second.json();assert.equal(a.result.count,1);assert.equal(b.result.count,1);assert.equal(a.result.turn.id,b.result.turn.id);
   const third=await send('web-dedupe-2');assert.equal(third.status,200,logs);assert.equal((await third.json()).result.count,2);
+  child.kill('SIGTERM');await new Promise(resolve=>child.once('exit',resolve));
+});
+
+test('gateway message IDs prevent replays on a CLI without the native ID field, including a lost response', async t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cweb-legacy-delivery-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const codex=fakeTurnStartDedupeCodex(dir,{legacy:true,responseDelay:180}),port=await getFreePort(),url=`http://127.0.0.1:${port}`;
+  const child=spawn(process.execPath,['src/server.mjs'],{cwd:root,env:{...process.env,CWEB_CODEX_BIN:codex,CWEB_STATE_DIR:path.join(dir,'state'),CWEB_COLLECTION_ROOT:path.join(dir,'collections'),CWEB_WORKSPACE:dir,CWEB_HOST:'127.0.0.1',CWEB_PORT:String(port),CWEB_REQUIRE_AUTH:'0',CWEB_MCP_APPS:'0'},stdio:['ignore','pipe','pipe']});
+  let logs='';child.stdout.on('data',value=>logs+=value);child.stderr.on('data',value=>logs+=value);t.after(()=>{if(child.exitCode===null)child.kill('SIGTERM')});await waitReady(url,child);
+  const send=(id,text='fixture',signal)=>fetch(url+'/api/rpc',{method:'POST',headers:{'content-type':'application/json',origin:url},signal,body:JSON.stringify({method:'turn/start',clientRequestId:id,params:{threadId:'one',input:[{type:'text',text}]}})});
+  const controller=new AbortController(),lost=send('same-message','fixture',controller.signal).catch(()=>null);
+  for(let i=0;i<50&&!fs.existsSync(path.join(dir,'native-start-count'));i++)await new Promise(resolve=>setTimeout(resolve,5));
+  controller.abort();await lost;
+  const retry=await send('same-message'),body=await retry.json();assert.equal(retry.status,200,logs);assert.equal(body.result.count,1);assert.equal(body.result.sawNativeClientId,false);
+  const conflict=await send('same-message','different message');assert.equal(conflict.status,409);assert.equal(fs.readFileSync(path.join(dir,'native-start-count'),'utf8'),'1');
+  const invalid=await send('x'.repeat(257));assert.equal(invalid.status,400);
+  const intentional=await send('another-message');assert.equal((await intentional.json()).result.count,2);
+  child.kill('SIGTERM');await new Promise(resolve=>child.once('exit',resolve));
+});
+
+test('an upstream timeout retains its delivery reservation instead of blindly submitting again', async t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cweb-uncertain-delivery-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const codex=fakeTurnStartDedupeCodex(dir,{legacy:true,responseDelay:3000}),port=await getFreePort(),url=`http://127.0.0.1:${port}`;
+  const child=spawn(process.execPath,['src/server.mjs'],{cwd:root,env:{...process.env,CWEB_CODEX_BIN:codex,CWEB_STATE_DIR:path.join(dir,'state'),CWEB_COLLECTION_ROOT:path.join(dir,'collections'),CWEB_WORKSPACE:dir,CWEB_HOST:'127.0.0.1',CWEB_PORT:String(port),CWEB_REQUIRE_AUTH:'0',CWEB_MCP_APPS:'0',CWEB_RPC_TIMEOUT_MS:'1000'},stdio:['ignore','pipe','pipe']});
+  t.after(()=>{if(child.exitCode===null)child.kill('SIGTERM')});await waitReady(url,child);
+  const send=()=>fetch(url+'/api/rpc',{method:'POST',headers:{'content-type':'application/json',origin:url},body:JSON.stringify({method:'turn/start',clientRequestId:'uncertain-once',params:{threadId:'one',input:[{type:'text',text:'fixture'}]}})});
+  assert.equal((await send()).status,504);assert.equal((await send()).status,504);assert.equal(fs.readFileSync(path.join(dir,'native-start-count'),'utf8'),'1');
   child.kill('SIGTERM');await new Promise(resolve=>child.once('exit',resolve));
 });
 

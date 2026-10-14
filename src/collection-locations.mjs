@@ -13,6 +13,7 @@ export class CollectionLocations {
     this.file = path.join(stateDir, 'collection-location.json');
     this.location = remote ? 'remote' : 'local';
     this.remoteInventory = null;
+    this.remoteRead = null;
     this.queue = Promise.resolve();
   }
 
@@ -55,7 +56,17 @@ export class CollectionLocations {
     const local = await this.local.list();
     let remote = null, remoteError = null;
     if (this.remote) {
-      try { remote = await this.remote.requestBackend('/api/collections', { timeoutMs: 4000 }); this.remoteInventory = remote; }
+      try {
+        // Tabs share one inventory read, but not their event streams. A busy
+        // development host needs the normal read budget, not a 4s deadline.
+        if (!this.remoteRead) {
+          const task = this.remote.requestBackend('/api/collections', { timeoutMs: 15_000 });
+          this.remoteRead = task;
+          task.finally(() => { if (this.remoteRead === task) this.remoteRead = null; }).catch(() => {});
+        }
+        remote = await this.remoteRead;
+        this.remoteInventory = remote;
+      }
       catch (error) { remoteError = { code: error.code, message: error.message }; remote = this.remoteInventory; }
     }
     const locations = [{ id: 'local', root: local.root, available: true, capabilities: local.capabilities, ...(local.error ? { error: local.error } : {}) }];

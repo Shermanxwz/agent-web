@@ -85,7 +85,7 @@ test('composer keeps workspace selection in the primary new-thread flow and supp
   assert.match(app, /const request=rpc\('turn\/start'/);
   assert.match(app, /clearComposer\(\);const r=await request/);
   assert.match(app, /restoreComposerFromAttempt/);
-  assert.match(app, /if\(localWebTurnActive\(\)\)\{await steerPrompt/);
+  assert.match(app, /localWebTurnActive\(\)[^\{]*\)\{await steerPrompt/);
   assert.match(app, /isUncertainSendError/);
   assert.match(app, /markWebTurnStartUnknown/);
   assert.match(app, /reconcilePendingSubmission/);

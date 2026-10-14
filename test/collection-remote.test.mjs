@@ -35,6 +35,7 @@ async function backend(t) {
       json({ root: '/native', collections: [{ id: 'c-test', path: '/native/c-test' }] }); return;
     }
     if (url.pathname === '/api/methods') { json({ requests: [{ method: 'future/native/read' }] }); return; }
+    if (url.pathname === '/api/rpc' && bytes.length && JSON.parse(bytes).params?.input?.[0]?.text === 'lost-response') await new Promise(resolve => setTimeout(resolve, 100));
     res.setHeader('set-cookie', 'never-expose-this=secret');
     json({ result: { remote: true, method: req.method, bytes: bytes.length, params: bytes.length && req.headers['content-type'] === 'application/json' ? JSON.parse(bytes) : null } });
   });
@@ -44,6 +45,25 @@ async function backend(t) {
 }
 function tokenFile(directory, token) { const file = path.join(directory, 'remote-token'); fs.writeFileSync(file, token, { mode: 0o600 }); return file; }
 
+test('expired relay authentication refreshes a read once without reporting a healthy host offline', async t => {
+  const directory = temporary(t); let logins = 0, reads = 0;
+  const server = http.createServer(async (req, res) => {
+    for await (const _chunk of req) { /* consume fixture request */ }
+    res.setHeader('content-type', 'application/json');
+    if (req.url === '/api/login') { logins++; res.setHeader('set-cookie', 'cweb_session=fresh-session; HttpOnly'); res.end('{"ok":true}'); return; }
+    reads++; if (req.headers.cookie !== 'cweb_session=fresh-session') { res.statusCode = 401; res.end('{"error":"AUTH_REQUIRED"}'); return; }
+    res.end('{"root":"/srv/development","collections":[]}');
+  });
+  const url = await listen(server); t.after(() => { server.closeAllConnections(); server.close(); });
+  const relay = new RemoteCollections({ url, tokenFile: tokenFile(directory, 'private-test-token-'.repeat(3)), origin: url });
+  await relay.init(); t.after(() => relay.close()); relay.cookie = 'cweb_session=old1';
+  assert.equal((await relay.requestBackend('/api/collections')).root, '/srv/development');
+  assert.equal(logins, 1); assert.equal(reads, 2);
+  relay.cookie = 'cweb_session=old2';
+  await assert.rejects(relay.requestBackend('/api/control', { method: 'POST', body: {} }), error => error.code === 'AUTH_REQUIRED' && error.status === 503);
+  assert.equal(reads, 3, 'a write is never replayed'); assert.equal(logins, 1);
+});
+
 test('remote backend requires a private token and encrypted or loopback transport', async t => {
   const dir = temporary(t), file = tokenFile(dir, 'x'.repeat(48));
   assert.throws(() => new RemoteCollections({ url: 'http://public.example', tokenFile: file }), /HTTPS|loopback/);
@@ -52,6 +72,32 @@ test('remote backend requires a private token and encrypted or loopback transpor
   fs.chmodSync(file, 0o644);
   const client = new RemoteCollections({ url: 'http://127.0.0.1:1', tokenFile: file });
   await assert.rejects(client.init(), /private regular file/);
+});
+
+test('remote turn IDs coalesce concurrent and lost-response retries without restarting the isolated gateway', async t => {
+  const dir = temporary(t), remote = await backend(t);
+  const relay = new RemoteCollections({ url: remote.url, tokenFile: tokenFile(dir, remote.token), origin: 'https://web.test' });
+  await relay.init(); t.after(() => relay.close());
+  const url = new URL('/api/rpc?collection=c-test', 'http://local');
+  const envelope = { method: 'turn/start', clientRequestId: 'fixed-id', params: { threadId: 'same-thread', input: [{ type: 'text', text: 'once' }] } };
+  const [one, two] = await Promise.all([relay.submit(url, envelope), relay.submit(url, envelope)]);
+  assert.deepEqual(one, two); assert.deepEqual(await relay.submit(url, envelope), one);
+  assert.equal(remote.seen.filter(item => item.path === '/api/rpc?collection=c-test').length, 1);
+  await assert.rejects(relay.submit(url, { ...envelope, params: { ...envelope.params, input: [{ type: 'text', text: 'different' }] } }), error => error.status === 409);
+  await relay.submit(new URL('/api/rpc?collection=c-other', 'http://local'), envelope);
+  await relay.submit(url, { ...envelope, method: 'turn/steer', params: { ...envelope.params, expectedTurnId: 'active-turn' } });
+  assert.equal(remote.seen.filter(item => item.path.startsWith('/api/rpc?')).length, 3, 'collection and start/steer are separate scopes');
+});
+
+test('remote turn uncertainty stays reserved, whereas a definite rejection permits correction', async t => {
+  const dir = temporary(t); let calls = 0, mode = 'uncertain';
+  const relay = new RemoteCollections({ url: 'http://127.0.0.1:1', tokenFile: tokenFile(dir, 'private-token-'.repeat(4)) });
+  await relay.init(); t.after(() => relay.close()); relay.syncControl = async () => {};
+  relay.requestBackend = async () => { calls++; if (mode === 'uncertain') throw Object.assign(Error('lost response'), { code: 'COLLECTION_REMOTE_UNAVAILABLE' }); if (mode === 'reject') throw Object.assign(Error('bad input'), { code: 'INVALID_PARAMS', status: 400 }); return { result: { turn: { id: 'accepted' } } }; };
+  const url = new URL('/api/rpc?collection=c-test', 'http://local'), envelope = { method: 'turn/start', clientRequestId: 'fixed', params: { threadId: 'thread', input: [] } };
+  await assert.rejects(relay.submit(url, envelope)); await assert.rejects(relay.submit(url, envelope)); assert.equal(calls, 1);
+  mode = 'reject'; const rejected = { ...envelope, clientRequestId: 'new-id' }; await assert.rejects(relay.submit(url, rejected));
+  mode = 'ok'; assert.equal((await relay.submit(url, rejected)).result.turn.id, 'accepted'); assert.equal(calls, 3); assert.equal(relay.submitting, 0);
 });
 
 test('collection relay streams attachments and SSE, strips credentials, and never leaks backend cookies', async t => {
@@ -123,6 +169,18 @@ test('actual gateway isolates ordinary routes, authenticates collection relay, g
   const methods = await fetch(reserved + '/api/methods?collection=c-test', { headers }); assert.equal((await methods.json()).requests[0].method, 'future/native/read');
   const local = await fetch(reserved + '/api/rpc', { method: 'POST', headers, body: JSON.stringify({ method: 'thread/list', params: {} }) }); assert.equal((await local.json()).result.data[0].id, 'local-only');
   const forwarded = await fetch(reserved + '/api/rpc?collection=c-test', { method: 'POST', headers, body: JSON.stringify({ method: 'future/native/read', params: { native: true } }) }); assert.equal((await forwarded.json()).result.params.method, 'future/native/read');
+  const remoteTurn = { method: 'turn/start', clientRequestId: 'relay-message', params: { threadId: 'remote-thread', input: [{ type: 'text', text: 'send once' }] } };
+  const remoteSend = () => fetch(reserved + '/api/rpc?collection=c-test', { method: 'POST', headers, body: JSON.stringify(remoteTurn) });
+  const [firstRemote, secondRemote] = await Promise.all([remoteSend(), remoteSend()]); assert.equal(firstRemote.status, 200); assert.deepEqual(await firstRemote.json(), await secondRemote.json());
+  assert.equal(remote.seen.filter(item => item.path === '/api/rpc?collection=c-test' && JSON.parse(item.bytes).method === 'turn/start').length, 1);
+  const lostEnvelope = { ...remoteTurn, clientRequestId: 'lost-relay-response', params: { ...remoteTurn.params, input: [{ type: 'text', text: 'lost-response' }] } };
+  const cancelled = new AbortController();
+  const lost = fetch(reserved + '/api/rpc?collection=c-test', { method: 'POST', headers, body: JSON.stringify(lostEnvelope), signal: cancelled.signal }).then(() => null, error => error);
+  for (let attempt = 0; attempt < 100 && !remote.seen.some(item => item.path === '/api/rpc?collection=c-test' && JSON.parse(item.bytes).clientRequestId === lostEnvelope.clientRequestId); attempt++) await new Promise(resolve => setTimeout(resolve, 5));
+  assert(remote.seen.some(item => item.path === '/api/rpc?collection=c-test' && JSON.parse(item.bytes).clientRequestId === lostEnvelope.clientRequestId));
+  cancelled.abort(); assert.equal((await lost)?.name, 'AbortError');
+  const recovered = await fetch(reserved + '/api/rpc?collection=c-test', { method: 'POST', headers, body: JSON.stringify(lostEnvelope) }); assert.equal(recovered.status, 200); await recovered.json();
+  assert.equal(remote.seen.filter(item => item.path === '/api/rpc?collection=c-test' && JSON.parse(item.bytes).clientRequestId === lostEnvelope.clientRequestId).length, 1, 'browser disconnect never cancels or replays an accepted remote submit');
   const inventory = await (await fetch(reserved + '/api/collections', { headers })).json();
   assert.equal(inventory.locations.length, 2); assert.equal(inventory.location, 'remote');
   assert.equal(inventory.collections.find(item => item.id === managedLocal.id).location, 'local');
