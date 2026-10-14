@@ -8,7 +8,8 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
-function freePort(){return new Promise((resolve,reject)=>{const s=net.createServer();s.once('error',reject);s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p));});});}
+// A random port outside the kernel's ephemeral range, so no listen(0) of another test can take it before the bind.
+function freePort(attempt=0){return new Promise((resolve,reject)=>{const p=10000+Math.floor(Math.random()*20000),s=net.createServer();s.once('error',e=>attempt<20?resolve(freePort(attempt+1)):reject(e));s.listen(p,'127.0.0.1',()=>s.close(()=>resolve(p)));});}
 function variant(method, ref){return {title:method,properties:{id:{},method:{enum:[method]},params:{$ref:`#/definitions/${ref}`}},required:['id','method','params']};}
 function fakeCodex(dir, logFile){
  const file=path.join(dir,'codex');

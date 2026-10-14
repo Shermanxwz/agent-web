@@ -11,14 +11,15 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const nodeBin = process.execPath;
 
 function freePort() {
-  return new Promise((resolve, reject) => {
+  // A random port outside the kernel's ephemeral range, so a port another test got from listen(0) cannot be handed out
+  // again between this probe and the server's own bind.
+  const tryPort = (attempt) => new Promise((resolve, reject) => {
+    const port = 10_000 + Math.floor(Math.random() * 20_000);
     const server = net.createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const port = server.address().port;
-      server.close(() => resolve(port));
-    });
+    server.once('error', (error) => (attempt < 20 ? resolve(tryPort(attempt + 1)) : reject(error)));
+    server.listen(port, '127.0.0.1', () => server.close(() => resolve(port)));
   });
+  return tryPort(0);
 }
 
 function fakeCollectionCodex(directory) {
