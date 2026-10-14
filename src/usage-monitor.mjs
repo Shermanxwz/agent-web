@@ -284,6 +284,8 @@ export class RateLimitMonitor {
     } catch (error) {
       this.#options.log.warn(`rate limits not read: ${error?.code || error?.name || 'error'}`);
       this.#commit(this.#windows, true);
+      // A failed read (an app server still starting, say) is tried again once the gap has passed, while a page is open.
+      if (this.#options.hasClients()) this.#request(this.#now() + RATE_LIMIT_GAP_MS);
     }
   }
 

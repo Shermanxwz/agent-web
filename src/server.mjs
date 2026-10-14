@@ -1160,6 +1160,7 @@ async function api(req, res, url) {
 
   if (pathname === '/api/control' && req.method === 'GET') return json(res, 200, { control: controlSnapshot() });
   if (pathname === '/api/usage' && req.method === 'GET') {
+    if (url.searchParams.get('refresh') !== '1' && rateLimits.snapshot().stale) rateLimits.ready();
     const usage = url.searchParams.get('refresh') === '1' ? await rateLimits.refresh() : rateLimits.snapshot();
     return json(res, 200, { usage });
   }
