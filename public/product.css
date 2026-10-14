@@ -333,3 +333,18 @@ button:disabled { cursor:not-allowed; }
   .composer-card textarea{max-height:88px}
 }
 @keyframes cweb-sync-spin{to{transform:rotate(360deg)}}
+
+/* The sidebar's rate-limit meter (usage-meter.js): one button, a row per window of the main Codex bucket. The bar shows
+   what is left; warning and danger colours come at 70 % and 90 % used. Stale figures are dimmed. */
+.sidebar-usage { min-width: 0; }
+.usage-meter { display: grid; gap: 4px; width: 100%; min-width: 0; padding: 6px 8px; border: 0; border-radius: 9px; background: none; color: var(--muted); font: inherit; text-align: left; cursor: pointer; }
+.usage-meter:hover { background: var(--hover); }
+.usage-meter.is-stale { opacity: .55; }
+.usage-line { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; align-items: center; gap: 8px; min-width: 0; font-size: 11px; line-height: 1.3; }
+.usage-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.usage-bar { height: 4px; overflow: hidden; border-radius: 999px; background: var(--line); }
+.usage-fill { display: block; height: 100%; border-radius: inherit; background: var(--faint); transition: width .25s ease; }
+.usage-fill.is-warning { background: var(--warn); }
+.usage-fill.is-danger { background: var(--bad); }
+.usage-value { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+@media (max-width: 760px) { .usage-meter { min-height: 44px; } }

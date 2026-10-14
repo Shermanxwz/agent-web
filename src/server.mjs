@@ -9,6 +9,7 @@ import { RemoteCollections } from './collection-remote.mjs';
 import { CollectionLocations } from './collection-locations.mjs';
 import { browseCollectionDirectories, createCollectionDirectory } from './collection-directories.mjs';
 import { applyCollectionMemory } from './collection-memory.mjs';
+import { RATE_LIMIT_EVENT, RATE_LIMIT_STATE_NAME, RateLimitMonitor } from './usage-monitor.mjs';
 const config = scopedConfig(hostConfig);
 import {
   ATTACHMENT_DIRECTORY,
@@ -199,6 +200,15 @@ const codexOptions = {
 const defaultCodex = new CodexAppServer(codexOptions);
 const defaultScope = { client: defaultCodex, state: runtimeState() };
 const scopeState = () => (collectionContext.getStore() || defaultScope).state;
+// The account's rate limits for the sidebar meter. Every collection runtime signs in with the same account, so their
+// turns and notifications feed this monitor too, but every read goes through the default runtime.
+const rateLimits = new RateLimitMonitor({
+  read: () => defaultCodex.request('account/rateLimits/read', {}, config.rpcTimeoutMs),
+  publish: (snapshot) => pushEvent(RATE_LIMIT_EVENT, snapshot),
+  stateFile: path.join(config.stateDir, RATE_LIMIT_STATE_NAME),
+  hasClients: () => sseClients.size > 0,
+  log: { warn: (message) => console.error(`[usage] ${message}`) },
+});
 const codex = new Proxy({}, { get(_target, key) {
   const client = collectionContext.getStore()?.client || defaultCodex;
   const value = client[key];
@@ -540,7 +550,7 @@ function notificationOwnerPath(scope, message) {
 
 function collectionEventPayload(type, payload, client, scope) {
   if (!client.collectionId) return payload;
-  if (type === 'controlChanged' || COLLECTION_RUNTIME_EVENTS.has(type)) return payload;
+  if (type === 'controlChanged' || type === RATE_LIMIT_EVENT || COLLECTION_RUNTIME_EVENTS.has(type)) return payload;
   if (type === 'serverRequestsCleared') {
     const ids = Array.isArray(payload?.ids) ? payload.ids : [];
     const owners = requestOwnerMap(scope);
@@ -633,7 +643,7 @@ function pushEvent(type, payload) {
   const id = scope?.collection?.id || '';
   let sharedFrame = null;
   for (const [res, client] of sseClients) {
-    if (type !== 'controlChanged' && client.collectionId !== id) continue;
+    if (type !== 'controlChanged' && type !== RATE_LIMIT_EVENT && client.collectionId !== id) continue;
     const visiblePayload = collectionEventPayload(type, payload, client, scope);
     if (visiblePayload === undefined) continue;
     if (visiblePayload === payload) {
@@ -739,6 +749,8 @@ on('notification', (message) => {
   }
   observeOfficialPlanLifecycle(message);
   observeRunningTurn(message);
+  if (message.method === 'turn/completed') rateLimits.turnCompleted();
+  if (message.method === 'account/rateLimits/updated') rateLimits.notified(message.params?.rateLimits);
   if (OFFICIAL_PLAN_TERMINAL_METHODS.has(message.method)) applyPendingCollectionChoice();
   pushEvent('notification', message);
   if (message.method === 'serverRequest/resolved') {
@@ -769,7 +781,10 @@ on('exit', (value) => {
   console.error(`[codex] child exited pid=${value.pid ?? 'unknown'} code=${value.code ?? 'null'} signal=${value.signal ?? 'null'} killed=${value.killed ? 'yes' : 'no'} pending=${(value.pendingMethods || []).join(',') || 'none'}`);
   pushEvent('codexExit', value);
 });
-on('ready', (initialize) => { scopeState().fatalCodexError = null; scopeState().restartAttempt = 0; pushEvent('codexReady', { initialize }); });
+on('ready', (initialize) => {
+  scopeState().fatalCodexError = null; scopeState().restartAttempt = 0; pushEvent('codexReady', { initialize });
+  if (client === defaultCodex) rateLimits.ready();
+});
 on('crash', (error) => { activeOfficialPlans.clear(); scopeState().turns.clear(); requestOwnerMap(scope)?.clear(); scopeState().fatalCodexError = error.message; pushEvent('codexError', { message: error.message, code: error.code || null }); scheduleCodexRestart(); });
 
 }
@@ -1144,6 +1159,10 @@ async function api(req, res, url) {
   }
 
   if (pathname === '/api/control' && req.method === 'GET') return json(res, 200, { control: controlSnapshot() });
+  if (pathname === '/api/usage' && req.method === 'GET') {
+    const usage = url.searchParams.get('refresh') === '1' ? await rateLimits.refresh() : rateLimits.snapshot();
+    return json(res, 200, { usage });
+  }
   if (pathname === '/api/control' && req.method === 'POST') {
     if (!requireOrigin(req, res)) return;
     const body = jsonObjectBody(await readJson(req, 64 * 1024));

@@ -41,6 +41,10 @@ The ordinary workspace gateway writes no append-only conversation or runtime log
 
 Optional [native remote collections](docs/REMOTE_COLLECTIONS.md) use the same gateway and collection lifecycle on a development host, reached through an authenticated private HTTP relay over SSH. Collection RPC schemas, isolation, uploads and cleanup are evaluated on the execution host; the relay streams bytes without creating a parallel Codex protocol or copying session state. Ordinary conversations retain their original official service and local state. A public-gateway/tunnel restart does not own or kill accepted remote turns; a remote-backend restart has the existing managed-runtime interruption semantics.
 
+## Account rate-limit meter
+
+The sidebar shows the main `codex` rate-limit windows of the signed-in account (`src/usage-monitor.mjs`). The gateway keeps one snapshot for every browser: it is read at app-server start, 3 s after a turn completes, and 3 s after an `account/rateLimits/updated` notification (whose payload applies at once); while a browser is connected it is also read every 5 min. Automatic reads are at least 30 s apart and never overlap. `GET /api/usage?refresh=1` starts a read when the last attempt is older than 15 s and waits at most 10 s. A changed snapshot is pushed as the `rateLimitsChanged` SSE event; the last figures that changed are saved as `rate-limits.json` in the state folder and shown stale after a restart until a read succeeds. The meter lives in `public/usage-meter.js` and its pure rows in `public/usage-meter-core.js`; a click opens the usage dialog.
+
 ## MCP Apps
 
 The capability is fixed during App Server initialization and flows downstream to MCP sessions. `mcpToolCall.appContext.resourceUri` (or the compatibility resource URI) selects the `ui://` resource. The host reads it through official `mcpServer/resource/read`, validates the MIME/profile and size, then sends raw HTML plus approved CSP/permissions to the outer Sandbox Proxy.
