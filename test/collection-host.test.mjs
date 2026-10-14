@@ -198,3 +198,57 @@ test('an archive completed during capability probing cannot restart a stale acti
   assert.equal(clients.length, 0);
   assert.equal(host.runtimes.size, 0);
 });
+
+async function fakeMcpCli(t, names) {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'cweb-host-mcp-'));
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'fake-codex');
+  const listing = JSON.stringify(names.map((name) => ({ name, transport: { type: 'stdio' } })));
+  await fs.writeFile(file, `#!/bin/sh\nprintf '%s' '${listing}'\n`, { mode: 0o755 });
+  return file;
+}
+
+test('MCP choice must be bound on this host, while stored names can always be removed', async (t) => {
+  const codexBin = await fakeMcpCli(t, ['alpha', 'beta']);
+  const { host, collection } = await setup(t, { codexOptions: { codexBin } });
+  assert.deepEqual(await host.mcpChoice(['alpha']), ['alpha']);
+  await assert.rejects(host.mcpChoice(['gamma']), { code: 'MCP_SERVER_UNAVAILABLE', status: 400 });
+
+  await host.store.setMcpServers(collection.id, ['alpha', 'gone']);
+  host.options.codexBin = path.join(os.tmpdir(), `missing-codex-${process.pid}`);
+  assert.deepEqual((await host.setMcpServers(collection.id, ['alpha'])).collection.mcpServers, ['alpha']);
+  await assert.rejects(host.setMcpServers(collection.id, ['alpha', 'new']), { code: 'MCP_SERVERS_UNAVAILABLE' });
+});
+
+test('changing the MCP choice stops an idle runtime, but defers while a turn or request is running', async (t) => {
+  const codexBin = await fakeMcpCli(t, ['alpha', 'beta']);
+  const seen = [];
+  const { host, collection, clients } = await setup(t, {
+    codexOptions: { codexBin },
+    runtimeFactory: async ({ collection: record }) => {
+      seen.push(record.mcpServers);
+      const client = { isReady: () => !client.closed, closed: false, async closeAsync() { client.closed = true; } };
+      clients.push(client);
+      return client;
+    },
+  });
+  assert.equal((await host.setMcpServers(collection.id, ['alpha'])).runtime, 'none');
+
+  await host.context(collection.id);
+  assert.deepEqual(seen, [['alpha']]);
+  const state = host.runtimes.get(collection.id).state;
+  state.turns.add('thread-1:turn-1');
+  const pending = await host.setMcpServers(collection.id, ['beta']);
+  assert.equal(pending.runtime, 'pending');
+  assert.equal(clients[0].closed, false);
+
+  state.turns.clear();
+  assert.equal(await host.applyPendingMcpChoice(collection.id), true);
+  assert.equal(clients[0].closed, true);
+  assert.equal(host.runtimes.has(collection.id), false);
+  await host.context(collection.id);
+  assert.deepEqual(seen, [['alpha'], ['beta']]);
+  const idle = await host.setMcpServers(collection.id, ['alpha']);
+  assert.equal(idle.runtime, 'stopped');
+  assert.equal(await host.applyPendingMcpChoice(collection.id), false);
+});

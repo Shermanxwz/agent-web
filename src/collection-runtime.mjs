@@ -5,6 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 import { CodexAppServer, sanitizedCodexEnv } from './codex-client.mjs';
+import { listCodexMcpServers, mcpDisabledConfigArgs } from './mcp-servers.mjs';
 
 const DEFAULT_BWRAP = process.env.CWEB_BWRAP_BIN || 'bwrap';
 const DEFAULT_CODEX = process.env.CWEB_CODEX_BIN || 'codex';
@@ -275,7 +276,7 @@ function cacheEnvironment(paths, base) {
   };
 }
 
-function buildCodexArgs(codexOptions, paths) {
+function buildCodexArgs(codexOptions, paths, mcpArgs = []) {
   const supplied = codexOptions.extraArgs || codexOptions.args || [];
   if (!Array.isArray(supplied) || supplied.some((value) => typeof value !== 'string')) {
     throw runtimeError('COLLECTION_OPTIONS_INVALID', 'codexOptions.extraArgs must be an array of strings');
@@ -294,6 +295,9 @@ function buildCodexArgs(codexOptions, paths) {
   // keys are intentionally ignored rather than silently weakening isolation.
   configArgs.push('-c', `sqlite_home=${tomlString(paths.sqliteHome)}`);
   configArgs.push('-c', `log_dir=${tomlString(paths.logs)}`);
+  // MCP disables come after every other override, so no earlier setting can
+  // re-enable a server that this collection did not choose.
+  configArgs.push(...mcpArgs);
   return ['app-server', ...supplied, ...configArgs, '--listen', 'stdio://'];
 }
 
@@ -479,7 +483,17 @@ export async function createCollectionRuntime({
     if (!codexFile) throw runtimeError('COLLECTION_CODEX_INVALID', 'Configured Codex executable does not exist');
     readOnlyFiles.push([codexFile, codexFile]);
   }
-  const codexArgs = buildCodexArgs(codexOptions, paths);
+  // A record with an explicit choice starts only the servers it chose. If the
+  // host cannot list its servers, the choice cannot be enforced, so the
+  // runtime refuses to start rather than inheriting every server.
+  let mcpArgs = [];
+  if (Array.isArray(collection.mcpServers)) {
+    let available;
+    try { available = await listCodexMcpServers({ codexBin, codexHome: sourceHome }); }
+    catch (error) { throw Object.assign(runtimeError('COLLECTION_MCP_UNAVAILABLE', '无法确认这台主机的 MCP 服务器，集合未启动。', error), { status: 503 }); }
+    mcpArgs = mcpDisabledConfigArgs(available.map((server) => server.name), collection.mcpServers);
+  }
+  const codexArgs = buildCodexArgs(codexOptions, paths, mcpArgs);
   const resolverPath = await privateRunResolverPath();
   const launch = bwrapArgs({
     bwrap: capabilities.bwrap.executable || bwrapBin,

@@ -49,6 +49,12 @@ Credential text is stored as ordinary local private data, not as an encrypted pa
 
 The collection runtime also inherits the gateway's non-`CWEB_*` process environment. Host-provided credential variables may therefore be visible to development commands. This is a trusted single-user environment; start the gateway without unrelated secrets in its environment when those secrets should not be available to projects.
 
+## MCP servers
+
+A collection can use only the MCP servers that its host already binds in the Codex configuration. The create dialog and the collection's **MCP servers…** action list them by name, kind and transport type only; URLs, headers, commands and environment values are never returned or logged. A collection created with this version stores its choice, which is empty unless servers are checked. Collections created before the choice existed keep every bound server.
+
+The gateway enforces the choice when the collection runtime starts. Each bound server that was not chosen is disabled with `-c mcp_servers.<name>.enabled=false`, placed after every other override. If the host cannot list its servers, a collection with a recorded choice does not start. Changing the choice stops an idle runtime, which starts with the new choice on next use. A running conversation keeps its previous choice until it ends, and the dialog says so. A chosen server that the host no longer binds shows as unavailable and can only be unchecked. Servers disabled in the host configuration stay disabled.
+
 ## Ownership and lifecycle
 
 The gateway keeps the small identity registry outside collection roots, under `CWEB_STATE_DIR`. Each collection owns its code, project dependencies, home directory, official Codex state, redirected caches, temporary files, attachment staging and runtime diagnostics. Files that projects deliberately write under their writable collection directory are removed with that collection. The registry uses atomic persistence and records directory identities so a replaced directory, symlink or changed mount cannot silently redirect deletion. Creation writes a durable intent before making its directory; after a crash, startup reclaims only an unregistered directory whose recorded ownership and filesystem identity still match. Ambiguous or replaced paths remain untouched for operator review.

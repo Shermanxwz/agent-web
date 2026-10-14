@@ -174,6 +174,23 @@ function normalizeName(value, label = '名称') {
   return name;
 }
 
+const MCP_SERVER_NAME_LIMIT = 100;
+const MCP_SERVER_LIMIT = 256;
+
+// Names are the only MCP data a collection record stores. The choice is
+// normalized here so a corrupt registry or API body can never widen it.
+export function normalizeMcpServerNames(value, code = 'INVALID_MCP_SERVERS') {
+  if (!Array.isArray(value) || value.length > MCP_SERVER_LIMIT) throw failure(code, 'MCP 服务器选择无效。');
+  const names = new Set();
+  for (const item of value) {
+    if (typeof item !== 'string' || !item || item.length > MCP_SERVER_NAME_LIMIT || /[\u0000-\u001f\u007f]/.test(item)) {
+      throw failure(code, 'MCP 服务器名称无效。');
+    }
+    names.add(item);
+  }
+  return [...names];
+}
+
 function idForCollection() {
   return `c-${randomUUID()}`;
 }
@@ -282,6 +299,7 @@ function publicCollection(collection) {
     projectsPath: paths.projects,
     paths: { root: collection.path, ...paths },
     projects: collection.projects.map(publicProject),
+    ...(Array.isArray(collection.mcpServers) ? { mcpServers: [...collection.mcpServers] } : {}),
     ...(collection.error ? { error: clone(collection.error) } : {}),
   };
 }
@@ -532,6 +550,7 @@ export class CollectionStore {
     if (typeof value.createdAt !== 'string' || !value.createdAt) throw failure('REGISTRY_INVALID', '集合创建时间无效。');
     const rootIdentity = parseIdentity(value._guard?.rootIdentity, 'collection root');
     const collectionIdentity = parseIdentity(value._guard?.collectionIdentity, 'collection');
+    const mcpServers = value.mcpServers === undefined ? undefined : normalizeMcpServerNames(value.mcpServers, 'REGISTRY_INVALID');
     if (!Array.isArray(value.projects)) throw failure('REGISTRY_INVALID', '集合项目列表无效。');
     const projectIds = new Set();
     const projects = value.projects.map((project, projectIndex) => {
@@ -553,6 +572,7 @@ export class CollectionStore {
       status,
       createdAt: value.createdAt,
       projects,
+      ...(mcpServers ? { mcpServers } : {}),
       ...(value.error && typeof value.error === 'object' ? { error: clone(value.error) } : {}),
       _guard: {
         rootPath,
@@ -726,6 +746,7 @@ export class CollectionStore {
         status: collection.status,
         createdAt: collection.createdAt,
         projects: collection.projects.map((project) => ({ id: project.id, name: project.name, path: project.path })),
+        ...(Array.isArray(collection.mcpServers) ? { mcpServers: [...collection.mcpServers] } : {}),
         ...(collection.error ? { error: clone(collection.error) } : {}),
         _guard: {
           rootPath: collection._guard.rootPath,
@@ -1016,11 +1037,12 @@ export class CollectionStore {
     });
   }
 
-  async create({ name, initializeProject = false } = {}) {
+  async create({ name, initializeProject = false, mcpServers } = {}) {
     await this._ready();
     return this._enqueue(async () => {
       await this._assertCurrentRoot();
       const collectionName = normalizeName(name, '集合名称');
+      const servers = mcpServers === undefined ? undefined : normalizeMcpServerNames(mcpServers);
       const id = idForCollection();
       const collectionPath = path.join(this._root, id);
       if (!isPathInside(this._root, collectionPath)) throw failure('PATH_REPLACED', '集合路径不在当前根目录内。');
@@ -1049,6 +1071,7 @@ export class CollectionStore {
           status: 'active',
           createdAt: new Date().toISOString(),
           projects: [],
+          ...(servers ? { mcpServers: servers } : {}),
           _guard: {
             rootPath: this._root,
             rootIdentity: clone(this._rootIdentity),
@@ -1183,6 +1206,21 @@ export class CollectionStore {
         }
         throw error;
       }
+      return publicCollection(collection);
+    });
+  }
+
+  async setMcpServers(id, mcpServers) {
+    await this._ready();
+    return this._enqueue(async () => {
+      const names = normalizeMcpServerNames(mcpServers);
+      const collection = await this._find(id);
+      if (collection.status === 'deleting' || collection.status === 'delete_failed') {
+        throw failure('COLLECTION_BUSY', '正在删除的项目集合不能修改 MCP 服务器。');
+      }
+      await this._assertCollection(collection, { allowInactive: true, checkProjects: false });
+      collection.mcpServers = names;
+      await this._writeRegistry();
       return publicCollection(collection);
     });
   }

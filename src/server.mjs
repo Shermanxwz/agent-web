@@ -316,6 +316,22 @@ function forgetOfficialPlanReplay({ threadId = '', turnId = '' } = {}) {
   else if (turn) for (const key of activeOfficialPlans.keys()) if (key.endsWith(`:${turn}`)) activeOfficialPlans.delete(key);
 }
 
+// Remember turns from their official start until a terminal event. This is
+// the gateway's own evidence that a collection runtime is busy, so an MCP
+// choice change never stops a running conversation.
+function observeRunningTurn(message) {
+  const { key } = officialPlanIdentity(message);
+  if (!key) return;
+  if (message.method === 'turn/started') scopeState().turns.add(key);
+  else if (OFFICIAL_PLAN_TERMINAL_METHODS.has(message.method)) scopeState().turns.delete(key);
+}
+
+function applyPendingCollectionChoice() {
+  const id = collectionContext.getStore()?.collection?.id;
+  if (!id) return;
+  collections.applyPendingMcpChoice(id).catch((error) => console.error(`[collections] deferred MCP choice not applied: ${error.code || error.message}`));
+}
+
 function officialStatusKey(value) {
   return String(value?.type || value || '').toLowerCase().replace(/[\s_-]/g, '');
 }
@@ -722,6 +738,8 @@ on('notification', (message) => {
     pushEvent('protocolMismatch', { direction: 'serverNotification', method: message.method, accepted: true, threadId: messageThreadId(message) || null });
   }
   observeOfficialPlanLifecycle(message);
+  observeRunningTurn(message);
+  if (OFFICIAL_PLAN_TERMINAL_METHODS.has(message.method)) applyPendingCollectionChoice();
   pushEvent('notification', message);
   if (message.method === 'serverRequest/resolved') {
     const requestId = message.params?.requestId ?? message.params?.id;
@@ -746,12 +764,13 @@ on('startError', ({ error, generation, pid, pendingMethods }) => {
 });
 on('exit', (value) => {
   activeOfficialPlans.clear();
+  scopeState().turns.clear();
   requestOwnerMap(scope)?.clear();
   console.error(`[codex] child exited pid=${value.pid ?? 'unknown'} code=${value.code ?? 'null'} signal=${value.signal ?? 'null'} killed=${value.killed ? 'yes' : 'no'} pending=${(value.pendingMethods || []).join(',') || 'none'}`);
   pushEvent('codexExit', value);
 });
 on('ready', (initialize) => { scopeState().fatalCodexError = null; scopeState().restartAttempt = 0; pushEvent('codexReady', { initialize }); });
-on('crash', (error) => { activeOfficialPlans.clear(); requestOwnerMap(scope)?.clear(); scopeState().fatalCodexError = error.message; pushEvent('codexError', { message: error.message, code: error.code || null }); scheduleCodexRestart(); });
+on('crash', (error) => { activeOfficialPlans.clear(); scopeState().turns.clear(); requestOwnerMap(scope)?.clear(); scopeState().fatalCodexError = error.message; pushEvent('codexError', { message: error.message, code: error.code || null }); scheduleCodexRestart(); });
 
 }
 bindCodexEvents(defaultCodex, defaultScope);
@@ -1343,12 +1362,13 @@ async function collectionApi(req, res, url) {
     const location = collectionLocations.target(body.location);
     if (location === 'remote') {
       await remoteCollections.syncControl();
-      const result = await remoteCollections.requestBackend('/api/collections', { method: 'POST', body: { name: body.name, location: 'local' }, timeoutMs: 45_000 });
+      const result = await remoteCollections.requestBackend('/api/collections', { method: 'POST', body: { name: body.name, location: 'local', mcpServers: body.mcpServers }, timeoutMs: 45_000 });
       return json(res, 201, { ...result, collection: { ...result.collection, location: 'remote' } });
     }
     const capability = await collections.capabilities();
     if (!capability.supported) return json(res, 503, { error: 'COLLECTION_ISOLATION_UNAVAILABLE', message: capability.message });
-    return json(res, 201, { collection: { ...await collections.store.create({ name: body.name, initializeProject: true }), location: 'local' } });
+    const mcpServers = await collections.mcpChoice(body.mcpServers === undefined ? [] : body.mcpServers);
+    return json(res, 201, { collection: { ...await collections.store.create({ name: body.name, initializeProject: true, mcpServers }), location: 'local' } });
   }
   if (parts.length === 3 && parts[2] === 'settings' && req.method === 'PATCH') {
     const body = jsonObjectBody(await readJson(req, 64 * 1024));
@@ -1376,6 +1396,14 @@ async function collectionApi(req, res, url) {
     }
     return json(res, 405, { error: 'METHOD_NOT_ALLOWED' });
   }
+  if (parts.length === 3 && parts[2] === 'mcp-servers' && req.method === 'GET') {
+    const location = collectionLocations.target(url.searchParams.get('location') || undefined);
+    if (location === 'remote') {
+      const target = new URL(url); target.searchParams.set('location', 'local');
+      return await remoteCollections.forward(req, res, target);
+    }
+    return json(res, 200, { servers: await collections.mcpServers() });
+  }
   const id = parts[2];
   if (remoteCollections && id && !await collectionLocations.ownsLocal(id)) {
     return await remoteCollections.forward(req, res, url);
@@ -1396,6 +1424,10 @@ async function collectionApi(req, res, url) {
         { instructions: body.instructions, revision: body.revision })));
     }
     return json(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+  }
+  if (parts.length === 4 && parts[3] === 'mcp-servers' && req.method === 'PATCH') {
+    const body = jsonObjectBody(await readJson(req, 64 * 1024));
+    return json(res, 200, await collections.setMcpServers(id, body.mcpServers));
   }
   if (!id || parts.length > 4) return json(res, 404, { error: 'NOT_FOUND' });
   if (parts.length === 3 && req.method === 'PATCH') {

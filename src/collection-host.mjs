@@ -3,14 +3,19 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
-import { CollectionStore } from './collection-store.mjs';
+import { CollectionStore, normalizeMcpServerNames } from './collection-store.mjs';
 import { createCollectionRuntime, getCapabilities } from './collection-runtime.mjs';
+import { listCodexMcpServers } from './mcp-servers.mjs';
 
 export const collectionContext = new AsyncLocalStorage();
 
 export function runtimeState() {
   return { fatalCodexError: null, restartTimer: null, restartAttempt: 0,
-    bootId: randomUUID(), startedAt: Date.now(), plans: new Map(), dedupe: new Map() };
+    bootId: randomUUID(), startedAt: Date.now(), plans: new Map(), dedupe: new Map(), turns: new Set() };
+}
+
+function sourceCodexHome() {
+  return path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'));
 }
 
 function failure(code, message, status = 409) {
@@ -83,6 +88,57 @@ export class CollectionHost {
 
   async capabilities() { return this.capabilityProbe(); }
 
+  async mcpServers() {
+    return listCodexMcpServers({ codexBin: this.options.codexBin, codexHome: sourceCodexHome() });
+  }
+
+  // Names already stored on the collection may stay even if this host no
+  // longer lists them, so a removed server can always be unchecked. A new
+  // name must be bound on this host right now.
+  async mcpChoice(value, known = []) {
+    const names = normalizeMcpServerNames(value);
+    const added = names.filter((name) => !known.includes(name));
+    if (added.length) {
+      const available = new Set((await this.mcpServers()).map((server) => server.name));
+      if (added.some((name) => !available.has(name))) {
+        throw failure('MCP_SERVER_UNAVAILABLE', '所选 MCP 服务器不在这台主机上，请刷新列表后重试。', 400);
+      }
+    }
+    return names;
+  }
+
+  busy(scope) { return scope.requests.size > 0 || scope.state.turns.size > 0; }
+
+  // A running turn or an in-flight request must finish on the old choice. An
+  // idle runtime is stopped now and starts with the new choice on next use.
+  async setMcpServers(id, value) {
+    return this.exclusive(id, async () => {
+      const current = await this.store.get(id, { allowInactive: true });
+      const names = await this.mcpChoice(value, current.mcpServers || []);
+      const collection = await this.store.setMcpServers(id, names);
+      const scope = this.runtimes.get(id);
+      if (!scope) return { collection, runtime: 'none' };
+      if (this.busy(scope)) {
+        scope.mcpRestartPending = true;
+        return { collection, runtime: 'pending' };
+      }
+      await this.stop(id);
+      return { collection, runtime: 'stopped' };
+    });
+  }
+
+  // Called when official activity ends. A choice deferred by a running turn
+  // applies once nothing is running, so it cannot wait for an unrelated stop.
+  async applyPendingMcpChoice(id) {
+    const scope = this.runtimes.get(id);
+    if (!scope?.mcpRestartPending || this.busy(scope) || this.operations.has(id)) return false;
+    return this.exclusive(id, async () => {
+      if (this.runtimes.get(id) !== scope || this.busy(scope)) return false;
+      await this.stop(id);
+      return true;
+    });
+  }
+
   async list() {
     const inventory = await this.store.list();
     return { ...inventory, capabilities: await this.capabilities(),
@@ -123,7 +179,7 @@ export class CollectionHost {
         if (this.runtimes.size >= this.config.collectionMaxActive) {
           throw failure('COLLECTION_RUNTIME_LIMIT', `同时运行的集合已达到 ${this.config.collectionMaxActive} 个。请先归档不使用的集合。`, 429);
         }
-        scope = { collection, state: runtimeState(), requests: new Set(), threads: new Map(), closing: false, client: null };
+        scope = { collection, state: runtimeState(), requests: new Set(), threads: new Map(), closing: false, client: null, mcpRestartPending: false };
         this.runtimes.set(collectionId, scope);
         scope.starting = this.start(scope);
       }
@@ -141,7 +197,7 @@ export class CollectionHost {
     try {
       scope.client = await this.runtimeFactory({ collection: scope.collection,
         codexOptions: { ...this.options, cwd: scope.collection.projectsPath || path.join(scope.collection.path, 'projects') },
-        sourceCodexHome: path.resolve(process.env.CODEX_HOME || path.join(os.homedir(), '.codex')),
+        sourceCodexHome: sourceCodexHome(),
       });
       this.wire(scope.client, scope);
     } catch (error) {

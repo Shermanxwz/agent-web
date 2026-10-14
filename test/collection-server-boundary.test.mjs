@@ -78,6 +78,7 @@ if (args[0] === 'app-server' && args[1] === 'generate-ts') {
   require('node:fs').writeFileSync(require('node:path').join(out, 'ServerNotification.ts'), 'export type ServerNotification = { "method": "thread/name/updated" } | { "method": "serverRequest/resolved" };');
   process.exit(0);
 }
+if (args[0] === 'mcp' && args[1] === 'list') { process.stdout.write('[]\\n'); process.exit(0); }
 if (args[0] !== 'app-server') process.exit(2);
 const readlineInterface = readline.createInterface({ input: process.stdin });
 const projects = new Map();

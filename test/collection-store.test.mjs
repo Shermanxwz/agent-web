@@ -541,3 +541,43 @@ test('memory rejects unsafe input and linked files without changing outside cont
   await assert.rejects(store.getMemory(collection.id), { code: 'MEMORY_PATH_UNSAFE' });
   await assert.rejects(store.getMemory(collection.id, project.id), { code: 'MEMORY_PATH_UNSAFE' });
 });
+
+test('MCP server choice is normalized, persisted, and absent from legacy records', async (t) => {
+  const { dir, stateDir, root, store } = await fixture();
+  t.after(() => cleanup(dir));
+
+  const legacy = await store.create({ name: '旧集合' });
+  assert.equal('mcpServers' in legacy, false);
+
+  const chosen = await store.create({ name: '新集合', mcpServers: ['beta', 'alpha', 'beta'] });
+  assert.deepEqual(chosen.mcpServers, ['beta', 'alpha']);
+  const empty = await store.create({ name: '空选择', mcpServers: [] });
+  assert.deepEqual(empty.mcpServers, []);
+
+  const updated = await store.setMcpServers(chosen.id, ['gamma']);
+  assert.deepEqual(updated.mcpServers, ['gamma']);
+  await assert.rejects(store.setMcpServers(chosen.id, 'alpha'), { code: 'INVALID_MCP_SERVERS' });
+  await assert.rejects(store.setMcpServers(chosen.id, ['bad\nname']), { code: 'INVALID_MCP_SERVERS' });
+  await assert.rejects(store.setMcpServers(chosen.id, ['']), { code: 'INVALID_MCP_SERVERS' });
+  await assert.rejects(store.create({ name: '坏选择', mcpServers: [1] }), { code: 'INVALID_MCP_SERVERS' });
+
+  const reopened = new CollectionStore({ stateDir, defaultRoot: root });
+  await reopened.init();
+  assert.deepEqual((await reopened.get(chosen.id)).mcpServers, ['gamma']);
+  assert.deepEqual((await reopened.get(empty.id)).mcpServers, []);
+  assert.equal('mcpServers' in (await reopened.get(legacy.id)), false);
+  const listed = (await reopened.list()).collections.find((item) => item.id === chosen.id);
+  assert.deepEqual(listed.mcpServers, ['gamma']);
+});
+
+test('an invalid stored MCP choice fails registry load instead of widening access', async (t) => {
+  const { dir, stateDir, root, store } = await fixture();
+  t.after(() => cleanup(dir));
+  await store.create({ name: '损坏记录', mcpServers: ['alpha'] });
+  const registryPath = path.join(stateDir, 'collections.json');
+  const registry = JSON.parse(await fs.readFile(registryPath, 'utf8'));
+  registry.collections[0].mcpServers = 'all';
+  await fs.writeFile(registryPath, JSON.stringify(registry));
+  const reopened = new CollectionStore({ stateDir, defaultRoot: root });
+  await assert.rejects(reopened.init(), { code: 'REGISTRY_INVALID' });
+});

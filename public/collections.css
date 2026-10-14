@@ -125,3 +125,14 @@
   .modal.collection-modal .collection-root-dialog .collection-form-label input,.collection-root-dialog .collection-form-label select{font-size:16px}
   .collection-root-dialog .modal-actions{flex-wrap:wrap}
 }
+.collection-mcp-field{display:grid;gap:6px;min-width:0;margin:16px 0 0;padding:0;border:0}
+.collection-mcp-legend{padding:0;color:var(--muted);font-size:12px;line-height:1.35}
+.collection-mcp-list{display:grid;gap:4px;max-height:min(40vh,320px);overflow-y:auto}
+.collection-mcp-option{display:flex;align-items:center;gap:10px;min-height:44px;box-sizing:border-box;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:var(--panel);cursor:pointer}
+.collection-mcp-option input{flex:0 0 auto;width:22px;height:22px;margin:0;accent-color:var(--accent)}
+.collection-mcp-copy{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0;color:var(--text);font-size:13px}
+.collection-mcp-name{overflow-wrap:anywhere}
+.collection-mcp-badges{display:inline-flex;flex-wrap:wrap;gap:4px}
+.collection-mcp-badge{padding:0 6px;border-radius:999px;background:var(--soft);color:var(--muted);font-size:11px;line-height:1.6;white-space:nowrap}
+.collection-mcp-badge.unavailable{color:var(--bad)}
+.collection-mcp-status{margin:0;color:var(--bad);font-size:12px;line-height:1.45;overflow-wrap:anywhere}

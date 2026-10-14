@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { listCodexMcpServers, mcpDisabledConfigArgs } from '../src/mcp-servers.mjs';
+
+function fakeCli(t, body) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cweb-mcp-list-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'fake-codex');
+  fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  return file;
+}
+
+const LIST = `cat <<'JSON'
+[{"name":"alpha","enabled":true,"auth_status":"unsupported","transport":{"type":"stdio","command":"SECRET-CMD","args":["--token","SECRET-ARG"],"env":{"K":"SECRET-ENV"}}},{"name":"beta","enabled":true,"transport":{"type":"streamable_http","url":"https://SECRET-URL.example/mcp","bearer_token_env_var":"SECRET_ENV_NAME","http_headers":{"Authorization":"SECRET-HEADER"}}},{"name":"alpha","transport":{"type":"stdio"}}]
+JSON`;
+
+test('MCP listing returns only name, kind and transport type', async (t) => {
+  const codexBin = fakeCli(t, LIST);
+  const servers = await listCodexMcpServers({ codexBin, codexHome: os.tmpdir() });
+  assert.deepEqual(servers, [
+    { name: 'alpha', kind: 'config', transport: { type: 'stdio' } },
+    { name: 'beta', kind: 'config', transport: { type: 'streamable_http' } },
+  ]);
+  const serialized = JSON.stringify(servers);
+  for (const secret of ['SECRET-CMD', 'SECRET-ARG', 'SECRET-ENV', 'SECRET-URL', 'SECRET-HEADER', 'SECRET_ENV_NAME']) {
+    assert.equal(serialized.includes(secret), false, `${secret} must not leave the listing`);
+  }
+});
+
+test('MCP listing reads the source Codex home through the configured executable', async (t) => {
+  const codexBin = fakeCli(t, 'printf \'[{"name":"%s","transport":{"type":"stdio"}}]\' "$CODEX_HOME"');
+  const home = path.join(os.tmpdir(), 'cweb-mcp-home-check');
+  const servers = await listCodexMcpServers({ codexBin, codexHome: home });
+  assert.deepEqual(servers.map((server) => server.name), [home]);
+});
+
+test('MCP listing fails closed on errors, malformed output and timeouts without echoing output', async (t) => {
+  const failing = fakeCli(t, 'echo "SECRET-STDERR" >&2; echo "SECRET-STDOUT"; exit 3');
+  await assert.rejects(listCodexMcpServers({ codexBin: failing, codexHome: os.tmpdir() }), (error) => {
+    assert.equal(error.code, 'MCP_SERVERS_UNAVAILABLE');
+    assert.equal(error.message.includes('SECRET'), false);
+    return true;
+  });
+  const malformed = fakeCli(t, 'echo "{\\"servers\\": 1}"');
+  await assert.rejects(listCodexMcpServers({ codexBin: malformed, codexHome: os.tmpdir() }), { code: 'MCP_SERVERS_UNAVAILABLE' });
+  const slow = fakeCli(t, 'sleep 5; echo "[]"');
+  await assert.rejects(listCodexMcpServers({ codexBin: slow, codexHome: os.tmpdir(), timeoutMs: 200 }), { code: 'MCP_SERVERS_UNAVAILABLE' });
+});
+
+test('disabled MCP arguments cover every unchosen server, quote unusual names and come as flat -c pairs', () => {
+  assert.deepEqual(mcpDisabledConfigArgs(['alpha', 'beta', 'gamma'], ['beta']), [
+    '-c', 'mcp_servers.alpha.enabled=false',
+    '-c', 'mcp_servers.gamma.enabled=false',
+  ]);
+  assert.deepEqual(mcpDisabledConfigArgs(['a.b', 'c d'], []), [
+    '-c', 'mcp_servers."a.b".enabled=false',
+    '-c', 'mcp_servers."c d".enabled=false',
+  ]);
+  assert.deepEqual(mcpDisabledConfigArgs(['alpha'], ['alpha', 'stale-name']), []);
+});

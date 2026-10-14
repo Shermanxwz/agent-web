@@ -135,9 +135,9 @@ export class CollectionsController {
     finally { this.busy.delete(key); this.render(); }
   }
 
-  async create(name,location=this.data.location) {
+  async create(name,location=this.data.location,mcpServers=[]) {
     const value=normalizeCollectionName(name); if(!value)return null;
-    return this.perform('create',()=>this.request('/api/collections',{method:'POST',body:JSON.stringify({name:value,...(location?{location}:{})})}));
+    return this.perform('create',()=>this.request('/api/collections',{method:'POST',body:JSON.stringify({name:value,...(location?{location}:{}),mcpServers})}));
   }
   async rename(collection,name) {
     const value=normalizeCollectionName(name),id=encodeURIComponent(String(collection?.id||'')); if(!value||!id)return null;
@@ -322,7 +322,7 @@ export class CollectionsController {
     actions.addEventListener('toggle',()=>{const open=Boolean(actions.open);summary.setAttribute('aria-expanded',String(open));card.className=`collection-card collection-status-${status}${open?' collection-card-open':''}`;});
     actions.append(summary,actionMenu);
     addAction(this.button(this.t('用量','Usage'),'collection-action',()=>void this.usage(collection),{disabled:this.busy.has(`usage:${id}`)}));
-    const memorySettings=this.button(this.t('指令与记忆','Instructions & memory'),'collection-action primary collection-memory-settings',()=>this.openMemoryDialog({collection}),{disabled:['deleting','delete_failed'].includes(status),title:this.t('集合指令与记忆','Collection instructions and memory')});memorySettings.setAttribute('aria-label',this.t('集合指令与记忆','Collection instructions and memory'));addAction(memorySettings);
+    const memorySettings=this.button(this.t('指令与记忆','Instructions & memory'),'collection-action primary collection-memory-settings',()=>this.openMemoryDialog({collection}),{disabled:['deleting','delete_failed'].includes(status),title:this.t('集合指令与记忆','Collection instructions and memory')});memorySettings.setAttribute('aria-label',this.t('集合指令与记忆','Collection instructions and memory'));addAction(memorySettings);addAction(this.button(this.t('MCP 服务器…','MCP servers…'),'collection-action',()=>this.openMcpDialog({collection}),{disabled:['deleting','delete_failed'].includes(status),title:this.t('集合可使用的 MCP 服务器','MCP servers this collection can use')}));
     if(status==='archived')addAction(this.button(this.t('恢复','Restore'),'collection-action',()=>void this.setArchived(collection,false),{disabled:this.busy.has(`unarchive:${id}`)}));
     else if(status==='active')addAction(this.button(this.t('封存','Archive'),'collection-action',()=>void this.setArchived(collection,true),{disabled:this.busy.has(`archive:${id}`)}));
     addAction(this.button(this.t('重命名','Rename'),'collection-action',()=>this.openNameDialog({mode:'rename',collection}),{disabled:['deleting','delete_failed'].includes(status)}));
@@ -345,6 +345,67 @@ export class CollectionsController {
       this.threadHost.hidden=true;this.threadHost.setAttribute('aria-hidden','true');
     }
     return card;
+  }
+
+  mcpKindLabel(kind) { return kind==='config'?this.t('配置','Config'):String(kind||''); }
+  // Shared by the create and edit dialogs. A stored name that this host no
+  // longer lists stays visible and checked, so it can be unchecked.
+  mcpChoiceField({location='local',stored=null}={}) {
+    const field=make('fieldset','collection-mcp-field'),legend=make('legend','collection-mcp-legend',this.t('MCP 服务器','MCP servers'));
+    const legacy=make('p','collection-location-note',this.t('此集合创建于可选 MCP 之前，当前可使用全部 MCP 服务器；保存后仅使用勾选项。','This collection predates the choice and can use all MCP servers; after saving, only the checked servers are used.'));
+    legacy.hidden=Array.isArray(stored);
+    const list=make('div','collection-mcp-list'),error=make('p','collection-mcp-status');error.setAttribute('role','alert');
+    field.append(legend,make('p','collection-location-note',this.t('集合只能使用勾选的 MCP 服务器。','The collection can use only the checked MCP servers.')),legacy,list,error);
+    const inputs=[];
+    const addRow=(name,{checked,kind='',transport='',unavailable=false})=>{
+      const label=make('label','collection-mcp-option'),input=document.createElement('input'),copy=make('span','collection-mcp-copy'),badges=make('span','collection-mcp-badges');
+      input.type='checkbox';input.value=name;input.checked=checked;
+      copy.append(make('span','collection-mcp-name',name),badges);
+      if(kind)badges.append(make('span','collection-mcp-badge',this.mcpKindLabel(kind)));
+      if(transport)badges.append(make('span','collection-mcp-badge',transport));
+      if(unavailable)badges.append(make('span','collection-mcp-badge unavailable',this.t('不可用','Unavailable')));
+      label.append(input,copy);list.append(label);inputs.push(input);
+    };
+    const load=async()=>{
+      try {
+        const result=await this.request(`/api/collections/mcp-servers?location=${encodeURIComponent(location)}`);
+        const servers=(Array.isArray(result?.servers)?result.servers:[]).map(server=>({name:text(server?.name),kind:text(server?.kind),transport:text(server?.transport?.type)})).filter(server=>server.name);
+        const chosen=Array.isArray(stored)?stored:null,bound=new Set(servers.map(server=>server.name));
+        for(const server of servers)addRow(server.name,{checked:!chosen||chosen.includes(server.name),kind:server.kind,transport:server.transport});
+        for(const name of chosen||[])if(!bound.has(name))addRow(name,{checked:true,unavailable:true});
+        if(!inputs.length)list.append(make('p','collection-location-note',this.t('这台主机没有绑定 MCP 服务器。','No MCP servers are bound on this host.')));
+      } catch(e) {
+        error.textContent=e.message||this.t('无法读取 MCP 服务器列表。','Could not read the MCP server list.');
+      }
+    };
+    return {node:field,ready:load(),value:()=>inputs.filter(input=>input.checked).map(input=>input.value)};
+  }
+  openMcpDialog({collection}) {
+    const rawId=String(collection?.id||''),id=encodeURIComponent(rawId);if(!id)return;
+    const collectionName=text(collection?.name||rawId);
+    const form=this.dialogShell(this.t('MCP 服务器','MCP servers'),this.t(`「${collectionName}」可使用的 MCP 服务器。`,`MCP servers available to “${collectionName}”.`));
+    const dialog=this.dialog,active=()=>this.dialog===dialog;
+    const field=this.mcpChoiceField({location:collection?.location||'local',stored:Array.isArray(collection?.mcpServers)?collection.mcpServers:null});
+    form.append(field.node);
+    const note=make('p','collection-location-note');note.setAttribute('role','status');form.append(note);
+    const error=make('p','error');error.setAttribute('role','alert');form.append(error);
+    const actions=make('div','modal-actions'),cancel=this.button(this.t('取消','Cancel'),'secondary-button',()=>this.closeDialog());
+    let saving=false;
+    const save=this.button(this.t('保存','Save'),'primary-button',async()=>{
+      if(saving)return;
+      await field.ready;
+      if(!active())return;
+      saving=true;save.disabled=true;cancel.disabled=true;error.textContent='';note.textContent='';
+      const key=`mcp:${id}`;
+      const result=await this.perform(key,()=>this.request(`/api/collections/${id}/mcp-servers`,{method:'PATCH',body:JSON.stringify({mcpServers:field.value()})}));
+      saving=false;save.disabled=false;cancel.disabled=false;
+      if(!active())return;
+      if(!result){error.textContent=this.actionErrors.get(key)?.message||this.t('保存失败，请重试。','Could not save; retry.');return;}
+      if(result.runtime==='pending'){note.textContent=this.t('已保存。正在进行的对话结束后生效。','Saved. Takes effect after the running conversations finish.');return;}
+      this.closeDialog();
+    });
+    actions.append(cancel,save);form.append(actions);
+    form.addEventListener('submit',event=>{event.preventDefault();save.click()});
   }
 
   closeDialog() {
@@ -379,7 +440,9 @@ export class CollectionsController {
     const description=isCreate?this.t('创建后即可开始会话，文件和记忆保存在集合内。','Start a session after creation; files and memory stay in the collection.'):this.t('名称会显示在项目侧栏中。','This name appears in the project sidebar.');
     const form=this.dialogShell(title,description),creationLocation=this.data.location;
     if(isCreate&&creationLocation)form.append(make('p','collection-location-note',`${this.locationLabel(creationLocation)} · ${text(this.data.root)}`));
-    const label=make('label','collection-form-label',this.t('名称','Name')),input=document.createElement('input');input.required=true;input.maxLength=160;input.autocomplete='off';input.value=isCreate?'':text(collection?.name||'');label.append(input);form.append(label);const error=make('p','error');form.append(error);const actions=make('div','modal-actions');actions.append(this.button(this.t('取消','Cancel'),'secondary-button',()=>this.closeDialog()),this.button(isCreate?this.t('创建','Create'):this.t('保存','Save'),'primary-button',async()=>{const value=normalizeCollectionName(input.value);if(!value){error.textContent=this.t('请输入名称。','Enter a name.');input.focus();return}const submit=actions.lastElementChild;submit.disabled=true;error.textContent='';let result;try{result=isCreate?await this.create(value,creationLocation):await this.rename(collection,value);if(result){const resultCollection=result?.collection||result;this.closeDialog();if(isCreate&&resultCollection?.id)this.selectCollection(resultCollection);}else{const id=encodeURIComponent(String(collection?.id||'')),key=isCreate?'create':`rename:${id}`;error.textContent=this.actionErrors.get(key)?.message||this.t('操作失败，请重试。','The operation failed. Try again.');submit.disabled=false;}}catch(e){error.textContent=e.message;submit.disabled=false;}}));form.append(actions);form.addEventListener('submit',event=>{event.preventDefault();actions.lastElementChild.click()});requestAnimationFrame(()=>input.focus());
+    const label=make('label','collection-form-label',this.t('名称','Name')),input=document.createElement('input');input.required=true;input.maxLength=160;input.autocomplete='off';input.value=isCreate?'':text(collection?.name||'');label.append(input);form.append(label);
+    const mcp=isCreate?this.mcpChoiceField({location:creationLocation||'local',stored:[]}):null;if(mcp)form.append(mcp.node);
+    const error=make('p','error');form.append(error);const actions=make('div','modal-actions');actions.append(this.button(this.t('取消','Cancel'),'secondary-button',()=>this.closeDialog()),this.button(isCreate?this.t('创建','Create'):this.t('保存','Save'),'primary-button',async()=>{const value=normalizeCollectionName(input.value);if(!value){error.textContent=this.t('请输入名称。','Enter a name.');input.focus();return}const submit=actions.lastElementChild;submit.disabled=true;error.textContent='';let result;try{result=isCreate?await this.create(value,creationLocation,mcp?(await mcp.ready,mcp.value()):[]):await this.rename(collection,value);if(result){const resultCollection=result?.collection||result;this.closeDialog();if(isCreate&&resultCollection?.id)this.selectCollection(resultCollection);}else{const id=encodeURIComponent(String(collection?.id||'')),key=isCreate?'create':`rename:${id}`;error.textContent=this.actionErrors.get(key)?.message||this.t('操作失败，请重试。','The operation failed. Try again.');submit.disabled=false;}}catch(e){error.textContent=e.message;submit.disabled=false;}}));form.append(actions);form.addEventListener('submit',event=>{event.preventDefault();actions.lastElementChild.click()});requestAnimationFrame(()=>input.focus());
   }
   locationLabel(location) { return location==='remote'?this.t('远程开发机','Remote development host'):this.t('本机服务器','Local Web server'); }
   openRootDialog() {

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   buildCollectionScopeUrl,
   clearCollectionBrowserKeys,
@@ -507,4 +508,119 @@ test('collection memory settings is the only memory action and does not select a
     assert.equal(allNodes(globalThis.document.body).find(node=>node.tagName==='TEXTAREA').value,'');
     assert.equal(allNodes(browser.root).some(node=>String(node.className).includes('collection-project-memory-settings')),false);
   } finally { browser.restore(); }
+});
+
+function flush() { return (async()=>{for(let index=0;index<8;index+=1)await settle()})(); }
+function mcpRoutes(calls,{mcpServers=[{name:'alpha',kind:'config',transport:{type:'stdio'}},{name:'beta',kind:'config',transport:{type:'streamable_http'}}],patchRuntime='pending'}={}) {
+  return async(route,options={})=>{
+    calls.push({route,options});
+    if(route.startsWith('/api/collections/mcp-servers'))return response({servers:mcpServers});
+    if(options.method==='PATCH'&&route.endsWith('/mcp-servers'))return response({collection:{id:'col-1'},runtime:patchRuntime});
+    if(options.method==='POST'&&route==='/api/collections')return response({collection:{id:'col-2',name:'新集合',status:'active',projects:[{id:'p-1',name:'新集合',path:'/srv/x/p-1'}]}},true,201);
+    if(route==='/api/collections')return response({root:'/srv',location:'local',collections:[],locations:[{id:'local',root:'/srv'}],capabilities:{supported:true}});
+    return response({});
+  };
+}
+function modalAction(form,index=-1) { return allNodes(form).find(node=>node.className==='modal-actions').children.at(index); }
+
+test('create dialog offers an unchecked MCP checklist and submits only the checked servers', async () => {
+  const browser=installBrowser(),calls=[];
+  try {
+    const controller=new CollectionsController({root:browser.root,fetchImpl:mcpRoutes(calls)});
+    controller.data={root:'/srv',location:'local',collections:[],locations:[{id:'local',root:'/srv'}],capabilities:{supported:true}};
+    controller.openNameDialog({mode:'create'});
+    await flush();
+    const form=controller.dialog.form,boxes=allNodes(form).filter(node=>node.tagName==='INPUT'&&node.type==='checkbox');
+    assert.deepEqual(boxes.map(node=>[node.value,node.checked]),[['alpha',false],['beta',false]]);
+    assert.ok(allNodes(form).some(node=>node.textContent==='集合只能使用勾选的 MCP 服务器。'));
+    boxes[1].checked=true;
+    allNodes(form).find(node=>node.tagName==='INPUT'&&node.type!=='checkbox').value='新集合';
+    modalAction(form).click();
+    await flush();
+    const created=calls.find(call=>call.options.method==='POST'&&call.route==='/api/collections');
+    assert.deepEqual(JSON.parse(created.options.body),{name:'新集合',location:'local',mcpServers:['beta']});
+  } finally { browser.restore(); }
+});
+
+test('create dialog shows a muted line when this host has no MCP servers and still creates with an empty choice', async () => {
+  const browser=installBrowser(),calls=[];
+  try {
+    const controller=new CollectionsController({root:browser.root,fetchImpl:mcpRoutes(calls,{mcpServers:[]})});
+    controller.data={root:'/srv',location:'local',collections:[],locations:[{id:'local',root:'/srv'}],capabilities:{supported:true}};
+    controller.openNameDialog({mode:'create'});
+    await flush();
+    assert.ok(allNodes(controller.dialog.form).some(node=>node.textContent==='这台主机没有绑定 MCP 服务器。'));
+    allNodes(controller.dialog.form).find(node=>node.tagName==='INPUT'&&node.type!=='checkbox').value='空集合';
+    modalAction(controller.dialog.form).click();
+    await flush();
+    assert.deepEqual(JSON.parse(calls.find(call=>call.options.method==='POST'&&call.route==='/api/collections').options.body).mcpServers,[]);
+  } finally { browser.restore(); }
+});
+
+test('MCP listing failure is an inline error and the create dialog still submits an empty choice', async () => {
+  const browser=installBrowser(),calls=[];
+  const fetchImpl=async(route,options={})=>{calls.push({route,options});if(route.startsWith('/api/collections/mcp-servers'))return response({error:'MCP_SERVERS_UNAVAILABLE',message:'无法读取这台主机的 MCP 服务器列表。'},false,503);return mcpRoutes([])(route,options)};
+  try {
+    const controller=new CollectionsController({root:browser.root,fetchImpl});
+    controller.data={root:'/srv',location:'local',collections:[],locations:[{id:'local',root:'/srv'}],capabilities:{supported:true}};
+    controller.openNameDialog({mode:'create'});
+    await flush();
+    assert.ok(allNodes(controller.dialog.form).some(node=>node.className==='collection-mcp-status'&&node.textContent==='无法读取这台主机的 MCP 服务器列表。'));
+    allNodes(controller.dialog.form).find(node=>node.tagName==='INPUT'&&node.type!=='checkbox').value='无列表';
+    modalAction(controller.dialog.form).click();
+    await flush();
+    assert.deepEqual(JSON.parse(calls.find(call=>call.options.method==='POST'&&call.route==='/api/collections').options.body).mcpServers,[]);
+  } finally { browser.restore(); }
+});
+
+test('edit dialog keeps unavailable stored servers visible and checked, then reports a pending change', async () => {
+  const browser=installBrowser(),calls=[];
+  try {
+    const controller=new CollectionsController({root:browser.root,fetchImpl:mcpRoutes(calls)});
+    controller.data={root:'/srv',location:'local',collections:[],capabilities:{supported:true}};
+    controller.openMcpDialog({collection:{id:'col-1',name:'Demo',location:'local',status:'active',mcpServers:['alpha','gone']}});
+    await flush();
+    const form=controller.dialog.form,boxes=allNodes(form).filter(node=>node.tagName==='INPUT'&&node.type==='checkbox');
+    assert.deepEqual(boxes.map(node=>[node.value,node.checked]),[['alpha',true],['beta',false],['gone',true]]);
+    assert.ok(allNodes(form).some(node=>node.className==='collection-mcp-badge unavailable'&&node.textContent==='不可用'));
+    assert.equal(allNodes(form).find(node=>node.textContent.startsWith('此集合创建于')).hidden,true);
+    boxes[0].checked=false;
+    modalAction(form).click();
+    await flush();
+    const patch=calls.find(call=>call.options.method==='PATCH');
+    assert.equal(patch.route,'/api/collections/col-1/mcp-servers');
+    assert.deepEqual(JSON.parse(patch.options.body),{mcpServers:['gone']});
+    assert.equal(controller.dialog?.form,form);
+    assert.ok(allNodes(form).some(node=>node.textContent==='已保存。正在进行的对话结束后生效。'));
+  } finally { browser.restore(); }
+});
+
+test('legacy collections open with every available server checked and say so', async () => {
+  const browser=installBrowser(),calls=[];
+  try {
+    const controller=new CollectionsController({root:browser.root,fetchImpl:mcpRoutes(calls)});
+    controller.data={root:'/srv',location:'local',collections:[],capabilities:{supported:true}};
+    controller.openMcpDialog({collection:{id:'col-1',name:'Demo',location:'local',status:'active'}});
+    await flush();
+    const form=controller.dialog.form,boxes=allNodes(form).filter(node=>node.tagName==='INPUT'&&node.type==='checkbox');
+    assert.deepEqual(boxes.map(node=>node.checked),[true,true]);
+    assert.ok(allNodes(form).some(node=>node.className==='collection-location-note'&&!node.hidden&&node.textContent.includes('全部 MCP 服务器')));
+  } finally { browser.restore(); }
+});
+
+test('collection actions expose MCP servers and the checklist keeps 44px touch targets in CSS', async () => {
+  const browser=installBrowser('?collection=col-1');
+  try {
+    const controller=new CollectionsController({root:browser.root,fetchImpl:mcpRoutes([])});
+    controller.expanded.add('col-1');
+    controller.data={root:'/srv',capabilities:{supported:true},collections:[{id:'col-1',name:'Demo',status:'active',projects:[{id:'proj-1',name:'Web',path:'/srv/demo/web'}]}]};
+    controller.render();
+    allNodes(browser.root).find(node=>node.tagName==='SUMMARY').click();
+    const item=allNodes(browser.root).find(node=>node.textContent==='MCP 服务器…');
+    assert.ok(item);
+    assert.equal(item.disabled,false);
+  } finally { browser.restore(); }
+  const css=readFileSync(new URL('../public/collections.css',import.meta.url),'utf8');
+  assert.match(css,/\.collection-mcp-option\{[^}]*min-height:44px/);
+  assert.match(css,/\.collection-mcp-option input\{[^}]*width:22px/);
 });

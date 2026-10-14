@@ -193,3 +193,66 @@ test('CodexAppServer closeAsync force-kills a stop-resistant child within its gr
   await client.closeAsync();
   assert.equal(Date.now() - started < 2_000, true);
 });
+
+// The argument assembly is under test, not the namespace itself. This stub
+// satisfies the capability and sandbox probes, so these tests run on hosts
+// whose bubblewrap is older than the runtime's flags.
+function writeStubBwrap(root) {
+  const file = path.join(root, `stub-bwrap-${Math.random().toString(16).slice(2)}`);
+  fs.writeFileSync(file, '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "bubblewrap 0.0-stub"; fi\nexit 0\n', { mode: 0o755 });
+  return file;
+}
+
+function writeMcpListingCodex(root, { names = [], exitCode = null } = {}) {
+  const file = path.join(root, `fake-mcp-codex-${Math.random().toString(16).slice(2)}`);
+  const listing = JSON.stringify(names.map((name) => ({ name, transport: { type: 'stdio', command: 'SECRET-COMMAND' } })));
+  const body = exitCode === null ? `printf '%s' '${listing}'` : `exit ${exitCode}`;
+  fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  return file;
+}
+
+test('collection runtime starts only its chosen MCP servers and disables the rest after every other override', async (t) => {
+  const root = makeRoot(t);
+  const sourceHome = path.join(root, 'source-codex-home');
+  fs.mkdirSync(sourceHome);
+  const codexBin = writeMcpListingCodex(root, { names: ['alpha', 'beta', 'gamma.dot'] });
+  const client = await createCollectionRuntime({
+    collection: { root, id: '123e4567-e89b-12d3-a456-426614174111', mcpServers: ['beta'] },
+    sourceCodexHome: sourceHome,
+    bwrapBin: writeStubBwrap(root),
+    codexOptions: { codexBin },
+  });
+  t.after(() => client.close());
+  const args = client.collectionRuntime.launch.args;
+  const listen = args.indexOf('--listen');
+  assert.deepEqual(args.slice(listen - 4, listen), [
+    '-c', 'mcp_servers.alpha.enabled=false',
+    '-c', 'mcp_servers."gamma.dot".enabled=false',
+  ]);
+  assert.equal(args.filter((arg) => arg.startsWith('mcp_servers.')).length, 2);
+  assert.equal(args.some((arg) => arg.includes('SECRET-COMMAND')), false);
+});
+
+test('legacy collections keep today\'s MCP servers and a choice that cannot be listed never starts', async (t) => {
+  const root = makeRoot(t);
+  const sourceHome = path.join(root, 'source-codex-home');
+  fs.mkdirSync(sourceHome);
+  const bwrapBin = writeStubBwrap(root);
+  const legacy = await createCollectionRuntime({
+    collection: { root, id: '123e4567-e89b-12d3-a456-426614174112' },
+    sourceCodexHome: sourceHome,
+    bwrapBin,
+    codexOptions: { codexBin: writeMcpListingCodex(root, { names: ['alpha'] }) },
+  });
+  t.after(() => legacy.close());
+  assert.equal(legacy.collectionRuntime.launch.args.some((arg) => arg.includes('mcp_servers')), false);
+  await assert.rejects(
+    createCollectionRuntime({
+      collection: { root, id: '123e4567-e89b-12d3-a456-426614174113', mcpServers: [] },
+      sourceCodexHome: sourceHome,
+      bwrapBin,
+      codexOptions: { codexBin: writeMcpListingCodex(root, { exitCode: 3 }) },
+    }),
+    { code: 'COLLECTION_MCP_UNAVAILABLE' },
+  );
+});
