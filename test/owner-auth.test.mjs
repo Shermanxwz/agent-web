@@ -140,7 +140,11 @@ test('attach writes the copy, follows owner changes while attached and release s
 
   const renewed = jwt(NOW + 90 * MINUTE);
   fs.writeFileSync(source, ownerLogin({ access: renewed }));
-  for (let attempt = 0; attempt < 100 && accessOf(target) !== renewed; attempt += 1) {
+  // The watch compares size and modification time; the renewed login has the same size, so its time is moved on
+  // explicitly, and a loaded machine gets up to 10 s to notice.
+  const later = new Date(Date.now() + 5_000);
+  fs.utimesSync(source, later, later);
+  for (let attempt = 0; attempt < 500 && accessOf(target) !== renewed; attempt += 1) {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   assert.equal(accessOf(target), renewed);
