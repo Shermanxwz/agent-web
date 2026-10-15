@@ -147,6 +147,11 @@ Detailed MCP App and Dynamic Tool contracts are in [docs/HOSTS.md](docs/HOSTS.md
 
 ## Linux user service
 
+Remote collections using a dedicated reverse SSH link can optionally install the shared
+[SSH recovery watchdog](docs/REMOTE_COLLECTIONS.md#reverse-ssh-recovery). Portable scripts,
+systemd templates, a non-secret configuration example and isolated tests are included.
+Codex and Claude sharing one reverse link install only one watcher; no model runtime is restarted.
+
 ```bash
 ./scripts/install-linux.sh
 ```

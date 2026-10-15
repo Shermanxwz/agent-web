@@ -144,6 +144,10 @@ MCP Apps 和 Dynamic Tool 的详细契约见 [docs/HOSTS.md](docs/HOSTS.md)。
 
 ## Linux user service
 
+通过专用反向 SSH 链路连接开发机时，可选安装[SSH 自愈巡检](docs/REMOTE_COLLECTIONS.md#reverse-ssh-recovery)。
+仓库提供通用脚本、systemd 服务与定时器模板、无敏感信息的配置示例和隔离测试。
+Codex 与 Claude 共用同一条反向链路时只安装一套，不会重启模型运行时。
+
 ```bash
 ./scripts/install-linux.sh
 ```

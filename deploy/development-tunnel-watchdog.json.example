@@ -1,0 +1,9 @@
+{
+  "ssh_port": 22224,
+  "relay_unit": "development-relay-sshd.service",
+  "relay_user": "development-tunnel",
+  "backend_ports": {
+    "codex": 4184,
+    "claude": 4187
+  }
+}

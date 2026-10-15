@@ -1,0 +1,22 @@
+[Unit]
+Description=End-to-end recovery for a dedicated development-host reverse SSH listener
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/development-tunnel-watchdog.json
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B /usr/local/libexec/development-tunnel-watchdog.py --config /etc/development-tunnel-watchdog.json
+TimeoutStartSec=30
+StateDirectory=development-tunnel-watchdog
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
