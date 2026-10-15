@@ -33,6 +33,7 @@ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));const base=`htt
 const browser=await chromium.launch({executablePath:process.env.CWEB_CHROMIUM_PATH||undefined,args:['--no-sandbox']});
 const errors=[];let page;
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+const waitSelected=id=>page.waitForFunction(id=>{const s=window.__cwebAppBridge?.getState();return s?.currentThread?.id===id&&!s.composerSelectionPending},id,{timeout:15000});
 async function emit(method,params){if(method==='turn/completed'){const t=threads.get(params.threadId);const turn=t?.turns.find(v=>v.id===params.turn?.id);if(turn)turn.status=params.turn.status;t&&(t.status={type:'idle'});}await page.evaluate(({method,params})=>{for(const es of window.__fixtureEvents)if(!es.closed)es.onmessage?.({data:JSON.stringify({type:'notification',payload:{method,params}})})},{method,params});}
 async function newContext(viewport={width:1440,height:900}){
   const context=await browser.newContext({viewport,locale:'zh-CN',hasTouch:true,colorScheme:'dark'});
@@ -92,11 +93,54 @@ async function newContext(viewport={width:1440,height:900}){
   return{context,page:p};
 }
 try{
+  // Feed official lifecycle notifications through the real EventSource boundary.
+  // Keep this isolated from composer counters and never contact a live model.
+  {
+    const t=thread('lifecycle','任务状态回归');
+    t.turns=[{id:'finished',status:'completed',durationMs:42000,items:[{id:'finished-answer',type:'agentMessage',text:'Completed fixture'}]}];threads.set(t.id,t);
+    const fixture=await newContext();page=fixture.page;
+    await page.goto(base+'/?thread=lifecycle',{waitUntil:'domcontentloaded'});
+    await page.locator('.thread[data-thread-id="lifecycle"] .thread-row-copy').click();
+    await page.waitForFunction(()=>{const s=window.__cwebAppBridge.getState();return s.currentThread?.id==='lifecycle'&&!s.composerSelectionPending});
+    const snapshot=()=>page.evaluate(()=>({status:document.querySelector('#statusLine').textContent,blocks:[...document.querySelectorAll('#timeline > .turn-block')].map(b=>({id:b.dataset.turnId,title:b.querySelector('.turn-header-title')?.textContent,detail:b.querySelector('.turn-header-detail')?.textContent,active:!!b.querySelector('.turn-header-state.active')})),events:[...document.querySelectorAll('#timeline .protocol-work-event')].map(n=>n.dataset.protocolMethod),logged:window.__cwebAppBridge.getState().officialEvents.map(e=>e.method)}));
+    await emit('account/rateLimits/updated',{rateLimits:{primary:{usedPercent:13}}});
+    await emit('thread/goal/updated',{threadId:t.id,goal:{status:'active'}});
+    await emit('thread/prediction/updated',{threadId:t.id,sourceTurnId:'finished',status:'completed'});
+    let view=await snapshot();assert.deepEqual(view.events,[],'metadata belongs in the official event log, not the work process');assert.equal(view.blocks.length,1);assert.equal(view.blocks[0].detail,'42s');
+    assert.ok(view.logged.includes('account/rateLimits/updated'));assert.ok(view.logged.includes('thread/prediction/updated'));
+    console.log('PASS lifecycle: global/thread metadata stays logged without creating work');
+    t.status={type:'active'};
+    await emit('turn/started',{threadId:t.id,turn:{id:'external',status:'inProgress',items:[]}});
+    await emit('account/rateLimits/updated',{rateLimits:{primary:{usedPercent:14}}});
+    await emit('turn/futureWork/updated',{threadId:t.id,turnId:'external',message:'Forward-compatible work'});
+    view=await snapshot();assert.equal(view.blocks.find(b=>b.id==='external')?.active,true);assert.deepEqual(view.events,['turn/futureWork/updated']);assert.equal(view.blocks.find(b=>b.id==='external').detail,'','missing timing is not a zero-second duration');
+    t.turns.push({id:'external',status:'completed',items:[]});
+    await emit('turn/completed',{threadId:t.id,turn:{id:'external',status:'completed',items:[]}});
+    view=await snapshot();assert.equal(view.status,'就绪');assert.equal(view.blocks.find(b=>b.id==='external').active,false,'nested terminal ID must settle the header immediately');assert.equal(view.blocks.find(b=>b.id==='external').title,'已处理');
+    await emit('thread/goal/updated',{threadId:t.id,turnId:'ghost',goal:{status:'completed'}});
+    await emit('account/updated',{});
+    await emit('turn/futureWork/updated',{threadId:t.id,turnId:'ghost',message:'Unknown turn'});
+    await emit('turn/futureWork/updated',{threadId:'two',turnId:'foreign',message:'Other conversation'});
+    view=await snapshot();assert.equal(view.status,'就绪');assert.equal(view.blocks.length,2,'unknown/foreign/late metadata must not invent turns');assert.equal(view.blocks.some(b=>b.active),false);
+    console.log('PASS lifecycle: nested completion settles immediately; late metadata cannot resurrect work');
+    // A delayed completion for an older turn must not stop a newer one.
+    t.status={type:'active'};t.turns.push({id:'newer',status:'inProgress',items:[]});
+    await emit('turn/started',{threadId:t.id,turn:{id:'newer',status:'inProgress',items:[]}});
+    await emit('turn/futureWork/updated',{threadId:t.id,turnId:'newer',message:'New work'});
+    await emit('turn/completed',{threadId:t.id,turn:{id:'external',status:'completed',items:[]}});
+    view=await snapshot();assert.equal(view.status,'运行中');assert.equal(view.blocks.find(b=>b.id==='newer')?.active,true);
+    for(const status of ['failed','interrupted','completed']){
+      await emit('turn/completed',{threadId:t.id,turn:{id:'newer',status,durationMs:0,items:[]}});
+      view=await snapshot();assert.equal(view.status,'就绪');assert.equal(view.blocks.some(b=>b.active),false);assert.equal(view.blocks.find(b=>b.id==='newer').detail,'0s','an explicit zero duration is preserved');
+    }
+    console.log('PASS lifecycle: old completion preserves newer work; terminal statuses and explicit zero duration settle');
+    await fixture.context.close();threads.delete(t.id);
+  }
   const ui=await newContext();page=ui.page;
-  await page.goto(base,{waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('#threadTitle')?.textContent==='会话一',{},{timeout:15000});
-  await page.locator('#prompt').fill('会话一草稿');await page.locator('.thread[data-thread-id="two"] .thread-row-copy').click();await page.waitForFunction(()=>document.querySelector('#threadTitle')?.textContent==='会话二');assert.equal(await page.locator('#prompt').inputValue(),'');
-  await page.locator('#prompt').fill('会话二草稿');await page.locator('.thread[data-thread-id="one"] .thread-row-copy').click();await page.waitForFunction(()=>document.querySelector('#threadTitle')?.textContent==='会话一');assert.equal(await page.locator('#prompt').inputValue(),'会话一草稿');
-  await page.reload({waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('#threadTitle')?.textContent==='会话一');assert.equal(await page.locator('#prompt').inputValue(),'会话一草稿');
+  await page.goto(base,{waitUntil:'domcontentloaded'});await waitSelected('one');
+  await page.locator('#prompt').fill('会话一草稿');await page.locator('.thread[data-thread-id="two"] .thread-row-copy').click();await waitSelected('two');assert.equal(await page.locator('#prompt').inputValue(),'');
+  await page.locator('#prompt').fill('会话二草稿');await page.locator('.thread[data-thread-id="one"] .thread-row-copy').click();await waitSelected('one');assert.equal(await page.locator('#prompt').inputValue(),'会话一草稿');
+  await page.reload({waitUntil:'domcontentloaded'});await waitSelected('one');assert.equal(await page.locator('#prompt').inputValue(),'会话一草稿');
   console.log('PASS drafts: switching + reload');
   uploadDelay=700;turnDelay=300;
   await page.locator('#attachmentInput').setInputFiles({name:'sample.txt',mimeType:'text/plain',buffer:Buffer.from('fixture only')});
@@ -121,19 +165,19 @@ try{
     console.log('PASS steer: definite rejection restores the draft and allows intentional retry');
     steerDelay=500;await page.locator('#prompt').fill('Old conversation steer');await page.locator('#prompt').press('Enter');await page.waitForFunction(()=>document.querySelector('#prompt').value==='');
     threads.get('one').turns[0].status='inProgress';threads.get('one').status={type:'active'};
-    await page.locator('.thread[data-thread-id="two"] .thread-row-copy').click();await page.waitForFunction(()=>document.querySelector('#threadTitle')?.textContent==='会话二');await page.locator('#prompt').fill('Other conversation draft');await delay(750);
+    await page.locator('.thread[data-thread-id="two"] .thread-row-copy').click();await waitSelected('two');await page.locator('#prompt').fill('Other conversation draft');await delay(750);
     assert.equal(await page.locator('#prompt').inputValue(),'Other conversation draft');assert.equal(await page.locator('#send').isDisabled(),false);
-    await page.locator('.thread[data-thread-id="one"] .thread-row-copy').click();await page.waitForFunction(()=>document.querySelector('#threadTitle')?.textContent==='会话一');await delay(150);
+    await page.locator('.thread[data-thread-id="one"] .thread-row-copy').click();await waitSelected('one');await delay(150);
     console.log('PASS steer: navigation during acknowledgment preserves the other conversation draft');
     steerDelay=30;steerFailure=504;await page.locator('#prompt').fill('Unknown outcome');await page.locator('#prompt').press('Enter');await delay(250);
     assert.equal(counters.steers,6);assert.equal(await page.locator('#send').isDisabled(),true);assert.ok((await page.locator('#deliveryStatus').textContent()).includes('确认'));
     await page.locator('#prompt').fill('Do not duplicate');await page.locator('#prompt').press('Enter');await delay(200);assert.equal(counters.steers,6);
-    await page.reload({waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('#threadTitle')?.textContent==='会话一');await delay(300);
+    await page.reload({waitUntil:'domcontentloaded'});await waitSelected('one');await delay(300);
     assert.equal(counters.steers,6);assert.equal(await page.locator('#send').isDisabled(),true);assert.ok((await page.locator('#deliveryStatus').textContent()).includes('确认'));
     console.log('PASS steer: uncertain delivery blocks duplicate sends across refresh and does not treat the existing turn as confirmation');
     await page.evaluate(()=>{for(const key of Object.keys(localStorage))if(key.includes('pending_submission'))localStorage.removeItem(key)});
     threads.get('one').turns[0].status='completed';threads.get('one').status={type:'idle'};
-    await page.reload({waitUntil:'domcontentloaded'});await page.waitForFunction(()=>document.querySelector('#threadTitle')?.textContent==='会话一');await page.locator('#prompt').fill('');
+    await page.reload({waitUntil:'domcontentloaded'});await waitSelected('one');await page.locator('#prompt').fill('');
   }
   await emit('turn/completed',{threadId:'one',turn:{id:'turn-1',status:'completed'}});await delay(600);
   failUpload=true;uploadDelay=20;
@@ -168,7 +212,7 @@ try{
   // An old send's 400ms refresh must never override a newer explicit navigation.
   const secondThreadTitle=threads.get('two').name;
   await page.locator('.thread[data-thread-id="one"] .thread-row-copy').click();
-  await page.waitForFunction(()=>document.querySelector('#threadTitle')?.textContent==='会话一');
+  await waitSelected('one');
   const beforeNav=counters.starts;
   await page.locator('#prompt').fill('navigation regression');await page.locator('#prompt').press('Enter');
   await page.waitForFunction(()=>document.querySelector('#prompt').value==='');
