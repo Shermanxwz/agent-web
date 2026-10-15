@@ -1,7 +1,7 @@
 import { createOverlayFocus } from './overlay-focus.js';
 
 let currentDialog = null;
-export function actionDialog({ title, message = '', inputLabel = '', value = '', expected = null, confirmLabel, cancelLabel, danger = false, onConfirm }) {
+export function actionDialog({ title, message = '', inputLabel = '', value = '', choices = null, multiline = false, maxLength = 200, expected = null, confirmLabel, cancelLabel, danger = false, onConfirm }) {
   currentDialog?.();
   return new Promise(resolve => {
     const backdrop = document.createElement('div'); backdrop.className = 'modal action-dialog';
@@ -11,7 +11,9 @@ export function actionDialog({ title, message = '', inputLabel = '', value = '',
     let input;
     if (inputLabel) {
       const label = document.createElement('label'); label.className = 'collection-form-label'; label.textContent = inputLabel;
-      input = document.createElement('input'); input.value = value; input.autocomplete = 'off'; input.required = true; input.maxLength = 200;
+      input = document.createElement(choices ? 'select' : multiline ? 'textarea' : 'input');
+      if (choices) for (const choice of choices) { const option = document.createElement('option'); option.value = choice.value; option.textContent = choice.label; input.append(option); }
+      input.value = value || choices?.[0]?.value || ''; input.autocomplete = 'off'; input.required = true; input.maxLength = maxLength;
       label.append(input); form.append(label);
     }
     const error = document.createElement('p'); error.className = 'error'; error.setAttribute('role', 'alert'); form.append(error);
@@ -28,7 +30,7 @@ export function actionDialog({ title, message = '', inputLabel = '', value = '',
     const dismiss = () => close(false);
     const onKey = event => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(false); } };
     currentDialog = dismiss; cancel.onclick = dismiss; backdrop.onclick = event => { if (event.target === backdrop) close(false); };
-    document.addEventListener('keydown', onKey); focus.open(); input?.select();
+    document.addEventListener('keydown', onKey); focus.open(); input?.select?.();
     form.onsubmit = async event => {
       event.preventDefault(); if (pending || !valid()) return; pending = true; submit.disabled = true; cancel.disabled = true; if (input) input.readOnly = true;
       form.setAttribute('aria-busy', 'true');

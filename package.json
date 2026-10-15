@@ -11,6 +11,7 @@
     "start": "node src/server.mjs",
     "dev": "CWEB_REQUIRE_AUTH=0 node --watch src/server.mjs",
     "test": "node --test test/*.test.mjs",
+    "test:e2e": "node --test --test-concurrency=1 test/e2e/*.test.mjs",
     "check": "node scripts/check.mjs",
     "audit:official": "node scripts/official-interface-audit.mjs",
     "smoke:gateway": "node scripts/gateway-smoke.mjs",
@@ -26,5 +27,6 @@
     "manifest:verify": "node scripts/source-manifest.mjs --verify",
     "maintenance:prune": "node scripts/prune-state.mjs"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": { "playwright-core": "1.56.1" }
 }

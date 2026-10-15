@@ -101,12 +101,12 @@ export class RemoteCollections {
   async submit(url, envelope) {
     const id = envelope.clientRequestId || envelope.params?.clientUserMessageId;
     const thread = envelope.params?.threadId;
-    if (!['turn/start', 'turn/steer'].includes(envelope.method) || !id || !thread) throw failure('INVALID_CLIENT_REQUEST_ID', 'A scoped turn submission requires a message ID and thread.', 400);
+    if (!['turn/start', 'turn/steer', 'review/start', 'thread/fork', 'thread/revert'].includes(envelope.method) || !id || !thread) throw failure('INVALID_CLIENT_REQUEST_ID', 'A scoped submission requires a request ID and thread.', 400);
     if (this.closed) throw failure('COLLECTION_REMOTE_CLOSED', 'Remote collection connection is closed.');
     const now = Date.now();
     for (const [key, entry] of this.submissions) if (entry.expiresAt <= now) this.submissions.delete(key);
     const key = JSON.stringify([url.searchParams.get('collection'), envelope.method, thread, id]);
-    const fingerprint = createHash('sha256').update(JSON.stringify([envelope.params.input, envelope.params.expectedTurnId || ''])).digest('hex');
+    const fingerprint = createHash('sha256').update(JSON.stringify(['review/start', 'thread/fork', 'thread/revert'].includes(envelope.method) ? envelope.params : [envelope.params.input, envelope.params.expectedTurnId || ''])).digest('hex');
     const existing = this.submissions.get(key);
     if (existing) {
       if (existing.fingerprint !== fingerprint) throw failure('SUBMISSION_ID_CONFLICT', 'The message ID was already used for different input', 409);

@@ -257,7 +257,7 @@ const runtimeStartedAt = defaultScope.state.startedAt;
 const MACHINE_ONLY_SERVER_REQUESTS = new Set(PLATFORM_ONLY_SERVER_REQUESTS);
 
 function turnStartDedupeKey(method, params, clientRequestId = '') {
-  if (method !== 'turn/start' && method !== 'turn/steer') return '';
+  if (!['turn/start', 'turn/steer', 'review/start', 'thread/fork', 'thread/revert'].includes(method)) return '';
   const threadId = String(params?.threadId || '');
   const clientUserMessageId = String(clientRequestId || params?.clientUserMessageId || '');
   if (!threadId || !clientUserMessageId || clientUserMessageId.length > 256) return '';
@@ -275,7 +275,7 @@ function pruneTurnStartDedupe(now = Date.now()) {
 async function requestOfficial(method, params, signal = null, clientRequestId = '') {
   const key = turnStartDedupeKey(method, params, clientRequestId);
   if (!key) return codex.request(method, params, config.rpcTimeoutMs, signal);
-  const fingerprint = createHash('sha256').update(JSON.stringify([params.input, params.expectedTurnId || ''])).digest('hex');
+  const fingerprint = createHash('sha256').update(JSON.stringify(['review/start', 'thread/fork', 'thread/revert'].includes(method) ? params : [params.input, params.expectedTurnId || ''])).digest('hex');
   const now = Date.now();
   pruneTurnStartDedupe(now);
   const existing = turnStartDedupe.get(key);
@@ -1290,7 +1290,7 @@ async function api(req, res, url) {
       return json(res, 403, { error: 'METHOD_BLOCKED_BY_ACCESS_PROFILE', method: body.method, profile: config.accessProfile });
     }
     let result;
-    const disconnect = body.method === 'turn/start' || body.method === 'turn/steer' ? null : requestDisconnectSignal(req, res);
+    const disconnect = turnStartDedupeKey(body.method, body.params, body.clientRequestId) ? null : requestDisconnectSignal(req, res);
     try {
       const params = managedParams(body.method, body.params);
       await guardCollectionRequest(body.method, params);

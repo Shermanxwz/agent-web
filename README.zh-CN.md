@@ -4,6 +4,8 @@
 
 一个自托管的 **OpenAI 官方 Codex App Server Web Host**。浏览器不重新实现 Codex Runtime：网关启动官方 `codex app-server`，从当前 Codex 二进制生成官方协议，再提供原生 Thread / Turn / Item Web UX 和全量 schema 驱动的官方接口调用面。
 
+[原生分支、会话回退、代码审查、无模型续期与长期浏览器回归说明](docs/NATIVE_WORKFLOWS.md)。
+
 ## v0.4.0 兼容性约定
 
 - **只使用官方 App Server：**Linux 安装器把官方 `codex app-server --listen ws://127.0.0.1:43999` 作为独立 user service 运行，Web 网关通过官方 WebSocket 接入；便携手动启动仍支持 stdio 兼容模式。
@@ -14,7 +16,7 @@
 - **Dynamic Tool 自动 Host：**可选本机 process handler 通过官方 experimental `thread/start.dynamicTools` 自动注入；执行不经过 shell，并限制环境变量、超时、请求与输出大小。未配置或未匹配的 Dynamic Tool 由官方协议返回 `-32601`，不会伪造审批 UI。
 - **Stable + Experimental 双协议兼容检查：**CI 对最新版官方 CLI 和历史回归版本分别重新生成两套协议，两组检查都必须通过；新增 ThreadItem / ServerRequest 没有明确处置时检查失败。每个 schema 允许的 ServerNotification 都会先进入有界“官方事件”日志，包括不适合进入对话时间线的通知。
 - **运行时 npm 依赖为 0。**要求 Node.js 22.12+。
-- **不接私有 ChatGPT backend，不抓 Codex 凭据，不直接修改 `auth.json` / `config.toml`，不安装/升级 Codex，不做 process-wide kill。**
+- **不接私有 ChatGPT backend，不改写宿主 `auth.json` / `config.toml`，不安装/升级 Codex，不做 process-wide kill。**集合只使用移除 refresh token 的私有登录副本，续期由宿主官方 App Server 完成，不调用模型。
 
 生产环境跟随当前安装的官方 Codex CLI。网关从该可执行文件生成协议，按实际导出的能力启用功能，不设置固定版本白名单。CI 在 push、pull request 和每日定时任务中验证 `@openai/codex@latest`，失败会直接使兼容性检查不通过。`0.150.1` 仅保留为历史回归测试和真实账号验证记录，不是生产版本要求。可选历史接口有稳定读取回退；遇到上游破坏性变更仍需适配并通过检查，不承诺所有未来版本都无需修改即可运行。
 

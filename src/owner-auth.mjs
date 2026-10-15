@@ -1,14 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { spawn } from 'node:child_process';
-import { unwatchFile, watchFile } from 'node:fs';
 import { readFile, rename, rm, writeFile, lstat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
-import { sanitizedCodexEnv } from './codex-client.mjs';
+import { CodexAppServer, sanitizedCodexEnv } from './codex-client.mjs';
 
 const DEFAULT_CODEX = process.env.CWEB_CODEX_BIN || 'codex';
-export const OWNER_REFRESH_ARGS = Object.freeze(['exec', '--skip-git-repo-check', 'Reply with just: ok']);
+export const OWNER_REFRESH_ARGS = Object.freeze(['app-server', '--listen', 'stdio://']);
 const CHECK_MS = 60_000;
 const WATCH_MS = 15_000;
 const COOLDOWN_MS = 5 * 60_000;
@@ -73,18 +71,25 @@ export async function syncCollectionAuth(sourceFile, targetFile) {
   return true;
 }
 
-function runOwnerCodex({ command, args, cwd, env, timeoutMs }) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, env, stdio: 'ignore' });
-    const timer = setTimeout(() => child.kill('SIGKILL'), timeoutMs);
-    child.once('error', (error) => { clearTimeout(timer); reject(error); });
-    child.once('exit', (code) => { clearTimeout(timer); resolve(code); });
-  });
+export async function runOwnerCodex({ command, cwd, env, timeoutMs, clientFactory = (options) => new CodexAppServer(options) }) {
+  const client = clientFactory({ codexBin: command, cwd, env, timeoutMs, initializeTimeoutMs: timeoutMs });
+  const timer = setTimeout(() => { client.close(); }, timeoutMs);
+  timer.unref?.();
+  try {
+    await client.start();
+    const result = await client.request('account/read', { refreshToken: true });
+    if (result?.account?.type !== 'chatgpt') throw new Error('Managed ChatGPT login required for refresh');
+    return 0;
+  } finally {
+    clearTimeout(timer);
+    if (client.closeAsync) await client.closeAsync();
+    else await client.close();
+  }
 }
 
 // Keeps collection copies of the owner's login current. The owner's Codex is
 // the only process that may refresh the owner's tokens, so near expiry the
-// gateway runs one tiny owner-side Codex turn, which saves new tokens itself.
+// gateway asks account/read to refresh the managed login. No model or conversation is started.
 export class OwnerAuth {
   constructor({ sourceCodexHome, codexBin = DEFAULT_CODEX, runner = runOwnerCodex, now = Date.now,
     checkMs = CHECK_MS, watchMs = WATCH_MS, cooldownMs = COOLDOWN_MS, expiryWindowMs = EXPIRY_WINDOW_MS,
@@ -101,6 +106,7 @@ export class OwnerAuth {
     this.refreshTimeoutMs = refreshTimeoutMs;
     this.targets = new Set();
     this.timer = null;
+    this.watchTimer = null;
     this.inflight = null;
     this.lastAttempt = null;
     this.onOwnerChange = () => { this.syncAll().catch(() => console.error('Owner Codex login copy could not be updated.')); };
@@ -176,7 +182,9 @@ export class OwnerAuth {
 
   startTimers() {
     if (this.timer) return;
-    watchFile(this.sourceFile, { interval: this.watchMs, persistent: false }, this.onOwnerChange);
+    // Poll the actual contents: watchFile can miss a replacement before its asynchronous first stat establishes a baseline.
+    this.watchTimer = setInterval(this.onOwnerChange, this.watchMs);
+    this.watchTimer.unref();
     this.timer = setInterval(() => {
       this.ensureFresh().catch(() => console.error('Owner Codex login check failed.'));
     }, this.checkMs);
@@ -187,6 +195,7 @@ export class OwnerAuth {
     if (!this.timer) return;
     clearInterval(this.timer);
     this.timer = null;
-    unwatchFile(this.sourceFile, this.onOwnerChange);
+    clearInterval(this.watchTimer);
+    this.watchTimer = null;
   }
 }

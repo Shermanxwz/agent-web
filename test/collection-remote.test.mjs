@@ -89,6 +89,17 @@ test('remote turn IDs coalesce concurrent and lost-response retries without rest
   assert.equal(remote.seen.filter(item => item.path.startsWith('/api/rpc?')).length, 3, 'collection and start/steer are separate scopes');
 });
 
+for (const method of ['thread/fork', 'thread/revert', 'review/start']) test(`remote ${method} deduplicates and rejects conflicting action targets`, async t => {
+  const directory = temporary(t), remote = await backend(t);
+  const relay = new RemoteCollections({ url: remote.url, tokenFile: tokenFile(directory, remote.token), origin: 'https://web.test' });
+  await relay.init(); t.after(() => relay.close());
+  const url = new URL('/api/rpc?collection=c-test', 'http://local');
+  const envelope = { method, clientRequestId: 'action-id', params: { threadId: 'thread', beforeTurnId: 'boundary-one', target: { type: 'uncommittedChanges' } } };
+  await Promise.all([relay.submit(url, envelope), relay.submit(url, envelope)]);
+  assert.equal(remote.seen.filter(item => item.path.startsWith('/api/rpc')).length, 1);
+  await assert.rejects(relay.submit(url, { ...envelope, params: { ...envelope.params, beforeTurnId: 'boundary-two' } }), error => error.status === 409);
+});
+
 test('remote turn uncertainty stays reserved, whereas a definite rejection permits correction', async t => {
   const dir = temporary(t); let calls = 0, mode = 'uncertain';
   const relay = new RemoteCollections({ url: 'http://127.0.0.1:1', tokenFile: tokenFile(dir, 'private-token-'.repeat(4)) });

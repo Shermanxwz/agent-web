@@ -1,4 +1,7 @@
 /* Shared presentation layer. Runtime and lifecycle behavior live in their existing modules. */
+.action-dialog select { box-sizing:border-box; width:100%; min-height:44px; padding:10px; border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--text); }
+.action-dialog textarea { box-sizing:border-box; width:100%; min-height:100px; max-height:40dvh; resize:vertical; }
+.turn-actions { flex:0 0 auto; margin-inline-start:8px; }
 :root {
   --bg: #fcfcfa;
   --side: #f3f3f0;

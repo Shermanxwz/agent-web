@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { OfficialSchemaRegistry } from '../src/schema-registry.mjs';
+import { THREAD_ACTION_METHODS } from '../public/thread-actions.js';
 import {
   FORWARD_COMPATIBLE_THREAD_ITEM_TYPES, SERVER_NOTIFICATION_FALLBACK, SERVER_REQUEST_SUPPORT, THREAD_ITEM_TYPES, TIMELINE_DELTA_NOTIFICATIONS,
 } from '../public/protocol-support.js';
@@ -15,6 +16,7 @@ const source = {
   events: fs.readFileSync(path.join(root, 'public/official-events.js'), 'utf8'),
   index: fs.readFileSync(path.join(root, 'public/index.html'), 'utf8'),
   mcp: fs.readFileSync(path.join(root, 'public/mcp-app-host.js'), 'utf8'),
+  actions: fs.readFileSync(path.join(root, 'public/thread-actions.js'), 'utf8'),
   server: fs.readFileSync(path.join(root, 'src/server.mjs'), 'utf8'),
 };
 
@@ -70,7 +72,8 @@ const genericDrawerEvidence = [
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cweb-official-interface-audit-'));
 const errors = [];
 try {
-  const usedRequests = new Set([...literalMethods(source.app), ...literalMethods(source.mcp), ...capabilityMethods, ...experimentalCapabilityMethods]);
+  const usedRequests = new Set([...literalMethods(source.app), ...literalMethods(source.mcp), ...literalMethods(source.actions), ...THREAD_ACTION_METHODS, ...capabilityMethods, ...experimentalCapabilityMethods]);
+  for (const method of THREAD_ACTION_METHODS) if (!source.actions.includes(`ctx.has('${method}')`)) errors.push(`missing runtime capability gate: ${method}`);
   for (const [method, text, pattern] of callEvidence) if (!pattern.test(text)) errors.push(`missing call-site evidence: ${method}`);
   if (!capabilityEvidence.test(source.app)) errors.push('missing call-site evidence: capability inventory loop');
   if (!source.app.includes("method!=='plugin/list'||Boolean(state.meta?.capabilities?.experimentalApi)")) errors.push('under-development Plugin inventory is not gated by experimental mode');
@@ -87,7 +90,7 @@ try {
     if (!source.index.includes(needle)) errors.push(`official event observer missing: ${needle}`);
   }
   const allDeclaredDeltaNotifications = new Set(Object.keys(TIMELINE_DELTA_NOTIFICATIONS));
-  const stableOptionalRequests = new Set(['thread/turns/list', 'thread/items/list', 'thread/searchOccurrences', 'thread/settings/update']);
+  const stableOptionalRequests = new Set(['thread/turns/list', 'thread/items/list', 'thread/searchOccurrences', 'thread/settings/update', 'thread/revert']);
   const stableOptionalServerRequests = new Set(['currentTime/read']);
 
   for (const experimental of [false, true]) {
@@ -100,9 +103,9 @@ try {
     const itemFile = path.join(dir, 'v2', 'ThreadItem.ts');
     const officialItems = typeLiterals(fs.readFileSync(itemFile, 'utf8'));
 
-    const expectedRequests = label === 'stable'
-      ? new Set([...usedRequests].filter((method) => !stableOptionalRequests.has(method) && !experimentalCapabilityMethods.includes(method)))
-      : usedRequests;
+    // Daily action UI is schema-gated in both modes, including historical CLI regressions.
+    const expectedRequests = new Set([...usedRequests].filter(method => !THREAD_ACTION_METHODS.includes(method)
+      && (label !== 'stable' || (!stableOptionalRequests.has(method) && !experimentalCapabilityMethods.includes(method)))));
     assertSubset(expectedRequests, requests, `${label} official ClientRequest missing`, errors);
     assertSubset(allDeclaredDeltaNotifications, serverNotifications, `${label} official ServerNotification missing`, errors);
     assertSubset(new Set([...Object.keys(SERVER_REQUEST_SUPPORT)].filter((method) => !(label === 'stable' && stableOptionalServerRequests.has(method)))), serverRequests, `${label} stale ServerRequest disposition`, errors);

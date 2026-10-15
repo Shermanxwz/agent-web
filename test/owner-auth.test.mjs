@@ -3,10 +3,28 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { OWNER_REFRESH_ARGS, OwnerAuth, collectionAuthText, syncCollectionAuth } from '../src/owner-auth.mjs';
+import { OWNER_REFRESH_ARGS, OwnerAuth, collectionAuthText, syncCollectionAuth, runOwnerCodex } from '../src/owner-auth.mjs';
 
 const NOW = Date.UTC(2026, 9, 14, 12);
 const MINUTE = 60_000;
+
+test('owner renewal uses only official account/read, never a model turn, and always closes the private client', async () => {
+  const calls = [];
+  const clientFactory = options => ({
+    async start() { calls.push(['start', options]); },
+    async request(method, params) { calls.push([method, params]); return { account: { type: 'chatgpt' } }; },
+    async closeAsync() { calls.push(['close']); },
+  });
+  assert.equal(await runOwnerCodex({ command: '/fixture/codex', cwd: os.tmpdir(), env: { CODEX_HOME: '/fixture/owner' }, timeoutMs: 1000, clientFactory }), 0);
+  assert.deepEqual(calls.map(call => call[0]), ['start', 'account/read', 'close']);
+  assert.deepEqual(calls[1][1], { refreshToken: true });
+  assert.equal(calls[0][1].env.CODEX_HOME, '/fixture/owner');
+  let closed = false;
+  await assert.rejects(runOwnerCodex({ timeoutMs: 1000, clientFactory: () => ({
+    async start() {}, async request() { throw new Error('offline'); }, async closeAsync() { closed = true; },
+  }) }));
+  assert.equal(closed, true);
+});
 
 function jwt(expMs) {
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -99,8 +117,8 @@ test('owner refresh starts only near expiry, is throttled, shares one run and us
   fs.writeFileSync(source, ownerLogin({ access: jwt(NOW + 9 * MINUTE) }));
   assert.equal(await auth.ensureFresh(), true);
   assert.equal(calls.length, 1);
-  assert.deepEqual(calls[0].args, ['exec', '--skip-git-repo-check', 'Reply with just: ok']);
-  assert.deepEqual(OWNER_REFRESH_ARGS, ['exec', '--skip-git-repo-check', 'Reply with just: ok']);
+  assert.deepEqual(calls[0].args, ['app-server', '--listen', 'stdio://']);
+  assert.deepEqual(OWNER_REFRESH_ARGS, ['app-server', '--listen', 'stdio://']);
   assert.equal(calls[0].command, '/opt/codex/bin/codex');
   assert.equal(calls[0].cwd, os.tmpdir());
   assert.equal(calls[0].env.CODEX_HOME, path.resolve(sourceHome));

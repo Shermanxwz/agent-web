@@ -358,7 +358,7 @@ test('runtime server advertises the implemented MCP Apps profile and gates Dynam
   assert.match(server, /MCP_APPS_EXTENSION/);
   assert.match(server, /mimeTypes:\s*\[MCP_APPS_MIME\]/);
   assert.match(server, /TURN_START_DEDUPE_TTL_MS/);
-  assert.match(server, /method !== 'turn\/start' && method !== 'turn\/steer'/);
+  assert.match(server, /\['turn\/start', 'turn\/steer', 'review\/start', 'thread\/fork', 'thread\/revert'\]\.includes\(method\)/);
   assert.match(server, /return existing\.promise/);
   assert.match(server, /OFFICIAL_PLAN_REPLAY_TTL_MS/);
   assert.match(server, /activeOfficialPlanNotifications/);

@@ -6,6 +6,8 @@ Project collections provide a cleanup-scoped development workspace with configur
 
 A self-hosted Web host for the **official OpenAI Codex App Server protocol**. The browser never replaces the Codex runtime: the gateway launches the official `codex app-server`, derives the wire contract from that binary, and presents native Thread/Turn/Item UX plus a schema-driven surface for the remaining official methods.
 
+[Native fork, conversation revert, code review, model-free renewal and permanent browser regressions](docs/NATIVE_WORKFLOWS.md).
+
 ## v0.4.0 compatibility contract
 
 - **Official App Server only:** the Linux installer runs the official `codex app-server --listen ws://127.0.0.1:43999` under a separate user service and connects the Web gateway through the official WebSocket transport; portable manual startup keeps stdio compatibility.
@@ -44,7 +46,7 @@ See [Compatibility Contract](docs/ARCHIVE_CONTRACT.md), [Protocol Parity](docs/P
 | Ordinary conversation workspaces | Configurable ordinary-conversation root, generated folder for new conversations, one gateway `POST /api/conversations` wrapper around official `thread/start`, preserved existing `cwd`, and conversation deletion that leaves ordinary files in place. |
 | Security and operations | Authentication by default, exact-origin protection for writes, access profiles, bounded resource queues, secret/environment isolation, separate supervised official App Server on Linux, and portable stdio startup. |
 
-The product deliberately does not emulate private ChatGPT endpoints, copy Codex credentials or history files, install/upgrade Codex, or kill unrelated Codex processes. The official App Server remains the authority for protocol behavior, account state, conversation persistence, concurrent writers, and upstream limits.
+The product deliberately does not emulate private ChatGPT endpoints, copy conversation history files, install/upgrade Codex, or kill unrelated Codex processes. Managed collections receive private login copies with the owner's refresh token removed; only the owner-side official App Server refreshes that login. The official App Server remains the authority for protocol behavior, account state, conversation persistence, concurrent writers, and upstream limits.
 
 ## Architecture
 
