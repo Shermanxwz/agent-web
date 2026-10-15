@@ -362,6 +362,23 @@
         </select>
         <small id="themeHint" data-ui-zh="此浏览器会记住你的选择。" data-ui-en="Your choice is remembered in this browser.">此浏览器会记住你的选择。</small>
       </div>
+      <section class="settings-preference">
+        <div class="settings-preference-row">
+          <label for="showReasoning" data-ui-zh="显示推理摘要" data-ui-en="Show reasoning summaries">显示推理摘要</label>
+          <label class="settings-switch"><input id="showReasoning" type="checkbox" role="switch" aria-describedby="reasoningHint" checked><span class="settings-switch-track" aria-hidden="true"></span></label>
+        </div>
+        <p id="reasoningHint" data-ui-zh="新任务在官方支持时请求并显示摘要，隐藏无内容的条目。不改变推理强度。" data-ui-en="Request and show official summaries for new turns when supported; omit empty items. This does not change reasoning effort.">新任务在官方支持时请求并显示摘要，隐藏无内容的条目。不改变推理强度。</p>
+      </section>
+      <form id="contextSettingsForm" class="settings-preference">
+        <div class="settings-preference-row">
+          <label for="earlyCompactionEnabled" data-ui-zh="提前自动压缩" data-ui-en="Early automatic compaction">提前自动压缩</label>
+          <label class="settings-switch"><input id="earlyCompactionEnabled" type="checkbox" role="switch" aria-describedby="earlyCompactionHint"><span class="settings-switch-track" aria-hidden="true"></span></label>
+        </div>
+        <p id="earlyCompactionHint" data-ui-zh="达到当前上下文阈值后，在任务空闲时压缩。此设置在当前执行主机共享；关闭不影响官方自动压缩。" data-ui-en="Compact at a safe idle boundary when current context reaches the threshold. Shared on this execution host; turning it off leaves native automatic compaction unchanged.">达到当前上下文阈值后，在任务空闲时压缩。此设置在当前执行主机共享；关闭不影响官方自动压缩。</p>
+        <label for="earlyCompactionThreshold" data-ui-zh="上下文阈值（token）" data-ui-en="Context threshold (tokens)">上下文阈值（token）</label>
+        <div class="conversation-root-input-row"><input id="earlyCompactionThreshold" type="number" min="1000" max="100000000" step="1" value="200000" required><button id="saveContextSettings" class="secondary-button" type="submit" data-ui-zh="保存" data-ui-en="Save">保存</button></div>
+        <div id="contextSettingsStatus" class="conversation-root-status" role="status" aria-live="polite"></div>
+      </form>
       <form id="conversationRootForm" class="conversation-root-setting">
         <label for="conversationRootInput" data-ui-zh="普通会话根目录" data-ui-en="Conversation root">普通会话根目录</label>
         <p id="conversationRootHint" data-ui-zh="每个新会话自动建立独立文件夹。修改只影响之后的新会话，删除会话保留文件。" data-ui-en="Each new conversation gets its own folder. Changes apply to future conversations; deleting a conversation keeps its files.">每个新会话自动建立独立文件夹。修改只影响之后的新会话，删除会话保留文件。</p>
@@ -403,6 +420,7 @@
   <script type="module" src="/app.js"></script>
   <script type="module" src="/collections.js"></script>
   <script type="module" src="/product.js"></script>
+  <script type="module" src="/context-preferences.js"></script>
   <script type="module" src="/usage-meter.js"></script>
 </body>
 </html>

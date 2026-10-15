@@ -1,5 +1,7 @@
 # Official Codex App Server Web
 
+[推理摘要显示开关及可自定义 token 阈值的提前压缩](docs/CONTEXT_PREFERENCES.md)。
+
 [English](README.md)
 
 一个自托管的 **OpenAI 官方 Codex App Server Web Host**。浏览器不重新实现 Codex Runtime：网关启动官方 `codex app-server`，从当前 Codex 二进制生成官方协议，再提供原生 Thread / Turn / Item Web UX 和全量 schema 驱动的官方接口调用面。

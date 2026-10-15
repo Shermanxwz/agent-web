@@ -24,6 +24,8 @@ import { DynamicToolHost } from './dynamic-tool-host.mjs';
 import { OfficialSchemaRegistry } from './schema-registry.mjs';
 import { pruneStateArtifacts } from './state-maintenance.mjs';
 import { ConversationStore } from './conversation-store.mjs';
+import { ContextSettings } from './context-settings.mjs';
+import { CodexEarlyCompaction } from './early-compaction.mjs';
 import { assertDeclaredAttachmentSize, pipeAttachmentBody } from './attachment-upload.mjs';
 import { writeAttachmentViaStdio } from './attachment-file-client.mjs';
 import {
@@ -199,6 +201,31 @@ const codexOptions = {
 };
 const defaultCodex = new CodexAppServer(codexOptions);
 const defaultScope = { client: defaultCodex, state: runtimeState() };
+const contextSettings = new ContextSettings(path.join(hostConfig.stateDir, 'context-settings.json'));
+const earlyCompactionControllers = new WeakMap();
+function earlyCompactionController() {
+  const client = collectionContext.getStore()?.client || defaultCodex;
+  if (!earlyCompactionControllers.has(client)) earlyCompactionControllers.set(client, new CodexEarlyCompaction({
+    settings: () => contextSettings.get(),
+    writable: () => controlState.webWriteEnabled !== false && config.accessProfile !== 'read',
+    supported: () => Boolean(registry.getRequest('thread/compact/start')),
+    request: (method, params) => client.request(method, params, config.rpcTimeoutMs),
+    warn: error => console.error(`[early-compaction] ${error.code || 'COMPACTION_FAILED'}`),
+  }));
+  return earlyCompactionControllers.get(client);
+}
+function sendOfficialWithContextPolicy(method, params, signal) {
+  const controller = earlyCompactionController();
+  const contextRevision = controller.revision(params.threadId);
+  if (['turn/start', 'turn/steer', 'review/start'].includes(method) && controller.isCompacting(params.threadId)) {
+    throw Object.assign(new Error('Context compaction is in progress. Please retry when it finishes.'), { code: 'CONTEXT_COMPACTION_BUSY', status: 409 });
+  }
+  return codex.request(method, params, config.rpcTimeoutMs, signal).then(result => {
+    if (method === 'thread/read') controller.snapshot(params.threadId, result, contextRevision);
+    if (['turn/start', 'turn/steer', 'review/start'].includes(method)) controller.own(params.threadId);
+    return result;
+  });
+}
 const scopeState = () => (collectionContext.getStore() || defaultScope).state;
 // The account's rate limits for the sidebar meter. Every collection runtime signs in with the same account, so their
 // turns and notifications feed this monitor too, but every read goes through the default runtime.
@@ -274,7 +301,7 @@ function pruneTurnStartDedupe(now = Date.now()) {
 
 async function requestOfficial(method, params, signal = null, clientRequestId = '') {
   const key = turnStartDedupeKey(method, params, clientRequestId);
-  if (!key) return codex.request(method, params, config.rpcTimeoutMs, signal);
+  if (!key) return sendOfficialWithContextPolicy(method, params, signal);
   const fingerprint = createHash('sha256').update(JSON.stringify(['review/start', 'thread/fork', 'thread/revert'].includes(method) ? params : [params.input, params.expectedTurnId || ''])).digest('hex');
   const now = Date.now();
   pruneTurnStartDedupe(now);
@@ -288,7 +315,7 @@ async function requestOfficial(method, params, signal = null, clientRequestId = 
   // A browser disconnect must not cancel a turn request after the official
   // runtime may already have accepted it; the client-side message id and this
   // cache are the duplicate-submission boundary for turn/start and turn/steer.
-  const entry = { expiresAt: now + TURN_START_DEDUPE_TTL_MS, fingerprint, promise: codex.request(method, params, config.rpcTimeoutMs) };
+  const entry = { expiresAt: now + TURN_START_DEDUPE_TTL_MS, fingerprint, promise: sendOfficialWithContextPolicy(method, params) };
   turnStartDedupe.set(key, entry);
   pruneTurnStartDedupe(now);
   try { return await entry.promise; }
@@ -753,6 +780,7 @@ on('notification', (message) => {
   }
   observeOfficialPlanLifecycle(message);
   observeRunningTurn(message);
+  earlyCompactionController().observe(message);
   if (message.method === 'turn/completed') rateLimits.turnCompleted();
   if (message.method === 'account/rateLimits/updated') rateLimits.notified(message.params?.rateLimits);
   if (OFFICIAL_PLAN_TERMINAL_METHODS.has(message.method)) applyPendingCollectionChoice();
@@ -1163,6 +1191,14 @@ async function api(req, res, url) {
     if (!requireOrigin(req, res)) return;
     sessions.delete(parseCookies(req).cweb_session);
     return json(res, 200, { ok: true }, { 'Set-Cookie': 'cweb_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
+  }
+
+  if (pathname === '/api/context-settings') {
+    if (req.method === 'GET') return json(res, 200, contextSettings.get());
+    if (req.method !== 'PUT') return json(res, 405, { error: 'METHOD_NOT_ALLOWED' });
+    if (!requireOrigin(req, res)) return;
+    if (!controlState.webWriteEnabled || config.accessProfile === 'read') return rejectWebWrite(res, 'context-settings');
+    return json(res, 200, contextSettings.set(await readJson(req, 16 * 1024)));
   }
 
   if (pathname === '/api/control' && req.method === 'GET') return json(res, 200, { control: controlSnapshot() });
@@ -1799,6 +1835,7 @@ const server = http.createServer(async (req, res) => {
       return await remoteCollections.forward(req, res, url, body);
     }
     if (url.pathname.startsWith('/api/')) {
+      if (url.pathname === '/api/context-settings') return await api(req, res, url);
       const collectionId = url.searchParams.get('collection');
       if (collectionId && !['/api/login', '/api/session', '/api/logout'].includes(url.pathname)) {
         if (!requireAuth(req, res)) return;

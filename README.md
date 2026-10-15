@@ -1,5 +1,7 @@
 # Official Codex App Server Web
 
+[Reasoning visibility and optional token-threshold early compaction](docs/CONTEXT_PREFERENCES.md).
+
 Project collections provide a cleanup-scoped development workspace with configurable storage roots, shared base tools, scoped official state, usage, archive/restore and confirmed deletion. Creating a collection atomically creates its ordinary default working directory and opens the two-level collection → conversations surface; backend project records remain implementation details for working-directory and official-project mapping. Ordinary new conversations can use a separate configurable root (default `~/CodexConversations`) and receive a generated folder through one official `thread/start`; deleting an ordinary conversation leaves that folder in place. Collection settings provide one manually maintained memory shared by the collection's conversations. Linux `bubblewrap` is required for the managed runtime; no VM or runtime npm dependency is added. See [Project collections](docs/PROJECT_COLLECTIONS.md) for lifecycle boundaries and real-runtime acceptance checks. An optional [native remote backend](docs/REMOTE_COLLECTIONS.md) runs complete collections on a development host through private SSH forwarding, keeping SQLite off network mounts and ordinary conversations on their existing host.
 
 [简体中文](README.zh-CN.md)

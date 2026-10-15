@@ -11,13 +11,14 @@ const out=await fs.mkdtemp(path.join(os.tmpdir(),'cweb-browser-regression-'));
 const thread=(id,name)=>({id,name,cwd:`/fixture/workspaces/${id}`,createdAt:1700000000,updatedAt:1700000000,status:{type:'idle'},turns:[],ephemeral:false});
 const threads=new Map([['one',thread('one','会话一')],['two',thread('two','会话二')]]);
 const counters={forks:0,reverts:0,reviews:0,starts:0,steers:0,uploads:0,archives:0,restores:0,creates:0};
+let contextPolicy={enabled:false,thresholdTokens:200000};
 let failUpload=false,uploadDelay=30,turnDelay=30,partialReads=0,lastUploadWorkspace='';
 let steerDelay=30,steerFailure=0;const steerRequests=[];
 const fields={
   'thread/fork':['threadId','lastTurnId'], 'thread/revert':['threadId','beforeTurnId'], 'review/start':['threadId','target','delivery'],
   'thread/list':['limit','cursor','sortKey','sortDirection'], 'thread/read':['threadId','includeTurns'], 'thread/resume':['threadId'],
   'thread/turns/list':['threadId','cursor','limit','sortDirection'], 'thread/items/list':['threadId','turnId','cursor','limit','sortDirection'],
-  'turn/start':['threadId','input','clientUserMessageId','model','effort'], 'turn/steer':['threadId','input','clientUserMessageId','expectedTurnId'],
+  'turn/start':['threadId','input','clientUserMessageId','model','effort','summary'], 'turn/steer':['threadId','input','clientUserMessageId','expectedTurnId'],
   'turn/interrupt':['threadId','turnId'], 'thread/start':['cwd','model'], 'thread/name/set':['threadId','name'],
   'thread/archive':['threadId'], 'thread/unarchive':['threadId'], 'thread/delete':['threadId'],
   'model/list':[], 'account/read':[], 'account/rateLimits/read':[], 'config/read':[], 'fs/createDirectory':['path'], 'fs/writeFile':['path','dataBase64'],
@@ -48,6 +49,7 @@ async function newContext(viewport={width:1440,height:900}){
     const request=route.request(),url=new URL(request.url());let payload;try{payload=request.postDataJSON()}catch{}
     let body={},status=200;
     if(url.pathname==='/api/session')body={authenticated:true,authRequired:false};
+    else if(url.pathname==='/api/context-settings'){if(request.method()==='PUT')contextPolicy={...payload};body={...contextPolicy};}
     else if(url.pathname==='/api/meta')body={app:'codex-app-server-web',version:'fixture',status:'ready',workspace:'/fixture/workspaces',runtime:{bootId:'fixture-boot',startedAt:1700000000000},access:{profile:'full'},control:{webWriteEnabled:true,autonomousMode:false},schema:{version:'fixture',codexVersion:'fixture',clientRequests:Object.keys(fields).length,schemaDigest:'fixture-schema-digest'},capabilities:{experimentalApi:false,mcpAppsHost:false,fileUploads:{supported:true,sizeLimit:50*1024*1024,maxConcurrent:4}},collection:url.searchParams.has('collection')?collection:null};
     else if(url.pathname==='/api/methods')body=methods;
     else if(url.pathname==='/api/control')body={control:{webWriteEnabled:true,autonomousMode:false}};
@@ -70,6 +72,7 @@ async function newContext(viewport={width:1440,height:900}){
       else if(method==='account/read')body={result:{account:{type:'chatgpt',email:'fixture@example.invalid'},requiresOpenaiAuth:false}};
       else if(method==='account/rateLimits/read')body={result:{rateLimits:null,rateLimitsByLimitId:null}};
       else if(method==='turn/start'){
+        assert.equal(params.summary,await p.evaluate(()=>localStorage.getItem('cweb_show_reasoning_v1')!=='false')?'auto':undefined,'request summaries through the official field when enabled');
         counters.starts++;const id=`turn-${counters.starts}`;await delay(turnDelay);
         const turn={id,status:'inProgress',clientUserMessageId:params.clientUserMessageId||payload.clientRequestId,items:[{id:`user-${id}`,type:'userMessage',content:params.input},{id:`answer-${id}`,type:'agentMessage',text:'Fixture answer'}]};
         if(t){t.turns.push(turn);t.status={type:'active'};t.updatedAt=Math.floor(Date.now()/1000)}
@@ -97,11 +100,38 @@ try{
   // Keep this isolated from composer counters and never contact a live model.
   {
     const t=thread('lifecycle','任务状态回归');
-    t.turns=[{id:'finished',status:'completed',durationMs:42000,items:[{id:'finished-answer',type:'agentMessage',text:'Completed fixture'}]}];threads.set(t.id,t);
+    t.turns=[{id:'finished',status:'completed',durationMs:42000,items:[{id:'empty-reasoning',type:'reasoning',summary:[],content:[]},{id:'historical-reasoning',type:'reasoning',summary:[{type:'summary_text',text:'Official reasoning summary'}],content:[]},{id:'finished-answer',type:'agentMessage',text:'Completed fixture'}]}];threads.set(t.id,t);
     const fixture=await newContext();page=fixture.page;
     await page.goto(base+'/?thread=lifecycle',{waitUntil:'domcontentloaded'});
     await page.locator('.thread[data-thread-id="lifecycle"] .thread-row-copy').click();
     await page.waitForFunction(()=>{const s=window.__cwebAppBridge.getState();return s.currentThread?.id==='lifecycle'&&!s.composerSelectionPending});
+    await page.locator('.work-group-summary').first().click();await page.locator('.reasoning-card:visible').waitFor();
+    assert.equal(await page.locator('[data-item-id="empty-reasoning"]').isVisible(),false);
+    await page.locator('[data-item-id="historical-reasoning"] > summary').click();assert.equal(await page.locator('[data-item-id="historical-reasoning"] .reasoning-content').textContent(),'Official reasoning summary');
+    assert.equal(await page.locator('[data-item-id="historical-reasoning"] .reasoning-content').isVisible(),true);
+    await page.screenshot({path:path.join(out,'reasoning-expanded.png')});
+    await page.locator('#openAppSettings').click();await page.waitForFunction(()=>!document.querySelector('#saveContextSettings').disabled);
+    for(const [name,viewport,theme] of [['desktop-dark',{width:1440,height:900},'dark'],['desktop-light',{width:1440,height:900},'light'],['mobile-dark',{width:390,height:844},'dark'],['mobile-light',{width:390,height:844},'light']]){
+      await page.setViewportSize(viewport);await page.locator('#themeSelect').selectOption(theme);
+      const bounds=await page.locator('#appSettingsModal .modal-card').boundingBox();assert.ok(bounds.x>=0&&bounds.x+bounds.width<=viewport.width);
+      for(const id of ['showReasoning','earlyCompactionEnabled']){const box=await page.locator('#'+id).boundingBox();assert.ok(box.width>=44&&box.height>=44);}
+      assert.equal(await page.locator('#showReasoning').getAttribute('role'),'switch');
+      assert.equal(await page.locator('#appSettingsModal .modal-card').evaluate(el=>el.scrollWidth<=el.clientWidth),true);
+      await page.waitForTimeout(200);
+      await page.screenshot({path:path.join(out,'settings-'+name+'.png')});
+    }
+    await page.setViewportSize({width:1440,height:900});await page.locator('#themeSelect').selectOption('dark');
+    assert.equal(await page.locator('#showReasoning').isChecked(),true);await page.locator('#showReasoning').uncheck();
+    await page.locator('#earlyCompactionEnabled').check();await page.locator('#earlyCompactionThreshold').fill('200000');await page.locator('#saveContextSettings').click();
+    await page.waitForFunction(()=>document.querySelector('#contextSettingsStatus').textContent.includes('已保存'));assert.deepEqual(contextPolicy,{enabled:true,thresholdTokens:200000});
+    await page.locator('#closeAppSettings').click();assert.equal(await page.locator('[data-item-id="historical-reasoning"]').isVisible(),false);
+    await page.reload({waitUntil:'domcontentloaded'});await waitSelected('one');await page.locator('.thread[data-thread-id="lifecycle"] .thread-row-copy').click();await waitSelected('lifecycle');
+    await page.locator('#openAppSettings').click();await page.waitForFunction(()=>!document.querySelector('#saveContextSettings').disabled);
+    assert.equal(await page.locator('#showReasoning').isChecked(),false);assert.equal(await page.locator('#earlyCompactionEnabled').isChecked(),true);
+    await page.locator('#showReasoning').check();await page.locator('#earlyCompactionEnabled').uncheck();await page.locator('#saveContextSettings').click();
+    await page.waitForFunction(()=>document.querySelector('#contextSettingsStatus').textContent.includes('已保存'));await page.locator('#closeAppSettings').click();
+    await page.locator('.work-group-summary').first().click();await page.locator('.reasoning-card:visible').waitFor();
+    console.log('PASS reasoning + context settings: official summaries, pure-reasoning groups, hide/show, reload and persisted threshold');
     const snapshot=()=>page.evaluate(()=>({status:document.querySelector('#statusLine').textContent,blocks:[...document.querySelectorAll('#timeline > .turn-block')].map(b=>({id:b.dataset.turnId,title:b.querySelector('.turn-header-title')?.textContent,detail:b.querySelector('.turn-header-detail')?.textContent,active:!!b.querySelector('.turn-header-state.active')})),events:[...document.querySelectorAll('#timeline .protocol-work-event')].map(n=>n.dataset.protocolMethod),logged:window.__cwebAppBridge.getState().officialEvents.map(e=>e.method)}));
     await emit('account/rateLimits/updated',{rateLimits:{primary:{usedPercent:13}}});
     await emit('thread/goal/updated',{threadId:t.id,goal:{status:'active'}});
@@ -113,9 +143,25 @@ try{
     await emit('turn/started',{threadId:t.id,turn:{id:'external',status:'inProgress',items:[]}});
     await emit('account/rateLimits/updated',{rateLimits:{primary:{usedPercent:14}}});
     await emit('turn/futureWork/updated',{threadId:t.id,turnId:'external',message:'Forward-compatible work'});
+    await emit('item/started',{threadId:t.id,turnId:'external',item:{id:'streaming-reasoning',type:'reasoning',summary:[],content:[]}});
+    assert.equal(await page.locator('[data-item-id="streaming-reasoning"]').isVisible(),false);
+    await emit('item/reasoning/summaryTextDelta',{threadId:t.id,turnId:'external',itemId:'streaming-reasoning',summaryIndex:0,delta:'Live official reasoning'});
+    const liveReasoning=page.locator('[data-item-id="streaming-reasoning"]');await liveReasoning.locator('summary').click();assert.equal(await liveReasoning.locator('.reasoning-content').textContent(),'Live official reasoning');
+    await emit('item/completed',{threadId:t.id,turnId:'external',item:{id:'streaming-reasoning',type:'reasoning',summary:[],content:[]}});
+    assert.equal(await liveReasoning.locator('.reasoning-content').textContent(),'Live official reasoning','empty completion must not erase received deltas');
+    await emit('item/reasoning/summaryTextDelta',{threadId:t.id,turnId:'external',itemId:'buffered-reasoning',summaryIndex:0,delta:'Buffered summary'});
+    await emit('item/started',{threadId:t.id,turnId:'external',item:{id:'buffered-reasoning',type:'reasoning',summary:[],content:[]}});
+    await emit('item/reasoning/summaryTextDelta',{threadId:t.id,turnId:'external',itemId:'buffered-reasoning',summaryIndex:1,delta:'Second part'});
+    await emit('item/completed',{threadId:t.id,turnId:'external',item:{id:'buffered-reasoning',type:'reasoning',summary:[],content:[]}});
+    const bufferedReasoning=page.locator('[data-item-id="buffered-reasoning"]');await bufferedReasoning.locator('summary').click();
+    assert.equal(await bufferedReasoning.locator('.reasoning-content').textContent(),'Buffered summarySecond part','buffered indexed parts must survive completion without duplication');
     view=await snapshot();assert.equal(view.blocks.find(b=>b.id==='external')?.active,true);assert.deepEqual(view.events,['turn/futureWork/updated']);assert.equal(view.blocks.find(b=>b.id==='external').detail,'','missing timing is not a zero-second duration');
     t.turns.push({id:'external',status:'completed',items:[]});
     await emit('turn/completed',{threadId:t.id,turn:{id:'external',status:'completed',items:[]}});
+    await page.waitForTimeout(500);
+    const replay=page.locator('[data-turn-id="external"] .work-group');
+    if(await replay.count()&&!(await replay.first().evaluate(el=>el.open)))await replay.first().locator('summary').first().click();
+    assert.equal(await page.locator('[data-item-id="streaming-reasoning"] .reasoning-content').textContent(),'Live official reasoning','the completed turn refresh must retain the received summary');
     view=await snapshot();assert.equal(view.status,'就绪');assert.equal(view.blocks.find(b=>b.id==='external').active,false,'nested terminal ID must settle the header immediately');assert.equal(view.blocks.find(b=>b.id==='external').title,'已处理');
     await emit('thread/goal/updated',{threadId:t.id,turnId:'ghost',goal:{status:'completed'}});
     await emit('account/updated',{});
@@ -165,7 +211,8 @@ try{
     console.log('PASS steer: definite rejection restores the draft and allows intentional retry');
     steerDelay=500;await page.locator('#prompt').fill('Old conversation steer');await page.locator('#prompt').press('Enter');await page.waitForFunction(()=>document.querySelector('#prompt').value==='');
     threads.get('one').turns[0].status='inProgress';threads.get('one').status={type:'active'};
-    await page.locator('.thread[data-thread-id="two"] .thread-row-copy').click();await waitSelected('two');await page.locator('#prompt').fill('Other conversation draft');await delay(750);
+    await page.locator('.thread[data-thread-id="two"] .thread-row-copy').click();await waitSelected('two');await page.locator('#prompt').fill('Other conversation draft');
+    await page.waitForFunction(()=>{const s=window.__cwebAppBridge.getState();return s.currentThread?.id==='two'&&!s.steeringBusy&&!s.composerSelectionPending&&!document.querySelector('#send').disabled;});
     assert.equal(await page.locator('#prompt').inputValue(),'Other conversation draft');assert.equal(await page.locator('#send').isDisabled(),false);
     await page.locator('.thread[data-thread-id="one"] .thread-row-copy').click();await waitSelected('one');await delay(150);
     console.log('PASS steer: navigation during acknowledgment preserves the other conversation draft');
@@ -225,7 +272,8 @@ try{
   await emit('turn/completed',{threadId:'one',turn:{id:'turn-'+counters.starts,status:'completed'}});
   console.log('PASS navigation: delayed post-send refresh cannot pull the user into the previous conversation');
   await page.locator('.thread[data-thread-id="one"] .thread-row-copy').click();
-  await page.waitForFunction(()=>document.querySelector('#threadTitle')?.textContent==='会话一');
+  await waitSelected('one');
+  await page.waitForFunction(()=>{const s=window.__cwebAppBridge.getState();return !s.activeTurnId&&!s.officialThreadActive&&!s.preparingSubmission&&!s.pendingSubmission&&!s.composerSelectionPending});
   const submitDialog=()=>page.locator('.action-dialog button[type="submit"]').click();
   await page.locator('#conversationActions').click();await page.locator('.action-dialog select').selectOption('fork');await submitDialog();
   await page.locator('.action-dialog h2').filter({hasText:'创建分支'}).waitFor();await submitDialog();

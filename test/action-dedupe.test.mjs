@@ -8,8 +8,10 @@ const start = source.indexOf('function turnStartDedupeKey('), end = source.index
 function harness(answer = async () => ({ turn: { id: 'native' } })) {
   const calls = [], cache = new Map();
   const context = vm.createContext({ createHash, Date, turnStartDedupe: cache,
+    earlyCompactionController: () => ({ isCompacting: () => false, own() {}, snapshot() {}, revision: () => 0 }),
     TURN_START_DEDUPE_TTL_MS: 600000, TURN_START_DEDUPE_MAX: 1024, config: { rpcTimeoutMs: 1000 },
     codex: { async request(...args) { calls.push(args); return answer(...args); } } });
+  vm.runInContext(source.slice(source.indexOf('function sendOfficialWithContextPolicy('), source.indexOf('const scopeState =')), context);
   vm.runInContext(source.slice(start, end), context);
   return { calls, cache, request: (method, params, id = 'one-request') => context.requestOfficial(method, params, null, id) };
 }

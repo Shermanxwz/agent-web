@@ -33,7 +33,13 @@
 .message.user .message-bubble{max-width:min(82%,760px);padding:9px 12px;overflow-wrap:anywhere}
 .message.agent .message-body{max-width:100%;overflow-wrap:anywhere}
 .reasoning-card{padding:4px 0}
-.reasoning-card summary{list-style:none;cursor:pointer}
+.reasoning-card summary{display:flex;align-items:center;gap:8px;min-height:28px;padding:4px 6px;border-radius:6px;list-style:none;cursor:pointer}
+.reasoning-card summary::before{content:"";width:6px;height:6px;flex:none;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;transform:rotate(-45deg);transition:transform .16s ease}
+.reasoning-card[open]>summary::before{transform:rotate(45deg)}
+.reasoning-card summary:hover{background:var(--soft);color:var(--text)}
+.reasoning-card[hidden],.work-group.empty-work-group{display:none}
+.reasoning-card .reasoning-content{margin:4px 6px 8px 9px;padding:6px 12px;border-left:1px solid var(--line);white-space:normal;overflow-wrap:anywhere}
+.reasoning-content>:first-child{margin-top:0}.reasoning-content>:last-child{margin-bottom:0}
 .reasoning-card summary::-webkit-details-marker{display:none}
 .activity-card>summary{list-style:none;cursor:pointer;user-select:none}
 .activity-card>summary::-webkit-details-marker{display:none}
@@ -199,7 +205,7 @@ body.drawer-resizing{cursor:ew-resize!important;user-select:none}
 .work-group .activity-head{min-height:30px;padding:4px 8px}
 .work-group .activity-body{padding:7px 8px;border-top:1px solid color-mix(in srgb,var(--line) 75%,transparent)}
 .work-group .reasoning-card,.work-group .plan-card,.work-group .system-event{font-size:10px}
-.work-group .reasoning-card{display:none}
+html[data-show-reasoning="false"] .reasoning-card,html[data-show-reasoning="false"] .work-group.reasoning-only{display:none}
 .work-group .reasoning-card{padding:4px 8px}
 .work-group .plan-card{margin:0;padding:5px 8px}
 .steering-message .message-bubble{border-color:color-mix(in srgb,var(--accent) 25%,var(--line));box-shadow:0 0 0 2px color-mix(in srgb,var(--accent) 5%,transparent)}

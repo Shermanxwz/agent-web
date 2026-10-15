@@ -237,6 +237,14 @@ test('full HTTP gateway admits only methods exported by official schema', async(
   const login=await fetch(`${url}/api/login`,{method:'POST',headers:{'content-type':'application/json',origin},body:JSON.stringify({token})});
   assert.equal(login.status,200,logs); const cookie=login.headers.get('set-cookie').split(';',1)[0];
   assert.equal((await fetch(`${url}/healthz`)).status,200); assert.equal((await fetch(`${url}/readyz`)).status,200);
+  assert.equal((await fetch(`${url}/api/context-settings`)).status,401);
+  const contextPolicy=async(method='GET',value,extra={})=>fetch(`${url}/api/context-settings`,{method,headers:{'content-type':'application/json',origin,cookie,...extra},...(value?{body:JSON.stringify(value)}:{})});
+  assert.deepEqual(await (await contextPolicy()).json(),{enabled:false,thresholdTokens:200000});
+  assert.equal((await contextPolicy('PUT',{enabled:true,thresholdTokens:200000},{origin:'https://untrusted.invalid'})).status,403);
+  assert.equal((await contextPolicy('PUT',{enabled:true,thresholdTokens:'200000'})).status,400);
+  assert.deepEqual(await (await contextPolicy('PUT',{enabled:true,thresholdTokens:200000})).json(),{enabled:true,thresholdTokens:200000});
+  assert.deepEqual(await (await fetch(`${url}/api/context-settings?collection=missing`,{headers:{cookie}})).json(),{enabled:true,thresholdTokens:200000});
+  await contextPolicy('PUT',{enabled:false,thresholdTokens:200000});
   for(const asset of ['app.js','native-agents.js','plan-mode-state.js']){
     const response=await fetch(`${url}/${asset}`,{headers:{cookie}});
     assert.equal(response.status,200,asset);
