@@ -74,6 +74,41 @@ test('remote backend requires a private token and encrypted or loopback transpor
   await assert.rejects(client.init(), /private regular file/);
 });
 
+test('inventory uses fresh sockets and is not queued behind an occupied streaming pool', async t => {
+  const dir = temporary(t), remote = await backend(t);
+  const relay = new RemoteCollections({ url: remote.url, tokenFile: tokenFile(dir, remote.token) });
+  await relay.init(); t.after(() => relay.close()); await relay.ensureSession();
+  const sockets = [];
+  remote.server.on('request', req => sockets.push(req.socket.remotePort));
+  relay.agent.maxSockets = 1;
+  const request = http.get(remote.url + '/api/events?collection=c-test', { agent: relay.agent, headers: { cookie: relay.cookie } });
+  t.after(() => request.destroy()); await once(request, 'response');
+  for (let i = 0; i < 3; i++) await relay.requestBackend('/api/collections', { timeoutMs: 1_000 });
+  assert.equal(sockets.length, 4); assert.equal(new Set(sockets).size, 4);
+  assert.equal(relay.agent.totalSocketCount, 1, 'the streaming socket remains occupied throughout inventory reads');
+});
+
+test('only read transport failures retry once; response-body stalls obey the total deadline', async t => {
+  const dir = temporary(t); let reads = 0, writes = 0, mode = 'reset';
+  const server = http.createServer(async (req, res) => {
+    for await (const _chunk of req) { /* consume fixture request */ }
+    if (req.url === '/api/login') { res.setHeader('set-cookie', 'cweb_session=fixture; HttpOnly'); res.end('{}'); return; }
+    if (req.method === 'POST') { writes++; req.socket.destroy(); return; }
+    reads++;
+    if (mode === 'reset' && reads === 1) { req.socket.destroy(); return; }
+    if (mode === 'stall') { res.writeHead(200, { 'content-type': 'application/json' }); res.write('{'); return; }
+    res.end('{"collections":[]}');
+  });
+  const url = await listen(server); t.after(() => { server.closeAllConnections(); server.close(); });
+  const relay = new RemoteCollections({ url, tokenFile: tokenFile(dir, 'private-token-'.repeat(4)) });
+  await relay.init(); t.after(() => relay.close());
+  assert.deepEqual(await relay.requestBackend('/api/collections'), { collections: [] }); assert.equal(reads, 2);
+  await assert.rejects(relay.requestBackend('/api/control', { method: 'POST', body: {} }), { code: 'COLLECTION_REMOTE_UNAVAILABLE' }); assert.equal(writes, 1);
+  mode = 'stall'; const start = performance.now();
+  await assert.rejects(relay.requestBackend('/api/collections', { timeoutMs: 80 }), { code: 'COLLECTION_REMOTE_UNAVAILABLE' });
+  assert.ok(performance.now() - start < 1_000); assert.equal(reads, 3, 'a spent deadline is not restarted by a retry');
+});
+
 test('remote turn IDs coalesce concurrent and lost-response retries without restarting the isolated gateway', async t => {
   const dir = temporary(t), remote = await backend(t);
   const relay = new RemoteCollections({ url: remote.url, tokenFile: tokenFile(dir, remote.token), origin: 'https://web.test' });
@@ -117,6 +152,8 @@ test('collection relay streams attachments and SSE, strips credentials, and neve
   const relay = new RemoteCollections({ url: remote.url, tokenFile: tokenFile(dir, remote.token), origin: 'https://web.test', control: () => control });
   await relay.init(); t.after(() => relay.close());
   assert.equal(relay.agent.options.keepAlive, false, 'HTTP socket reuse must not inherit the remote keep-alive race through an SSH tunnel');
+  assert.equal(relay.controlAgent.options.keepAlive, false);
+  assert.notEqual(relay.controlAgent, relay.agent, 'inventory/auth traffic has its own fresh-socket pool');
   const gateway = http.createServer((req, res) => { void relay.forward(req, res, new URL(req.url, 'http://local')).catch(e => { res.writeHead(e.status || 500); res.end(e.code); }); });
   const base = await listen(gateway); t.after(() => { gateway.closeAllConnections(); gateway.close(); });
   const bytes = Buffer.alloc(600_000, 42);

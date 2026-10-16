@@ -155,8 +155,8 @@ test('composer keeps workspace selection in the primary new-thread flow and supp
   assert.match(app, /QUICK_HISTORY_HYDRATION_CONCURRENCY=2/);
   assert.match(app, /function sealedHydrateQuickHistory\(thread\)/);
   assert.match(app, /function sealedQuickTurnNeedsHydration\(threadId,turn,block=null\)/);
-  assert.match(app, /placeholder\|\|!sealedCachedTurnItems/);
-  assert.match(app, /sealedHydrateHistoryTurn\(requestTurn,block,\{force:true,allowActive:true\}\)/);
+  assert.match(app, /itemsView:mode==='full'\?'notLoaded':'summary'/);
+  assert.match(app, /sealedHydrateHistoryTurn\(requestTurn,block,\{force:true,allowActive:true,maxPages:1\}\)/);
   assert.match(app, /function sealedResetHistoryPlaceholder/);
   assert.match(app, /sealedResetHistoryPlaceholder\(block,turn\)/);
   assert.match(app, /async function readThreadForUi\(id,\{force=false,signal\}=\{\}\).*?if\(!historyPagingAvailable\(\)\)value=await rpc\('thread\/read',\{threadId:id,includeTurns:true\}/s);
@@ -175,7 +175,7 @@ test('composer keeps workspace selection in the primary new-thread flow and supp
   assert.match(pagedHistory, /source\?\.historyMode/);
   assert.match(pagedHistory, /toLowerCase\(\)==='legacy'/);
   assert.match(pagedHistory, /rpc\('thread\/read',\{threadId:id,includeTurns:true\}/);
-  assert.match(pagedHistory, /itemsView:'notLoaded'/);
+  assert.match(pagedHistory, /itemsView:mode==='full'\?'notLoaded':'summary'/);
   assert.doesNotMatch(pagedHistory, /itemsView:'full'/);
   assert.match(app, /itemsView:'full'/);
   assert.match(app, /QUICK_HISTORY_PAGE_SIZE/);

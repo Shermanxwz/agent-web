@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import { reasoningText, mergeReasoningItem, appendReasoningDelta } from '../public/reasoning-content.js';
+import { mergeTurnItems } from '../public/turn-items.js';
 
 test('reasoning accepts official strings and text blocks without exposing opaque data', () => {
   assert.equal(reasoningText({ summary: ['First', { type: 'summary_text', text: 'Second' }], content: [{ type: 'reasoning_text', text: 'Third' }] }), 'First\n\nSecond\n\nThird');
@@ -28,9 +29,9 @@ test('empty completion does not erase received summaries; populated final text r
 test('the real live-retention path keeps reasoning across empty completion and terminal turn merging', () => {
   const source = readFileSync(new URL('../public/app.js', import.meta.url), 'utf8');
   const state = { liveItemRecords: new Map(), liveTurnItems: new Map() };
-  const context = vm.createContext({ state, mergeReasoningItem, appendReasoningDelta,
+  const context = vm.createContext({ state, mergeTurnItems, mergeReasoningItem, appendReasoningDelta,
     SEALED_TERMINAL_TURN_STATUSES: new Set(['completed']), statusKey: value => value });
-  for (const name of ['liveTurnKey', 'rememberLiveTurnItem', 'captureLiveItemDelta', 'forgetLiveTurnItems', 'mergeLiveItemsIntoTurn']) {
+  for (const name of ['sealedHistorySummaryTurn', 'liveTurnKey', 'rememberLiveTurnItem', 'captureLiveItemDelta', 'forgetLiveTurnItems', 'mergeLiveItemsIntoTurn']) {
     const line = source.split('\n').find(value => value.startsWith(`function ${name}(`));
     assert.ok(line, name); vm.runInContext(line, context);
   }

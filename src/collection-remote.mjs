@@ -31,6 +31,9 @@ export class RemoteCollections {
     // reset a new request. Use fresh HTTP sockets over the persistent SSH
     // connection; an active SSE stream is still kept open until disconnected.
     this.agent = this.url.protocol === 'https:' ? new https.Agent({ keepAlive: false, maxSockets: maxPending }) : new http.Agent({ keepAlive: false, maxSockets: maxPending });
+    // Inventory/auth/control traffic must not share undici's reusable socket
+    // pool (or queue behind long-lived SSE and large history/file responses).
+    this.controlAgent = this.url.protocol === 'https:' ? new https.Agent({ keepAlive: false, maxSockets: 8 }) : new http.Agent({ keepAlive: false, maxSockets: 8 });
     this.cookie = '';
     this.login = null;
     this.policy = '';
@@ -58,11 +61,10 @@ export class RemoteCollections {
       const task = (async () => {
         let response;
         try {
-          response = await fetch(new URL('/api/login', this.url), { method: 'POST', headers: { 'content-type': 'application/json', origin: this.origin }, body: JSON.stringify({ token: this.token }), signal: AbortSignal.timeout(10_000), redirect: 'error' });
+          response = await this.controlRequest('/api/login', { method: 'POST', body: { token: this.token }, timeoutMs: 10_000 });
         } catch { throw failure('COLLECTION_REMOTE_UNAVAILABLE', '开发机集合后端暂时无法连接，请稍后重试。'); }
-        if (!response.ok) throw failure('COLLECTION_REMOTE_AUTH_FAILED', '开发机集合后端认证失败。');
-        const cookie = response.headers.get('set-cookie')?.split(';', 1)[0];
-        await response.body?.cancel();
+        if (response.status < 200 || response.status >= 300) throw failure('COLLECTION_REMOTE_AUTH_FAILED', '开发机集合后端认证失败。');
+        const cookie = response.headers['set-cookie']?.[0]?.split(';', 1)[0];
         if (!cookie?.startsWith('cweb_session=')) throw failure('COLLECTION_REMOTE_AUTH_FAILED', '开发机集合后端未返回有效会话。');
         this.cookie = cookie;
         this.policy = '';
@@ -73,25 +75,51 @@ export class RemoteCollections {
     await this.login;
   }
 
-  async requestBackend(pathname, { method = 'GET', body, timeoutMs = 15_000, refreshAuth = true } = {}) {
+  controlRequest(pathname, { method = 'GET', body, timeoutMs = 15_000, cookie = '' } = {}) {
+    if (this.closed) return Promise.reject(failure('COLLECTION_REMOTE_CLOSED', 'Remote collection connection is closed.'));
+    const bytes = body === undefined ? null : Buffer.from(JSON.stringify(body));
+    const transport = this.url.protocol === 'https:' ? https : http;
+    return new Promise((resolve, reject) => {
+      const request = transport.request(new URL(pathname, this.url), { method, agent: this.controlAgent,
+        headers: { origin: this.origin, ...(cookie ? { cookie } : {}), ...(bytes ? { 'content-type': 'application/json', 'content-length': bytes.length } : {}) } });
+      // A total deadline also covers a queued connection and a stalled body.
+      const timer = setTimeout(() => request.destroy(new Error('Remote read deadline exceeded')), timeoutMs);
+      request.once('error', reject);
+      request.once('close', () => clearTimeout(timer));
+      request.once('response', response => {
+        const chunks = [];
+        response.on('data', chunk => chunks.push(chunk));
+        response.once('error', reject);
+        response.once('end', () => resolve({ status: response.statusCode, headers: response.headers, text: Buffer.concat(chunks).toString('utf8') }));
+      });
+      request.end(bytes);
+    });
+  }
+
+  async requestBackend(pathname, { method = 'GET', body, timeoutMs = 15_000, refreshAuth = true, retryTransport = true } = {}) {
     await this.ensureSession();
     let response;
-    const requestCookie = this.cookie;
+    const requestCookie = this.cookie, started = performance.now();
     try {
-      response = await fetch(new URL(pathname, this.url), { method, headers: { cookie: this.cookie, origin: this.origin, ...(body === undefined ? {} : { 'content-type': 'application/json' }) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(timeoutMs), redirect: 'error' });
-    } catch { throw failure('COLLECTION_REMOTE_UNAVAILABLE', '开发机集合后端暂时无法连接，请稍后重试。'); }
+      response = await this.controlRequest(pathname, { method, body, timeoutMs, cookie: requestCookie });
+    } catch {
+      const remaining = timeoutMs - (performance.now() - started);
+      // A reconnect/reset can retire a socket between requests. One read-only
+      // retry uses the remaining deadline; uncertain writes are never replayed.
+      if (retryTransport && !this.closed && ['GET', 'HEAD'].includes(method) && remaining > 1) return this.requestBackend(pathname, { method, body, timeoutMs: remaining, refreshAuth, retryTransport: false });
+      throw failure('COLLECTION_REMOTE_UNAVAILABLE', '开发机集合后端暂时无法连接，请稍后重试。');
+    }
     if (response.status === 401) {
       if (this.cookie === requestCookie) { this.cookie = ''; this.policy = ''; }
       // A stale private relay session is not an offline development host.
       // Retry authentication once for reads only; never replay a write.
       if (refreshAuth && (method === 'GET' || method === 'HEAD')) {
-        await response.body?.cancel();
-        return this.requestBackend(pathname, { method, body, timeoutMs, refreshAuth: false });
+        return this.requestBackend(pathname, { method, body, timeoutMs, refreshAuth: false, retryTransport });
       }
     }
     let value;
-    try { value = await response.json(); } catch { throw failure('COLLECTION_REMOTE_INVALID_REPLY', '开发机集合后端返回了无效响应，请重试同步。'); }
-    if (!response.ok) throw Object.assign(failure(value.error || 'COLLECTION_REMOTE_ERROR', value.message || '开发机集合后端请求失败。', response.status === 401 ? 503 : response.status), { backendReply: value });
+    try { value = JSON.parse(response.text); } catch { throw failure('COLLECTION_REMOTE_INVALID_REPLY', '开发机集合后端返回了无效响应，请重试同步。'); }
+    if (response.status < 200 || response.status >= 300) throw Object.assign(failure(value.error || 'COLLECTION_REMOTE_ERROR', value.message || '开发机集合后端请求失败。', response.status === 401 ? 503 : response.status), { backendReply: value });
     return value;
   }
 
@@ -215,6 +243,7 @@ export class RemoteCollections {
     this.closed = true;
     for (const request of this.pending) request.destroy();
     this.agent.destroy();
+    this.controlAgent.destroy();
     // The independently supervised remote gateway keeps accepted turns alive.
   }
 }

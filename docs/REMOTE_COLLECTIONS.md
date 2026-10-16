@@ -1,5 +1,7 @@
 # Native remote project collections / 原生远端项目集合
 
+Optional administrator automation: [code and managed MCP synchronization / 代码与托管 MCP 自动同步](NATIVE_WEB_SYNC.md).
+
 Project collections can run on a separate Linux development host. Deploy the
 same Web gateway there, with its collection root on a native local filesystem.
 The public Web gateway offers **Local Web server** and **Remote development
@@ -113,6 +115,35 @@ an in-flight turn, just as in the existing locally managed collection mode.
 接收的任务；页面重连后读取真实状态。开发机离线时普通会话不受影响。
 开发机后端本身重启会保留文件与历史，但可能中断正在执行的回合。
 这不是对永不断网、无限版本兼容或外部 MCP 副作用的承诺。
+
+Inventory/auth/control reads use a separate fresh-socket pool, so streaming
+history, uploads and SSE cannot exhaust their HTTP connection pool. A reset
+permits one read-only retry within the original deadline; writes are never
+replayed. Quick history requests official `summary` turns (conversation text),
+with at most one recent item page for active work. Complete work records remain
+available on demand rather than being downloaded whenever a conversation opens.
+Running durations are calibrated to the execution host and advance with a
+monotonic browser clock, independently of the device's date/time setting.
+
+列表、认证和控制请求使用独立的不复用连接池，不与历史、上传和 SSE 争抢 HTTP 连接。
+连接重置时，仅只读请求可在原超时预算内重试一次，不重发写操作。快速历史使用官方
+`summary` 返回对话正文，活动任务最多补读一页最近工作记录；完整工作详情仍可按需加载，
+不会每次进入会话就自动下载全部记录。运行时长按执行主机时间校准，再用浏览器单调时钟
+持续计时，不依赖设备的日期和时间设置。
+
+Explicit work-detail loading starts with eight items per page in collection scopes.
+Transient page-read failures retry the **same official cursor**, using smaller pages
+and bounded 12/20/30-second attempts. Successful pages stay in a bounded in-memory
+checkpoint while the conversation remains open; “Retry and continue” resumes the
+failed page rather than downloading everything again. Navigation/refresh clears
+these temporary checkpoints. Interrupted or malformed response bodies are errors,
+never successful empty history. These retries apply only to item-history reads,
+not message submission or other mutations.
+
+集合里的完整工作详情从每页 8 项开始读取。瞬时故障只重试同一个官方游标，并缩小
+分页，每次尝试分别限定 12/20/30 秒；当前会话内暂存已读进度，失败后可点“重试并继续”，
+不必从头下载。进度仅保存在有界内存中，离开会话或刷新后清除。正文中断、JSON 不完整
+不会被当作空历史成功返回。这些重试仅用于读取工作记录，不会重发消息或其他写操作。
 
 ### Reverse SSH recovery
 

@@ -2,3 +2,11 @@ node_modules/
 .state/
 .DS_Store
 *.log
+
+# Real synchronization configuration/keys stay outside the repository.
+deploy/native-web-sync/config.json
+deploy/native-web-sync/sender.json
+deploy/native-web-sync/receiver.json
+deploy/native-web-sync/.private/
+deploy/native-web-sync/*.key
+deploy/native-web-sync/*.pem

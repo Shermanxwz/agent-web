@@ -1,0 +1,17 @@
+[Unit]
+Description=Private loopback MCP reverse forward to development host
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# Configure dev-mcp-tunnel as a pinned SSH alias in the service account's
+# private SSH configuration, with its own constrained key.
+ExecStart=/usr/bin/ssh -S none -o ControlMaster=no -o BatchMode=yes -o StrictHostKeyChecking=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 -o ServerAliveCountMax=3 -N -T -R 127.0.0.1:8765:127.0.0.1:8765 dev-mcp-tunnel
+Restart=always
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

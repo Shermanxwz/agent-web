@@ -1,0 +1,14 @@
+{
+  "state": "/var/lib/native-web-sync",
+  "projects": {
+    "codex": {
+      "root": "/opt/codex-app-server-web-remote",
+      "unit": "codex-collection-web.service",
+      "codexHome": "/home/owner/.codex"
+    },
+    "claude": {
+      "root": "/opt/claude-official-web-remote",
+      "unit": "claude-collection-web.service"
+    }
+  }
+}

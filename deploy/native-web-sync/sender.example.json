@@ -1,0 +1,41 @@
+{
+  "state": "/var/lib/native-web-sync",
+  "remoteState": "/var/lib/native-web-sync",
+  "remoteReceiver": "/usr/local/libexec/native-web-sync/receiver.mjs",
+  "remoteConfig": "/etc/native-web-sync/receiver.json",
+  "ssh": [
+    "-S",
+    "none",
+    "-o",
+    "ControlMaster=no",
+    "-o",
+    "BatchMode=yes",
+    "-o",
+    "StrictHostKeyChecking=yes",
+    "dev-host"
+  ],
+  "endpointOverrides": {
+    "memorybridge": "http://127.0.0.1:8765/mcp"
+  },
+  "projects": {
+    "codex": {
+      "source": "/opt/codex-app-server-web",
+      "target": "/opt/codex-app-server-web-remote",
+      "unit": "codex-collection-web.service",
+      "tunnel": "codex-collection-tunnel.service",
+      "sourceUnit": "codex-app-server-web.service",
+      "sourceUser": true,
+      "sourceCodexHome": "/home/owner/.codex",
+      "sourceNativeUnit": "codex-official-app-server.service",
+      "sourceNativeUser": true
+    },
+    "claude": {
+      "source": "/opt/claude-official-web",
+      "target": "/opt/claude-official-web-remote",
+      "unit": "claude-collection-web.service",
+      "tunnel": "claude-collection-tunnel.service",
+      "sourceUnit": "claude-official-web.service",
+      "sourceUser": false
+    }
+  }
+}

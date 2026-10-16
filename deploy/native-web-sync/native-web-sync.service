@@ -1,0 +1,14 @@
+[Unit]
+Description=Synchronize native Web code and managed MCP configuration
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/flock -n /run/native-web-sync.lock /usr/bin/node /opt/native-web-sync/sync.mjs
+Environment=NATIVE_WEB_SYNC_CONFIG=/etc/native-web-sync/sender.json
+# If sourceUser/sourceNativeUser is true, configure XDG_RUNTIME_DIR and
+# DBUS_SESSION_BUS_ADDRESS for that account in a private systemd drop-in.
+TimeoutStartSec=30min
+UMask=0077
+NoNewPrivileges=yes

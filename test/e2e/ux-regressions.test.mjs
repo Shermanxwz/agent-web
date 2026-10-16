@@ -14,6 +14,8 @@ const counters={forks:0,reverts:0,reviews:0,starts:0,steers:0,uploads:0,archives
 let contextPolicy={enabled:false,thresholdTokens:200000};
 let failUpload=false,uploadDelay=30,turnDelay=30,partialReads=0,lastUploadWorkspace='';
 let steerDelay=30,steerFailure=0;const steerRequests=[];
+const historyRequests=[];
+const itemPageSnapshots=new Map();let itemPageSequence=0;
 const fields={
   'thread/fork':['threadId','lastTurnId'], 'thread/revert':['threadId','beforeTurnId'], 'review/start':['threadId','target','delivery'],
   'thread/list':['limit','cursor','sortKey','sortDirection'], 'thread/read':['threadId','includeTurns'], 'thread/resume':['threadId'],
@@ -35,9 +37,10 @@ const browser=await chromium.launch({executablePath:process.env.CWEB_CHROMIUM_PA
 const errors=[];let page;
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const waitSelected=id=>page.waitForFunction(id=>{const s=window.__cwebAppBridge?.getState();return s?.currentThread?.id===id&&!s.composerSelectionPending},id,{timeout:15000});
-async function emit(method,params){if(method==='turn/completed'){const t=threads.get(params.threadId);const turn=t?.turns.find(v=>v.id===params.turn?.id);if(turn)turn.status=params.turn.status;t&&(t.status={type:'idle'});}await page.evaluate(({method,params})=>{for(const es of window.__fixtureEvents)if(!es.closed)es.onmessage?.({data:JSON.stringify({type:'notification',payload:{method,params}})})},{method,params});}
-async function newContext(viewport={width:1440,height:900}){
+async function emit(method,params){if(method==='turn/completed'){const t=threads.get(params.threadId);const turn=t?.turns.find(v=>v.id===params.turn?.id);if(turn)turn.status=params.turn.status;t&&(t.status={type:'idle'});}await page.evaluate(({method,params,at})=>{for(const es of window.__fixtureEvents)if(!es.closed)es.onmessage?.({data:JSON.stringify({type:'notification',payload:{method,params},at})})},{method,params,at:Date.now()});}
+async function newContext(viewport={width:1440,height:900},{clockOffset=0}={}){
   const context=await browser.newContext({viewport,locale:'zh-CN',hasTouch:true,colorScheme:'dark'});
+  if(clockOffset)await context.addInitScript(offset=>{const original=Date.now.bind(Date);Date.now=()=>original()+offset},clockOffset);
   await context.addInitScript(()=>{
     localStorage.setItem('cweb_lang','zh');localStorage.setItem('cweb_theme','dark');localStorage.setItem('cweb_last_thread','one');
     window.__fixtureEvents=[];window.__toastHistory=[];
@@ -65,9 +68,15 @@ async function newContext(viewport={width:1440,height:900}){
       const method=payload?.method,params=payload?.params||{},t=threads.get(params.threadId);
       if(method==='model/list')body={result:{data:[{id:'fixture-model',model:'fixture-model',displayName:'Fixture model',isDefault:true,supportedReasoningEfforts:[{reasoningEffort:'high',description:'high'}],defaultReasoningEffort:'high'}]}};
       else if(method==='thread/list')body={result:{data:[...threads.values()].filter(t=>Boolean(t.archived)===Boolean(params.archived))}};
-      else if(method==='thread/read'||method==='thread/resume')body={result:{thread:t||thread(params.threadId||'one','会话')}};
-      else if(method==='thread/turns/list')body={result:{data:[...(t?.turns||[])].reverse(),nextCursor:null}};
-      else if(method==='thread/items/list')body={result:{data:t?.turns.find(turn=>turn.id===params.turnId)?.items||[],nextCursor:null}};
+      else if(method==='thread/read'||method==='thread/resume')body={result:{thread:t?.fixturePaged&&params.includeTurns===false?{...t,turns:[]}:t||thread(params.threadId||'one','会话')}};
+      else if(method==='thread/turns/list')body={result:{data:[...(t?.turns||[])].reverse().map(turn=>t?.fixturePaged?{...turn,itemsView:params.itemsView,items:params.itemsView==='summary'?turn.items.filter(item=>(item.type==='userMessage'||item.type==='agentMessage')&&(!t.fixtureHideInput||item.type!=='userMessage')):[]}:turn),nextCursor:null}};
+      else if(method==='thread/items/list'){
+        historyRequests.push({...params,fixtureCollection:url.searchParams.get('collection')});let items=[...(t?.turns.find(turn=>turn.id===params.turnId)?.items||[])];if(t?.fixtureHideInput)items=items.filter(item=>item.type!=='userMessage');
+        if(t?.fixtureItemDelay)await delay(t.fixtureItemDelay);
+        if(t?.fixtureItemFailure&&(!t.fixtureFailAfterPage||params.cursor)){status=t.fixtureItemFailure;if(!t.fixtureItemFailuresRemaining||!--t.fixtureItemFailuresRemaining)t.fixtureItemFailure=0;body={message:'Fixture history read failed'};}
+        else if(t?.fixturePaged){if(params.sortDirection==='desc')items.reverse();const parts=String(params.cursor||'').split(':'),snapshot=params.cursor&&itemPageSnapshots.get(parts[0])||{id:String(++itemPageSequence),items},offset=Number(parts[1])||0,next=offset+(params.limit||32);itemPageSnapshots.set(snapshot.id,snapshot);body={result:{data:snapshot.items.slice(offset,next),nextCursor:next<snapshot.items.length?snapshot.id+':'+next:null}};if(!body.result.nextCursor)itemPageSnapshots.delete(snapshot.id);}
+        else body={result:{data:items,nextCursor:null}};
+      }
       else if(method==='config/read')body={result:{config:{model:'fixture-model',model_reasoning_effort:'high'}}};
       else if(method==='account/read')body={result:{account:{type:'chatgpt',email:'fixture@example.invalid'},requiresOpenaiAuth:false}};
       else if(method==='account/rateLimits/read')body={result:{rateLimits:null,rateLimitsByLimitId:null}};
@@ -91,11 +100,79 @@ async function newContext(viewport={width:1440,height:900}){
       else if(method==='thread/delete'){threads.delete(params.threadId);body={result:{}};}
       else body={result:{}};
     }
-    await route.fulfill({status,contentType:'application/json',body:JSON.stringify(body)});
+    await route.fulfill({status,contentType:'application/json',headers:{date:new Date().toUTCString()},body:JSON.stringify(body)});
   });
   return{context,page:p};
 }
 try{
+  {
+    const t=thread('remote-details','远程详情断点回归'),turn={id:'remote-details-turn',status:'completed',itemsView:'full',items:[{id:'remote-input',type:'userMessage',content:[{type:'text',text:'Remote input'}]},...Array.from({length:20},(_,i)=>({id:'remote-work-'+i,type:'commandExecution',command:'fixture '+i,status:'completed',aggregatedOutput:'fixture output'})),{id:'remote-final',type:'agentMessage',text:'Remote final'}]};
+    t.fixturePaged=true;t.historyMode='paginated';t.turns=[turn];threads.set(t.id,t);const fixture=await newContext();page=fixture.page;
+    await page.goto(base+'/?collection=c-demo',{waitUntil:'domcontentloaded'});await page.locator('.thread[data-thread-id="remote-details"] .thread-row-copy').click();await waitSelected(t.id);
+    t.fixtureItemFailure=503;t.fixtureItemFailuresRemaining=3;t.fixtureFailAfterPage=true;
+    const block=page.locator('[data-turn-id="remote-details-turn"]'),load=block.locator('.history-items-load'),before=historyRequests.length;
+    await load.click();await page.waitForFunction(()=>!window.__cwebAppBridge.getState().historyItemsInFlight.size);
+    assert.equal(await load.textContent(),'重试并继续');assert.match(await block.locator('.history-items-label').textContent(),/已保留 8 项/);assert.equal(await page.locator('.toast.error').filter({hasText:'发送失败:'}).count(),0);
+    const failed=historyRequests.slice(before);assert.deepEqual(failed.map(r=>r.limit),[8,8,2,1]);assert.ok(failed.every(r=>r.fixtureCollection==='c-demo'));
+    await load.click();await block.locator('.history-items-placeholder').waitFor({state:'detached',timeout:15000});
+    const all=historyRequests.slice(before);assert.equal(all.filter(r=>!r.cursor).length,1,'retry resumes the failed cursor instead of downloading the first page again');
+    const ids=await page.evaluate(()=>window.__cwebAppBridge.getState().currentThread.turns[0].items.map(i=>i.id));assert.deepEqual(ids,turn.items.map(i=>i.id));assert.equal(new Set(ids).size,22);
+    assert.equal(await block.locator('[data-item-id="remote-input"]').count(),1);assert.equal(await block.locator('[data-item-id="remote-final"]').count(),1);
+    await page.screenshot({path:path.join(out,'remote-details-resumed.png')});
+    console.log('PASS remote collection details: smaller pages, bounded read-only retry, checkpoint resume, accurate error labels and exact native order');
+    await fixture.context.close();threads.delete(t.id);
+  }
+  {
+    const t=thread('active-details','进行中详情与完成同步回归'),turn={id:'active-details-turn',status:'inProgress',itemsView:'full',startedAt:Math.floor(Date.now()/1000)-120,items:[{id:'details-user',type:'userMessage',content:[{type:'text',text:'Keep the original input visible'}]},...Array.from({length:96},(_,i)=>({id:'details-work-'+i,type:'commandExecution',command:'fixture '+i,status:'completed',aggregatedOutput:'fixture output'})),{id:'details-commentary',type:'agentMessage',text:'Work in progress'}]};
+    t.fixturePaged=true;t.historyMode='paginated';t.status={type:'active'};t.turns=[turn];threads.set(t.id,t);const fixture=await newContext();page=fixture.page;
+    await page.goto(base,{waitUntil:'domcontentloaded'});await waitSelected('one');
+    await page.evaluate(marker=>localStorage.setItem('cweb_local_turn_v1',JSON.stringify(marker)),{threadId:t.id,turnId:turn.id});
+    await page.locator('.thread[data-thread-id="active-details"] .thread-row-copy').click();await waitSelected(t.id);await page.waitForFunction(()=>window.__cwebAppBridge.getState().historyItemsInFlight.size===0);
+    const block=page.locator('[data-turn-id="active-details-turn"]'),load=block.locator('.history-items-load');assert.equal(await load.isEnabled(),true,'running local turns must allow read-only full detail loading');
+    t.fixtureItemFailure=400;await load.click();await page.waitForFunction(()=>window.__cwebAppBridge.getState().historyItemsInFlight.size===0);await page.locator('.toast.error').filter({hasText:'工作记录暂未加载完成'}).waitFor();assert.equal(await load.isEnabled(),true,'failed reads release their visible loading state');assert.equal(await load.textContent(),'重试并继续');assert.equal(await page.locator('.toast.error').filter({hasText:'发送失败:'}).count(),0);
+    t.fixtureItemDelay=120;const firstPage=page.waitForResponse(response=>{try{const envelope=response.request().postDataJSON();return envelope?.method==='thread/items/list'&&envelope.params.threadId===t.id}catch{return false}});await load.click();await firstPage;
+    const added={id:'details-live-work',type:'commandExecution',command:'live fixture',status:'completed',aggregatedOutput:'live output'};turn.items.push(added);await emit('item/completed',{threadId:t.id,turnId:turn.id,item:added});
+    await page.evaluate(async()=>{for(const es of window.__fixtureEvents)if(!es.closed)await es.onmessage?.({data:JSON.stringify({type:'connected',payload:{codexReady:true,runtimeBootId:'fixture-boot',pendingServerRequests:[],activePlans:[]}})})});
+    await block.locator('.history-items-placeholder').waitFor({state:'detached',timeout:15000});assert.equal(await page.locator('#statusLine').textContent(),'运行中');assert.equal(await block.locator('[data-item-id="details-user"]').count(),1);
+    const retained=await page.evaluate(()=>window.__cwebAppBridge.getState().currentThread.turns[0].items.map(item=>item.id));assert.ok(retained.includes('details-work-0'));assert.ok(retained.includes('details-work-95'));assert.ok(retained.includes('details-live-work'));
+    console.log('PASS active details: enabled during work, failure retry, snapshot paging, live events and reconnect do not interrupt the read');
+    const final={id:'details-final',type:'agentMessage',text:'Persisted final answer without a live item event'};turn.items.push(final);
+    await emit('turn/completed',{threadId:t.id,turn:{id:turn.id,status:'completed',itemsView:'notLoaded',items:[],durationMs:42000}});
+    assert.equal(await block.locator('[data-item-id="details-user"]').count(),1,'completion must never erase the already loaded input');
+    await block.locator('[data-item-id="details-final"]').waitFor({timeout:15000});assert.equal(await block.locator('[data-item-id="details-final"] .message-body').textContent(),final.text);assert.equal(await page.locator('#statusLine').textContent(),'就绪');
+    const settled=await block.locator(':scope > .message.item').evaluateAll(nodes=>nodes.map(node=>node.dataset.itemId));assert.equal(settled[0],'details-user');assert.equal(settled.at(-1),'details-final');
+    await page.screenshot({path:path.join(out,'active-details-completed.png')});
+    await page.reload({waitUntil:'domcontentloaded'});await waitSelected('one');await page.locator('.thread[data-thread-id="active-details"] .thread-row-copy').click();await waitSelected(t.id);
+    assert.equal(await block.locator('[data-item-id="details-final"] .message-body').textContent(),final.text);assert.equal(await block.locator('[data-item-id="details-user"]').count(),1);
+    console.log('PASS completion reconciliation: missing input/final items restored in place without a page reload; reload agrees');
+    await fixture.context.close();threads.delete(t.id);
+  }
+  // The same official host timestamps must work with inaccurate device clocks
+  // after reopening. Conversation summaries must not hydrate old tool output.
+  for(const clockOffset of [-3_600_000,3_600_000]){
+    const t=thread('bounded-clock','计时与按需历史回归');t.fixturePaged=true;t.historyMode='paginated';t.status={type:'active'};
+    const makeItems=id=>[{id:id+'-user',type:'userMessage',content:[{type:'text',text:'Prompt '+id}]},...Array.from({length:96},(_,i)=>({id:id+'-tool-'+i,type:'commandExecution',command:'fixture '+i,status:'completed',aggregatedOutput:'x'.repeat(2048)})),{id:id+'-answer',type:'agentMessage',text:'Answer '+id}];
+    t.turns=Array.from({length:9},(_,i)=>({id:'old-'+i,status:'completed',durationMs:42000,items:makeItems('old-'+i)}));
+    t.turns.push({id:'clock-active',status:'inProgress',startedAt:Math.floor(Date.now()/1000)-120,completedAt:null,durationMs:null,items:makeItems('clock-active').slice(0,-1)});threads.set(t.id,t);
+    const fixture=await newContext(undefined,{clockOffset});page=fixture.page;
+    await page.goto(base,{waitUntil:'domcontentloaded'});await waitSelected('one');const before=historyRequests.length;
+    await page.locator('.thread[data-thread-id="bounded-clock"] .thread-row-copy').click();await waitSelected(t.id);
+    await page.waitForFunction(()=>window.__cwebAppBridge.getState().historyItemsInFlight.size===0);
+    assert.equal(historyRequests.length-before,1,'entry reads one active-tail page, never all old work records');
+    assert.equal(historyRequests.at(-1).sortDirection,'desc');
+    assert.equal(await page.locator('[data-item-id="old-0-answer"]').textContent().then(s=>s.includes('Answer old-0')),true);
+    const detail=page.locator('[data-turn-id="clock-active"] .turn-header-detail');
+    assert.match(await detail.textContent(),/^2m /);const first=await detail.textContent();await delay(1200);assert.notEqual(await detail.textContent(),first);
+    await page.reload({waitUntil:'domcontentloaded'});await waitSelected('one');await page.locator('.thread[data-thread-id="bounded-clock"] .thread-row-copy').click();await waitSelected(t.id);await page.waitForFunction(()=>window.__cwebAppBridge.getState().historyItemsInFlight.size===0);assert.match(await detail.textContent(),/^2m /);
+    await page.evaluate(()=>{const original=Date.now.bind(Date);Date.now=()=>original()-12*3_600_000});const second=await detail.textContent();await delay(1200);assert.notEqual(await detail.textContent(),second,'changing the device clock does not stop elapsed time');
+    const old=page.locator('[data-turn-id="old-8"]');await old.locator('.history-items-load').click();
+    await old.locator('.history-items-placeholder').waitFor({state:'detached'});await old.locator('.work-group-summary').click();await old.locator('.activity-card').first().waitFor();
+    assert.equal(historyRequests.filter(r=>r.threadId===t.id&&r.turnId==='old-8').length>=4,true,'explicit detail loading follows every official item cursor');
+    await emit('turn/completed',{threadId:t.id,turn:{id:'clock-active',status:'completed',durationMs:42000}});
+    assert.equal(await detail.textContent(),'42s');await delay(1200);assert.equal(await detail.textContent(),'42s');
+    await fixture.context.close();threads.delete(t.id);
+    console.log('PASS clock + bounded history: skew '+clockOffset+', reload, device clock adjustment, lazy details and official completed duration');
+  }
   // Feed official lifecycle notifications through the real EventSource boundary.
   // Keep this isolated from composer counters and never contact a live model.
   {
@@ -194,6 +271,12 @@ try{
   await page.waitForFunction(()=>document.querySelector('#prompt')?.value==='',{},{timeout:15000});await delay(1200);
   assert.equal(counters.starts,1);assert.equal(counters.uploads,1);console.log('PASS duplicate guard: Enter twice + click during upload');
   {
+    const official=threads.get('one').turns[0].items.find(item=>item.type==='userMessage');
+    await emit('item/started',{threadId:'one',turnId:'turn-1',item:official});await emit('item/completed',{threadId:'one',turnId:'turn-1',item:official});
+    assert.equal(await page.locator('[data-turn-id="turn-1"] .message.user.item').count(),1,'attachment optimistic echo reconciles with the official message exactly once');
+    console.log('PASS attachment echo: started/completed leave one user bubble');
+  }
+  {
     await page.locator('#prompt').fill('Adjust the active turn');await page.locator('#prompt').press('Enter');await delay(500);
     console.log('STEER_STATUS',JSON.stringify({counters,status:await page.locator('#deliveryStatus').textContent(),disabled:await page.locator('#send').isDisabled()}));
     assert.equal(await page.locator('#send').isDisabled(),false,'accepted steer must release delivery state');
@@ -290,7 +373,52 @@ try{
   await page.locator('.action-dialog h2').filter({hasText:'代码审查'}).waitFor();await submitDialog();
   await page.locator('.action-dialog').waitFor({state:'detached'});assert.equal(counters.reviews,1);
   console.log('PASS official revert and inline review: confirmation, native target, active-turn ownership');
-  assert.deepEqual(errors,[]);console.log(JSON.stringify({counters,artifacts:out,pageErrors:errors}));await ui.context.close();
+  await ui.context.close();
+  {
+    const t=thread('image-echo','图片回显回归');t.fixturePaged=true;t.historyMode='paginated';threads.set(t.id,t);const fixture=await newContext();page=fixture.page;
+    await page.goto(base,{waitUntil:'domcontentloaded'});await waitSelected('one');await page.locator('.thread[data-thread-id="image-echo"] .thread-row-copy').click();await waitSelected(t.id);
+    const png='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jJH0AAAAASUVORK5CYII=';
+    const before=counters.starts;turnDelay=30;
+    await page.locator('#attachmentInput').setInputFiles({name:'image.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')});await page.locator('.attachment-chip[data-status="uploaded"]').waitFor();
+    await page.locator('#prompt').fill('One picture, one message');await page.locator('#prompt').press('Enter');
+    await page.waitForFunction(()=>window.__cwebAppBridge.getState().activeTurnId&&document.querySelector('[data-optimistic-user="1"]'));
+    const turn=t.turns.at(-1),official={...turn.items[0],content:[...turn.items[0].content.filter(item=>item.type==='text'),{type:'image',url:'data:image/png;base64,'+png}]};turn.items[0]=official;
+    await emit('item/started',{threadId:t.id,turnId:turn.id,item:turn.items[1]});
+    const messageOrder=()=>page.locator(`[data-turn-id="${turn.id}"] > .message.item`).evaluateAll(nodes=>nodes.map(node=>node.classList.contains('user')?'user':'agent'));
+    t.fixtureHideInput=true;
+    const historyRestored=page.waitForResponse(response=>{try{const body=response.request().postDataJSON();return body?.method==='thread/items/list'&&body.params.threadId===t.id}catch{return false}});
+    await page.evaluate(async()=>{for(const es of window.__fixtureEvents)if(!es.closed)await es.onmessage?.({data:JSON.stringify({type:'connected',payload:{codexReady:true,runtimeBootId:'fixture-boot',pendingServerRequests:[],activePlans:[]}})})});
+    await historyRestored;await page.waitForFunction(()=>window.__cwebAppBridge.getState().historyItemsInFlight.size===0);
+    assert.deepEqual(await messageOrder(),['user','agent'],'answer-only hydration preserves the original optimistic input position');
+    t.fixtureHideInput=false;
+    await emit('item/started',{threadId:t.id,turnId:turn.id,item:official});await emit('item/completed',{threadId:t.id,turnId:turn.id,item:official});
+    assert.equal(await page.locator(`[data-turn-id="${turn.id}"] .message.user.item`).count(),1);assert.equal(await page.locator(`[data-turn-id="${turn.id}"] .message-image`).count(),1);assert.equal(counters.starts,before+1);
+    assert.deepEqual(await messageOrder(),['user','agent'],'late input echo must replace the original slot, not append below the streamed answer');
+    await emit('turn/completed',{threadId:t.id,turn:{id:turn.id,status:'completed',itemsView:'summary',items:[turn.items[1]]}});
+    assert.deepEqual(await messageOrder(),['user','agent'],'answer-only completion must not invert the preserved input');
+    await delay(3_500);assert.deepEqual(await messageOrder(),['user','agent'],'automatic completion reconciliation keeps chronology without a page reload');
+    await page.screenshot({path:path.join(out,'image-echo-single.png')});
+    await page.reload({waitUntil:'domcontentloaded'});await waitSelected('one');await page.locator('.thread[data-thread-id="image-echo"] .thread-row-copy').click();await waitSelected(t.id);
+    assert.equal(await page.locator(`[data-turn-id="${turn.id}"] .message.user.item`).count(),1);assert.equal(counters.starts,before+1);
+    await fixture.context.close();threads.delete(t.id);console.log('PASS real image send: one request and one bubble through optimistic/live confirmation and reopening');
+  }
+  {
+    const t=thread('missing-live-input','缺失实时输入回显回归');t.fixturePaged=true;t.historyMode='paginated';threads.set(t.id,t);const fixture=await newContext();page=fixture.page;
+    await page.goto(base,{waitUntil:'domcontentloaded'});await waitSelected('one');await page.locator('.thread[data-thread-id="missing-live-input"] .thread-row-copy').click();await waitSelected(t.id);
+    const before=counters.starts;await page.locator('#prompt').fill('Input must never disappear at completion');await page.locator('#prompt').press('Enter');
+    await page.waitForFunction(()=>window.__cwebAppBridge.getState().activeTurnId&&document.querySelector('[data-optimistic-user="1"]'));
+    const turn=t.turns.at(-1),block=page.locator(`[data-turn-id="${turn.id}"]`);
+    await emit('item/completed',{threadId:t.id,turnId:turn.id,item:turn.items[1]});
+    await emit('turn/completed',{threadId:t.id,turn:{id:turn.id,status:'completed',itemsView:'notLoaded',items:[]}});
+    assert.equal(await block.locator('.message.user.item').count(),1,'even without any native user notification, terminal rendering keeps the optimistic input');
+    assert.equal(await block.locator('.message.user.item .message-text').textContent(),'Input must never disappear at completion');
+    await page.waitForFunction(id=>document.querySelector(`[data-turn-id="${id}"] .message.user.item:not([data-optimistic-user="1"])`),turn.id,{timeout:15000});
+    assert.equal(await block.locator('.message.user.item').count(),1);assert.equal(await block.locator('.message.agent.item').count(),1);assert.equal(counters.starts,before+1);
+    assert.deepEqual(await block.locator(':scope > .message.item').evaluateAll(nodes=>nodes.map(node=>node.classList.contains('user')?'user':'agent')),['user','agent']);
+    await page.screenshot({path:path.join(out,'completion-input-retained.png')});
+    await fixture.context.close();threads.delete(t.id);console.log('PASS missing live input: optimistic message survives completion and is replaced in place by authoritative history without refresh');
+  }
+  assert.deepEqual(errors,[]);console.log(JSON.stringify({counters,artifacts:out,pageErrors:errors}));
 }catch(error){
   console.log(JSON.stringify({failure:error.message,pageErrors:errors,artifacts:out,counters,toasts:page?await page.evaluate(()=>window.__toastHistory):[],body:page?await page.locator('body').innerText().then(text=>text.slice(0,2500)).catch(()=>null):null}));
   if(page)await page.screenshot({path:path.join(out,'failure.png')}).catch(()=>{});

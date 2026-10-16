@@ -12,7 +12,8 @@ walk(root);
 const docAllow=['README.md','README.zh-CN.md','SECURITY.md','ARCHITECTURE.md','PRODUCTION_SEAL.md','ARCHIVE_CONTRACT.md','PROTOCOL_PARITY.md','UPSTREAM_VALIDATION.md','HOSTS.md','PROJECT_COLLECTIONS.md','check.mjs'];
 const rules=[
  {name:'no direct auth.json access',re:/\bauth\.json\b/i,allow:[...docAllow,'src/collection-runtime.mjs','src/owner-auth.mjs','test/owner-auth.test.mjs','test/collection-runtime.test.mjs','scripts/collections-smoke.mjs']},
- {name:'no direct config.toml mutation',re:/\bconfig\.toml\b/i,allow:[...docAllow,'src/collection-runtime.mjs','test/collection-runtime.test.mjs','scripts/collections-smoke.mjs']},
+ // Optional privileged deployment tools are never imported by the gateway.
+ {name:'no direct config.toml mutation',re:/\bconfig\.toml\b/i,allow:[...docAllow,'src/collection-runtime.mjs','test/collection-runtime.test.mjs','scripts/collections-smoke.mjs','deploy/native-web-sync/sync.mjs','deploy/native-web-sync/receiver.mjs']},
  {name:'no Codex install/upgrade in product',re:/(npm\s+install\s+-g\s+@openai\/codex|codex\s+(upgrade|update)|installCodex|upgradeCodex)/i,allow:[...docAllow,'ci.yml']},
  {name:'no process-wide Codex kill',re:/(pkill|killall)[^\n]*codex/i,allow:[...docAllow,'non-interference.test.mjs']},
  {name:'no private ChatGPT backend',re:/chatgpt\.com\/backend-api/i,allow:['check.mjs']},
