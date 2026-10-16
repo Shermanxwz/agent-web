@@ -65,6 +65,23 @@ test('fresh full snapshots remain authoritative rather than retaining removed it
   const result=context.mergePreservedTurn({items:[{id:'removed'}],itemsView:'full'},{items:[{id:'current'}],itemsView:'full'});assert.deepEqual(Array.from(result.items,item=>item.id),['current']);
 });
 
+test('a partial recent page cannot move earlier commentary below the final answer', () => {
+  const user={id:'user',type:'userMessage'},earlier={id:'earlier',type:'agentMessage',phase:'commentary',text:'Still checking'},final={id:'final',type:'agentMessage',phase:'final_answer',text:'Done'};
+  for(const page of [[{id:'tool',type:'commandExecution'},final],[{id:'tool',type:'commandExecution'}]]){
+    const turn={id:'turn',itemsView:'summary',status:'completed',items:[user,earlier,final]},state={currentThread:{id:'thread'},historyTurnItemsCache:new Map()};
+    const context=vm.createContext({state,mergeTurnItems,sealedHistoryTurn:()=>turn,itemKey:i=>i.id,mergeLiveItemsIntoTurn:(_id,value)=>value,sealedHistoryTurnKey:()=>'',sealedRememberHydratedTurn(){},rememberThreadResponse(){},sealedReplaceTurnBlock(){},renderHistoryPager(){},sealedWatchHistoryBlocks(){}});
+    const start=app.indexOf('function sealedApplyTurnItems('),end=app.indexOf('\n}\n',start)+2;vm.runInContext(app.slice(start,end),context);
+    context.sealedApplyTurnItems('thread','turn',page,null,{partial:true,cache:false});
+    assert.deepEqual(Array.from(turn.items,item=>item.id),['user','earlier','tool','final']);
+  }
+});
+
+test('an answer-only summary anchors older unshared commentary before its answer', () => {
+  const context=vm.createContext({mergeTurnItems});vm.runInContext(app.split('\n').find(s=>s.startsWith('function mergePreservedTurn(')),context);
+  const result=context.mergePreservedTurn({itemsView:'summary',items:[{id:'user',type:'userMessage'},{id:'earlier',type:'agentMessage',text:'Still checking'}]},{status:'completed',itemsView:'summary',items:[{id:'final',type:'agentMessage',text:'Done'}]});
+  assert.deepEqual(Array.from(result.items,item=>item.id),['user','earlier','final']);
+});
+
 test('conversation reconciliation detects a missing prompt, reordered messages and stale final text', () => {
   const streams=new Map([['a','stale']]),context=vm.createContext({isConversationMessage:item=>['userMessage','agentMessage'].includes(item.type),sealedHistorySummaryTurn:()=>false,getStreamText:id=>streams.get(id)||'',userContent:item=>({text:item.text||''})});
   const start=app.indexOf('function sealedConversationBlockStale('),end=app.indexOf('\n}\n',start)+2;vm.runInContext(app.slice(start,end),context);

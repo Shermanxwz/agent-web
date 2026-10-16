@@ -134,6 +134,11 @@ button:disabled { cursor:not-allowed; }
 .rich-text code:not(pre code) { font-size:.88em; }
 .code-block pre { font-size:12px; line-height:1.7; padding:16px; border-radius:12px; }
 .copy-code { padding:5px 8px; font-size:11px; }
+.message-actions { display:flex; gap:4px; margin-top:2px; }
+.message-copy { min-height:32px; padding:5px 8px; border:0; border-radius:8px; background:transparent; color:var(--muted); font:inherit; font-size:11px; line-height:1.3; cursor:pointer; }
+.message-copy:hover,.message-copy:focus-visible { background:var(--soft); color:var(--text); }
+.message.user .message-actions { align-self:flex-end; }
+@media(pointer:coarse), (max-width:760px) { .message-copy,.copy-code { min-height:44px; min-width:44px; } }
 .activity-title,.activity-body,.reasoning-card summary,.reasoning-content,.plan-card { font-size:12px; }
 .activity-meta,.status-badge,.work-log-label,.work-log-count,.work-log-status { font-size:11px; }
 .activity-head { min-height:42px; padding:10px 12px; }

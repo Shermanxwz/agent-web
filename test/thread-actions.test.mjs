@@ -60,3 +60,24 @@ test('an accepted fork stays successful when its follow-up history refresh fails
   assert.equal(h.calls.filter(call => call.method === 'thread/fork').length, 1);
   assert.deepEqual(h.errors, ['refresh unavailable']);
 });
+
+test('copy remains available during generation and in read-only mode without native mutations',async()=>{
+  for(const active of [false,true]){
+    const h=harness(['copy']),copied=[];h.set({active});h.ctx.writable=()=>false;h.ctx.copy=async turn=>copied.push(turn);
+    await h.actions.choose();assert.deepEqual(copied,[null]);assert.deepEqual(h.calls,[]);assert.deepEqual(h.errors,[]);
+    assert.deepEqual(h.dialogs[0].choices.map(option=>option.value),['copy']);
+  }
+});
+
+test('copy runs inside the confirmation gesture and can target one loaded turn',async()=>{
+  const h=harness([]),turn={id:'turn-2'};let submitted=false,copied=false;
+  h.ctx.copy=async value=>{assert.equal(submitted,true);assert.equal(value,turn);copied=true;};
+  h.ctx.dialog=options=>{submitted=true;const promise=options.onConfirm('copy');assert.equal(copied,true);return promise;};
+  await h.actions.choose(turn);assert.equal(copied,true);assert.deepEqual(h.calls,[]);
+});
+
+test('navigation before copy confirmation never copies the newly selected conversation',async()=>{
+  const h=harness([]);let copied=false;h.ctx.copy=async()=>{copied=true;};
+  h.ctx.dialog=options=>{h.set({threadId:'two',navigationGeneration:2});return options.onConfirm('copy');};
+  await h.actions.choose();assert.equal(copied,false);assert.match(h.errors[0],/Conversation changed/);assert.deepEqual(h.calls,[]);
+});

@@ -38,7 +38,7 @@ const errors=[];let page;
 const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 const waitSelected=id=>page.waitForFunction(id=>{const s=window.__cwebAppBridge?.getState();return s?.currentThread?.id===id&&!s.composerSelectionPending},id,{timeout:15000});
 async function emit(method,params){if(method==='turn/completed'){const t=threads.get(params.threadId);const turn=t?.turns.find(v=>v.id===params.turn?.id);if(turn)turn.status=params.turn.status;t&&(t.status={type:'idle'});}await page.evaluate(({method,params,at})=>{for(const es of window.__fixtureEvents)if(!es.closed)es.onmessage?.({data:JSON.stringify({type:'notification',payload:{method,params},at})})},{method,params,at:Date.now()});}
-async function newContext(viewport={width:1440,height:900},{clockOffset=0}={}){
+async function newContext(viewport={width:1440,height:900},{clockOffset=0,webWriteEnabled=true}={}){
   const context=await browser.newContext({viewport,locale:'zh-CN',hasTouch:true,colorScheme:'dark'});
   if(clockOffset)await context.addInitScript(offset=>{const original=Date.now.bind(Date);Date.now=()=>original()+offset},clockOffset);
   await context.addInitScript(()=>{
@@ -53,9 +53,9 @@ async function newContext(viewport={width:1440,height:900},{clockOffset=0}={}){
     let body={},status=200;
     if(url.pathname==='/api/session')body={authenticated:true,authRequired:false};
     else if(url.pathname==='/api/context-settings'){if(request.method()==='PUT')contextPolicy={...payload};body={...contextPolicy};}
-    else if(url.pathname==='/api/meta')body={app:'codex-app-server-web',version:'fixture',status:'ready',workspace:'/fixture/workspaces',runtime:{bootId:'fixture-boot',startedAt:1700000000000},access:{profile:'full'},control:{webWriteEnabled:true,autonomousMode:false},schema:{version:'fixture',codexVersion:'fixture',clientRequests:Object.keys(fields).length,schemaDigest:'fixture-schema-digest'},capabilities:{experimentalApi:false,mcpAppsHost:false,fileUploads:{supported:true,sizeLimit:50*1024*1024,maxConcurrent:4}},collection:url.searchParams.has('collection')?collection:null};
+    else if(url.pathname==='/api/meta')body={app:'codex-app-server-web',version:'fixture',status:'ready',workspace:'/fixture/workspaces',runtime:{bootId:'fixture-boot',startedAt:1700000000000},access:{profile:'full'},control:{webWriteEnabled,autonomousMode:false},schema:{version:'fixture',codexVersion:'fixture',clientRequests:Object.keys(fields).length,schemaDigest:'fixture-schema-digest'},capabilities:{experimentalApi:false,mcpAppsHost:false,fileUploads:{supported:true,sizeLimit:50*1024*1024,maxConcurrent:4}},collection:url.searchParams.has('collection')?collection:null};
     else if(url.pathname==='/api/methods')body=methods;
-    else if(url.pathname==='/api/control')body={control:{webWriteEnabled:true,autonomousMode:false}};
+    else if(url.pathname==='/api/control')body={control:{webWriteEnabled,autonomousMode:false}};
     else if(url.pathname==='/api/collections'){const partial=partialReads>0;if(partialReads)partialReads--;body={root:'/fixture/collections',location:'remote',partial,capabilities:{supported:true},locations:[{id:'local',root:'/fixture/local',available:true},{id:'remote',root:'/fixture/collections',available:!partial}],collections:[{...collection,available:!partial}]};}
     else if(url.pathname==='/api/conversation-settings')body={root:'/fixture/conversations'};
     else if(url.pathname==='/api/conversations'&&request.method()==='POST'){counters.creates++;const id=`new-${counters.creates}`;const t=thread(id,'新会话');threads.set(id,t);body={result:{thread:t},conversation:{id,cwd:t.cwd,title:t.name}};}
@@ -105,6 +105,43 @@ async function newContext(viewport={width:1440,height:900},{clockOffset=0}={}){
   return{context,page:p};
 }
 try{
+  {
+    const prompt='复制测试：中文🙂\n\n保留段落',answer='原始 **Markdown**\n\n```js\n  console.log("one");\n```\n\n```txt\nsecond block\n```';
+    const t=thread('clipboard','文字复制回归'),turn={id:'clipboard-turn',status:'completed',itemsView:'full',items:[{id:'copy-user',type:'userMessage',content:[{type:'text',text:prompt}]},{id:'copy-hidden',type:'commandExecution',command:'never copy hidden tool output',status:'completed',aggregatedOutput:'hidden work output'},{id:'copy-answer',type:'agentMessage',text:answer}]};
+    t.fixturePaged=true;t.historyMode='paginated';t.turns=[turn];threads.set(t.id,t);const fixture=await newContext(undefined,{webWriteEnabled:false});page=fixture.page;
+    await fixture.context.grantPermissions(['clipboard-read','clipboard-write']);await page.goto(base,{waitUntil:'domcontentloaded'});await waitSelected('one');await page.locator('.thread[data-thread-id="clipboard"] .thread-row-copy').click();await waitSelected(t.id);
+    const block=page.locator('[data-turn-id="clipboard-turn"]'),copy=block.locator('[data-item-id="copy-answer"] .message-copy'),read=()=>page.evaluate(()=>navigator.clipboard.readText());
+    await copy.click();assert.equal(await read(),answer,'copy the original Markdown, never labels or button text');
+    await block.locator('[data-item-id="copy-user"] .message-copy').click();assert.equal(await read(),prompt);
+    for(const [index,text]of ['  console.log("one");\n','second block\n'].entries()){
+      const code=block.locator('.code-block').nth(index);await code.locator('summary').click();await code.locator('.copy-code').click();assert.equal(await read(),text,'each code button copies its own block, not a dead regex match');assert.equal(await code.evaluate(node=>node.open),true);
+    }
+    await emit('item/agentMessage/delta',{threadId:t.id,turnId:turn.id,itemId:'copy-answer',delta:'\n流式追加'});await copy.click();assert.equal(await read(),answer+'\n流式追加','copy reads the latest streaming text');
+    await page.evaluate(()=>{window.__nativeClipboard=navigator.clipboard;window.__originalCopy=document.execCommand.bind(document);window.__legacyCopies=0;document.execCommand=(...args)=>{window.__legacyCopies++;return window.__originalCopy(...args)};Object.defineProperty(navigator,'clipboard',{configurable:true,value:undefined});});
+    await copy.click();assert.equal(await page.evaluate(()=>window.__nativeClipboard.readText()),answer+'\n流式追加');assert.equal(await page.locator('textarea[aria-hidden="true"]').count(),0);
+    await page.locator('#conversationActions').click();await page.locator('.action-dialog select').selectOption('copy');assert.equal(await page.locator('.action-dialog option').count(),1,'read-only mode still offers copying without native mutations');await page.locator('.action-dialog button[type="submit"]').click();await page.locator('.action-dialog').waitFor({state:'detached'});
+    const all=await page.evaluate(()=>window.__nativeClipboard.readText());assert.ok(all.includes(prompt)&&all.includes(answer+'\n流式追加'));assert.ok(!all.includes('hidden work output')&&!all.includes('never copy hidden tool output'));assert.equal(await page.locator('textarea[aria-hidden="true"]').count(),0);
+    await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw Error('NotAllowedError')}}}));await copy.click();assert.equal(await page.evaluate(()=>window.__nativeClipboard.readText()),answer+'\n流式追加','denied native API uses the same working legacy fallback');
+    await page.evaluate(()=>{document.execCommand=()=>false});await copy.click();await page.locator('.toast.error').filter({hasText:'复制失败'}).waitFor();assert.equal(await copy.getAttribute('aria-busy'),null);assert.equal(await page.locator('textarea[aria-hidden="true"]').count(),0);
+    while(await page.locator('.toast-close').count())await page.locator('.toast-close').first().click();
+    await page.setViewportSize({width:390,height:844});await copy.scrollIntoViewIfNeeded();await delay(150);assert.ok((await copy.boundingBox()).height>=44);assert.equal(await page.locator('.toast').count(),0,'copy success does not pile up toast overlays');await page.screenshot({path:path.join(out,'clipboard-phone.png')});
+    console.log('PASS clipboard: exact messages/Markdown, multiple code blocks, live deltas, read-only conversation copy, real native and legacy clipboard, denied APIs, focus cleanup and phone touch targets');
+    await fixture.context.close();threads.delete(t.id);
+  }
+  {
+    const user={id:'tail-user',type:'userMessage',content:[{type:'text',text:'Finish this long task'}]},commentary={id:'tail-commentary',type:'agentMessage',phase:'commentary',text:'Earlier progress must stay above the answer'},final={id:'tail-final',type:'agentMessage',phase:'final_answer',text:'The actual final answer'};
+    const t=thread('tail-order','长任务末页排序回归'),turn={id:'tail-order-turn',status:'inProgress',itemsView:'full',items:[user,commentary,...Array.from({length:80},(_,i)=>({id:'tail-work-'+i,type:'commandExecution',command:'fixture '+i,status:'completed'})),final]};
+    t.fixturePaged=true;t.historyMode='paginated';t.status={type:'active'};t.turns=[turn];threads.set(t.id,t);const fixture=await newContext();page=fixture.page;
+    await page.goto(base,{waitUntil:'domcontentloaded'});await waitSelected('one');await page.locator('.thread[data-thread-id="tail-order"] .thread-row-copy').click();await waitSelected(t.id);await page.waitForFunction(()=>window.__cwebAppBridge.getState().historyItemsInFlight.size===0);
+    const block=page.locator('[data-turn-id="tail-order-turn"]'),order=()=>block.locator(':scope > .message.item').evaluateAll(nodes=>nodes.map(node=>node.dataset.itemId));
+    assert.deepEqual(await order(),['tail-user','tail-commentary','tail-final'],'a bounded work preview must not move old commentary after the answer');
+    await emit('turn/completed',{threadId:t.id,turn:{id:turn.id,status:'completed',itemsView:'notLoaded',items:[]}});await delay(1500);
+    assert.deepEqual(await order(),['tail-user','tail-commentary','tail-final'],'completion and quiet resync preserve chronological messages');
+    await page.reload({waitUntil:'domcontentloaded'});await waitSelected('one');await page.locator('.thread[data-thread-id="tail-order"] .thread-row-copy').click();await waitSelected(t.id);
+    assert.deepEqual(await order(),['tail-user','tail-commentary','tail-final'],'reload must agree with the live completion');
+    await page.screenshot({path:path.join(out,'final-tail-order.png')});console.log('PASS final chronology: old commentary stays before the final answer through partial preview, completion, resync and reload');
+    await fixture.context.close();threads.delete(t.id);
+  }
   {
     const t=thread('remote-details','远程详情断点回归'),turn={id:'remote-details-turn',status:'completed',itemsView:'full',items:[{id:'remote-input',type:'userMessage',content:[{type:'text',text:'Remote input'}]},...Array.from({length:20},(_,i)=>({id:'remote-work-'+i,type:'commandExecution',command:'fixture '+i,status:'completed',aggregatedOutput:'fixture output'})),{id:'remote-final',type:'agentMessage',text:'Remote final'}]};
     t.fixturePaged=true;t.historyMode='paginated';t.turns=[turn];threads.set(t.id,t);const fixture=await newContext();page=fixture.page;
@@ -162,9 +199,9 @@ try{
     assert.equal(historyRequests.at(-1).sortDirection,'desc');
     assert.equal(await page.locator('[data-item-id="old-0-answer"]').textContent().then(s=>s.includes('Answer old-0')),true);
     const detail=page.locator('[data-turn-id="clock-active"] .turn-header-detail');
-    assert.match(await detail.textContent(),/^2m /);const first=await detail.textContent();await delay(1200);assert.notEqual(await detail.textContent(),first);
+    assert.match(await detail.textContent(),/^2m /);const first=await detail.textContent();await page.waitForFunction(text=>document.querySelector('[data-turn-id="clock-active"] .turn-header-detail')?.textContent!==text,first,{timeout:5000});
     await page.reload({waitUntil:'domcontentloaded'});await waitSelected('one');await page.locator('.thread[data-thread-id="bounded-clock"] .thread-row-copy').click();await waitSelected(t.id);await page.waitForFunction(()=>window.__cwebAppBridge.getState().historyItemsInFlight.size===0);assert.match(await detail.textContent(),/^2m /);
-    await page.evaluate(()=>{const original=Date.now.bind(Date);Date.now=()=>original()-12*3_600_000});const second=await detail.textContent();await delay(1200);assert.notEqual(await detail.textContent(),second,'changing the device clock does not stop elapsed time');
+    await page.evaluate(()=>{const original=Date.now.bind(Date);Date.now=()=>original()-12*3_600_000});const second=await detail.textContent();await page.waitForFunction(text=>document.querySelector('[data-turn-id="clock-active"] .turn-header-detail')?.textContent!==text,second,{timeout:5000});
     const old=page.locator('[data-turn-id="old-8"]');await old.locator('.history-items-load').click();
     await old.locator('.history-items-placeholder').waitFor({state:'detached'});await old.locator('.work-group-summary').click();await old.locator('.activity-card').first().waitFor();
     assert.equal(historyRequests.filter(r=>r.threadId===t.id&&r.turnId==='old-8').length>=4,true,'explicit detail loading follows every official item cursor');

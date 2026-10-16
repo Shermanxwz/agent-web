@@ -32,6 +32,11 @@ test('item IDs deduplicate updates without dropping known fields or mutating the
   assert.deepEqual(snapshot[0].summary,['old']);assert.equal(live.length,2);
 });
 
+test('unanchored retained work belongs before the authoritative final answer, not after it', () => {
+  assert.deepEqual(ids(mergeTurnItems(items('user','final'),items('commentary','tool'),{unanchoredBeforeId:'final'})),['user','commentary','tool','final']);
+  assert.deepEqual(ids(mergeTurnItems(items('final'),items('user','commentary'),{unanchoredBeforeId:'final'})),['user','commentary','final']);
+});
+
 test('local prompt and steer positions correct only the matched user item', () => {
   const original = items('earlier-answer','later-answer','user');
   assert.deepEqual(ids(positionTurnItem(original,'user',{first:true})),['user','earlier-answer','later-answer']);

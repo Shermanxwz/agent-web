@@ -22,6 +22,7 @@ export function createThreadActions(ctx) {
   };
   const words = () => ctx.snapshot().lang === 'zh' ? {
     actions: '会话操作', fork: '创建分支', revert: '回退会话', review: '代码审查', cancel: '取消', next: '继续',
+    copy: '复制已加载对话', copyTurn: '复制这一轮对话',
     forkNote: '创建独立的官方会话分支，原会话不变。',
     revertNote: '将删除选定轮次及之后的会话历史。不会撤销磁盘上的代码修改。请先备份需要保留的内容。',
     target: '审查范围', uncommittedChanges: '未提交的修改', baseBranch: '相对基础分支', commit: '指定提交', custom: '自定义要求',
@@ -30,6 +31,7 @@ export function createThreadActions(ctx) {
     choose: '选择操作', confirm: '确认回退', noTurns: '没有可回退的轮次。',
   } : {
     actions: 'Conversation actions', fork: 'Fork conversation', revert: 'Revert conversation', review: 'Code review', cancel: 'Cancel', next: 'Continue',
+    copy: 'Copy loaded conversation', copyTurn: 'Copy this turn',
     forkNote: 'Create an independent official conversation branch. The original stays unchanged.',
     revertNote: 'Remove the selected turn and all later conversation history. This does NOT undo changes to files on disk. Back up anything you need first.',
     target: 'Review target', uncommittedChanges: 'Uncommitted changes', baseBranch: 'Against a base branch', commit: 'Specific commit', custom: 'Custom instructions',
@@ -81,6 +83,23 @@ export function createThreadActions(ctx) {
     const snapshot = ctx.snapshot(), w = words();
     if (!snapshot.threadId) return;
     try {
+      const choices = [
+        ...(ctx.has('thread/fork') && (!turn || ctx.hasField?.('thread/fork', 'lastTurnId') !== false) ? [{ value: 'fork', label: w.fork }] : []),
+        ...(ctx.has('thread/revert') && turn?.id ? [{ value: 'revert', label: w.revert }] : []),
+        ...(ctx.has('review/start') && !turn ? [{ value: 'review', label: w.review }] : []),
+      ];
+      const canCopy = typeof ctx.copy === 'function';
+      const chooseAction = () => ctx.dialog({ title: w.actions, inputLabel: w.choose,
+        choices: canCopy ? [{value:'copy',label:turn?w.copyTurn:w.copy},
+          ...(ctx.writable(snapshot.threadId) && !ctx.snapshot().active && !busy.has(snapshot.threadId) ? choices : [])] : choices,
+        confirmLabel:w.next,cancelLabel:w.cancel,onConfirm:value=>{
+          if(value!=='copy')return value;
+          if(!same(snapshot))throw new Error(w.stale);
+          // Invoke inside the dialog submit gesture, before awaiting its close.
+          return Promise.resolve(ctx.copy(turn)).then(()=>value);
+        }});
+      let action;
+      if(canCopy){action=await chooseAction();if(!action||action==='copy')return;}
       guard(snapshot);
       const unresolved = readRecord(snapshot);
       if (unresolved) {
@@ -98,13 +117,8 @@ export function createThreadActions(ctx) {
           onConfirm: () => run(unresolved.method, unresolved.params, snapshot) });
         return;
       }
-      const choices = [
-        ...(ctx.has('thread/fork') && (!turn || ctx.hasField?.('thread/fork', 'lastTurnId') !== false) ? [{ value: 'fork', label: w.fork }] : []),
-        ...(ctx.has('thread/revert') && turn?.id ? [{ value: 'revert', label: w.revert }] : []),
-        ...(ctx.has('review/start') && !turn ? [{ value: 'review', label: w.review }] : []),
-      ];
       if (!choices.length) return;
-      const action = await ctx.dialog({ title: w.actions, inputLabel: w.choose, choices, confirmLabel: w.next, cancelLabel: w.cancel, onConfirm: value => value });
+      if(!canCopy)action=await chooseAction();
       if (!action) return;
       guard(snapshot);
       if (action === 'fork' || action === 'revert') {
