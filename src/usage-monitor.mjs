@@ -173,6 +173,7 @@ export class RateLimitMonitor {
   /** @type {ReturnType<typeof setInterval>} */
   #periodic;
   #closed = false;
+  #receiptVersion = 0;
 
   /** @param {RateLimitMonitorOptions} options */
   constructor({ read, publish, stateFile = null, hasClients = () => false, log = { warn() {} }, now = () => Date.now() }) {
@@ -208,7 +209,7 @@ export class RateLimitMonitor {
    */
   notified(rateLimits) {
     const windows = notifiedWindowsOf(rateLimits);
-    if (windows !== null) this.#commit(windows, false);
+    if (windows !== null) { this.#receiptVersion++; this.#commit(windows, false); }
     this.#request(this.#now() + RATE_LIMIT_SETTLE_MS);
   }
 
@@ -219,7 +220,7 @@ export class RateLimitMonitor {
    */
   async refresh() {
     const last = this.#lastAttempt;
-    if (last === null || this.#now() - last > RATE_LIMIT_REFRESH_AGE_MS) {
+    if (this.#inFlight !== null || last === null || this.#now() - last > RATE_LIMIT_REFRESH_AGE_MS) {
       await settleWithin(this.#read(), RATE_LIMIT_REFRESH_WAIT_MS);
     }
     return this.snapshot();
@@ -278,9 +279,10 @@ export class RateLimitMonitor {
 
   /** One read. A failure keeps the figures and marks them stale; the error is logged by name only. */
   async #attempt() {
+    const receiptVersion = this.#receiptVersion;
     try {
       const windows = mainWindowsOf(await this.#options.read());
-      this.#commit(windows, false);
+      if (receiptVersion === this.#receiptVersion) this.#commit(windows, false);
     } catch (error) {
       this.#options.log.warn(`rate limits not read: ${error?.code || error?.name || 'error'}`);
       this.#commit(this.#windows, true);

@@ -43,6 +43,12 @@ Optional [native remote collections](docs/REMOTE_COLLECTIONS.md) use the same ga
 
 ## Account rate-limit meter
 
+Account-wide figures are actively refreshed on authenticated page entry and foreground return, and every 30 seconds
+while visible (`public/usage-refresh.js`). A 15-second client minimum gap and single-flight server reads coalesce
+focus/page-show bursts; hidden pages pause polling. Hosts and collections query the currently signed-in official
+account, so the same account converges through the official shared quota rather than summing session/host totals or
+copying another account's cache. Newer official notifications cannot be rolled back by older HTTP/RPC read responses.
+
 The sidebar shows the main `codex` rate-limit windows of the signed-in account (`src/usage-monitor.mjs`). The gateway keeps one snapshot for every browser: it is read at app-server start, 3 s after a turn completes, and 3 s after an `account/rateLimits/updated` notification (whose payload applies at once); while a browser is connected it is also read every 5 min. Automatic reads are at least 30 s apart and never overlap. `GET /api/usage?refresh=1` starts a read when the last attempt is older than 15 s and waits at most 10 s. A changed snapshot is pushed as the `rateLimitsChanged` SSE event; the last figures that changed are saved as `rate-limits.json` in the state folder and shown stale after a restart until a read succeeds. The meter lives in `public/usage-meter.js` and its pure rows in `public/usage-meter-core.js`; a click opens the usage dialog.
 
 ## MCP Apps

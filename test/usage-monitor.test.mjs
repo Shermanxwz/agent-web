@@ -153,6 +153,26 @@ test('a manual refresh reads only when the last attempt is more than 15 seconds 
   assert.equal(h.reads.length, 2);
 });
 
+test('concurrent refreshes await one official read instead of returning an old snapshot', async () => {
+  let finish;
+  const h = harness({ answer: () => new Promise(resolve => { finish = resolve; }) });
+  const first = h.monitor.refresh(); await flush();
+  let secondDone = false;
+  const second = h.monitor.refresh().then(value => { secondDone = true; return value; });
+  await flush(); assert.equal(secondDone, false); assert.equal(h.reads.length, 1);
+  finish(answerOf(55, 66));
+  const [a, b] = await Promise.all([first, second]);
+  assert.deepEqual(a, b); assert.equal(a.windows[0].usedPercent, 55);
+});
+
+test('a newer official notification wins over an older in-flight rate-limit read', async () => {
+  let finish;
+  const h = harness({ answer: () => new Promise(resolve => { finish = resolve; }) });
+  const reading = h.monitor.refresh(); await flush();
+  h.monitor.notified(bucket(87, 89)); finish(answerOf(10, 20)); await reading;
+  assert.deepEqual(h.monitor.snapshot().windows.map(w => w.usedPercent), [87, 89]);
+});
+
 test('a manual refresh waits at most 10 seconds for a read that does not answer', async () => {
   const h = harness({ answer: () => new Promise(() => {}) });
   let done = false;
