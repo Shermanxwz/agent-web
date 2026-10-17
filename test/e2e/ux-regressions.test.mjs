@@ -329,10 +329,15 @@ try{
     assert.equal(await page.locator('#prompt').inputValue(),'Rejected draft');assert.equal(await page.locator('#send').isDisabled(),false);assert.equal(await page.locator('#deliveryStatus').textContent(),'');
     await page.locator('#prompt').press('Enter');await delay(250);assert.equal(counters.steers,4);assert.equal(await page.locator('#send').isDisabled(),false);assert.equal(await page.locator('#prompt').inputValue(),'');
     console.log('PASS steer: definite rejection restores the draft and allows intentional retry');
+    const oldSteerAcknowledged=page.waitForResponse(response=>{
+      if(!response.url().includes('/api/rpc'))return false;
+      try{const body=response.request().postDataJSON();return body?.method==='turn/steer'&&body.params?.input?.some(item=>item.text==='Old conversation steer');}catch{return false;}
+    });
     steerDelay=500;await page.locator('#prompt').fill('Old conversation steer');await page.locator('#prompt').press('Enter');await page.waitForFunction(()=>document.querySelector('#prompt').value==='');
     threads.get('one').turns[0].status='inProgress';threads.get('one').status={type:'active'};
     await page.locator('.thread[data-thread-id="two"] .thread-row-copy').click();await waitSelected('two');await page.locator('#prompt').fill('Other conversation draft');
-    await page.waitForFunction(()=>{const s=window.__cwebAppBridge.getState();return s.currentThread?.id==='two'&&!s.steeringBusy&&!s.composerSelectionPending&&!document.querySelector('#send').disabled;});
+    await oldSteerAcknowledged;
+    await page.waitForFunction(()=>{const s=window.__cwebAppBridge.getState();return s.currentThread?.id==='two'&&!s.preparingSubmission&&!s.steeringBusy&&!s.composerSelectionPending&&!document.querySelector('#send').disabled;});
     assert.equal(await page.locator('#prompt').inputValue(),'Other conversation draft');assert.equal(await page.locator('#send').isDisabled(),false);
     await page.locator('.thread[data-thread-id="one"] .thread-row-copy').click();await waitSelected('one');await delay(150);
     console.log('PASS steer: navigation during acknowledgment preserves the other conversation draft');

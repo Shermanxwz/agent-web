@@ -148,6 +148,7 @@ export class SessionStore {
     }
     return true;
   }
+  isRevoked(token) { return this.revoked.has(String(token)); }
   delete(token) {
     if (this.signingSecret) {
       this.#prune();

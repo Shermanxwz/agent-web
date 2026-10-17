@@ -4,6 +4,12 @@
 
 Authentication is on by default. Non-loopback bind without authentication is refused. State-changing Web API calls require an exact same-origin check. `CWEB_PUBLIC_ORIGIN`, when set, must be an exact HTTP(S) origin.
 
+Browser cookies use a seven-day sliding lease, renewed by a valid same-site session probe. The foreground UI probes on
+return/focus and every fifteen minutes; hidden tabs do not send renewal heartbeats. Cookies remain HttpOnly,
+SameSite=Strict and Secure on HTTPS. Only SHA-256 cookie digests, expiry and logout tombstones are persisted in the
+private state directory. A stable cookie identity avoids multi-tab rotation races; logout wins over pending renewal,
+and changing the login token invalidates persisted leases. This is independent of official Codex account tokens.
+
 The product page uses a restrictive CSP and allows `frame-src data:` only for the MCP Apps Sandbox Proxy. The page itself remains non-frameable (`frame-ancestors 'none'`, `X-Frame-Options: DENY`).
 
 ## MCP Apps

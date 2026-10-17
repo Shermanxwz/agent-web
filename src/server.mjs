@@ -25,6 +25,8 @@ import { OfficialSchemaRegistry } from './schema-registry.mjs';
 import { pruneStateArtifacts } from './state-maintenance.mjs';
 import { ConversationStore } from './conversation-store.mjs';
 import { ContextSettings } from './context-settings.mjs';
+import { RollingSessions } from './rolling-sessions.mjs';
+import { sessionState } from './session-state.mjs';
 import { CodexEarlyCompaction } from './early-compaction.mjs';
 import { assertDeclaredAttachmentSize, pipeAttachmentBody } from './attachment-upload.mjs';
 import { writeAttachmentViaStdio } from './attachment-file-client.mjs';
@@ -246,11 +248,17 @@ const scopedMap = (key) => new Proxy({}, { get(_target, property) {
   return typeof map[property] === 'function' ? map[property].bind(map) : map[property];
 } });
 
-// Sign the browser session with the private CWEB_TOKEN so a normal service
-// restart does not invalidate the page's SSE cookie. The token never enters
-// the Codex child environment; logout still records a bounded in-process
-// revocation until the cookie expires.
-const sessions = new SessionStore(12 * 60 * 60 * 1000, 256, config.token);
+// Keep browser leases and logout revocations across normal gateway restarts.
+// Only cookie digests are persisted; the private CWEB_TOKEN never enters the
+// Codex child environment.
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+// The legacy verifier accepts existing cookies only within their original 12-hour window.
+// New/renewed cookies retain their identity and use a durable seven-day sliding lease.
+const sessions = new RollingSessions({ legacy: new SessionStore(12 * 60 * 60 * 1000, 256, config.token),
+  ttlMs: SESSION_TTL_MS, fingerprint: createHash('sha256').update('rolling-v1:' + config.token).digest('hex'),
+  ...sessionState(path.join(hostConfig.stateDir, 'browser-sessions.json')),
+});
+await sessions.init();
 const loginRate = new SlidingRateLimit(6, 60_000);
 // Each browser gets an independent bounded queue. A slow mobile connection
 // must never make another Web tab lose its event stream.
@@ -1180,16 +1188,25 @@ async function api(req, res, url) {
     if (!loginRate.allow(clientAddress(req))) return json(res, 429, { error: 'RATE_LIMITED' });
     const body = jsonObjectBody(await readJson(req, 64 * 1024));
     if (!config.requireAuth || !safeEqualText(body.token || '', config.token)) return json(res, 401, { error: 'INVALID_TOKEN' });
-    const session = sessions.create();
+    const session = await sessions.create();
     const secure = config.publicOrigin.startsWith('https://') ? '; Secure' : '';
-    return json(res, 200, { ok: true }, { 'Set-Cookie': `cweb_session=${session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=43200${secure}` });
+    return json(res, 200, { ok: true }, { 'Set-Cookie': `cweb_session=${session}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL_MS / 1000}${secure}` });
   }
-  if (pathname === '/api/session' && req.method === 'GET') return json(res, 200, { authenticated: authenticated(req), authRequired: config.requireAuth });
+  if (pathname === '/api/session' && req.method === 'GET') {
+    const token = parseCookies(req).cweb_session;
+    const mayRenew = req.headers['sec-fetch-site'] !== 'cross-site' && (!req.headers.origin || sameOrigin(req, config.publicOrigin));
+    if (config.requireAuth && mayRenew && await sessions.renew(token)) {
+      const secure = config.publicOrigin.startsWith('https://') ? '; Secure' : '';
+      res.setHeader('Set-Cookie', `cweb_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${SESSION_TTL_MS / 1000}${secure}`);
+    }
+    return json(res, 200, { authenticated: authenticated(req), authRequired: config.requireAuth });
+  }
   if (!requireAuth(req, res)) return;
 
   if (pathname === '/api/logout' && req.method === 'POST') {
     if (!requireOrigin(req, res)) return;
-    sessions.delete(parseCookies(req).cweb_session);
+    try { await sessions.revoke(parseCookies(req).cweb_session); }
+    catch { console.error('Could not persist browser session logout'); }
     return json(res, 200, { ok: true }, { 'Set-Cookie': 'cweb_session=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0' });
   }
 

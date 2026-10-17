@@ -236,6 +236,17 @@ test('full HTTP gateway admits only methods exported by official schema', async(
   await waitReady(url,child); const origin=url;
   const login=await fetch(`${url}/api/login`,{method:'POST',headers:{'content-type':'application/json',origin},body:JSON.stringify({token})});
   assert.equal(login.status,200,logs); const cookie=login.headers.get('set-cookie').split(';',1)[0];
+  assert.match(login.headers.get('set-cookie'), /Max-Age=604800/);
+  for (const visit of await Promise.all([0,1].map(()=>fetch(`${url}/api/session`,{headers:{cookie}})))) {
+    assert.equal((await visit.json()).authenticated,true);
+    assert.equal(visit.headers.get('set-cookie').split(';',1)[0],cookie);
+    assert.match(visit.headers.get('set-cookie'), /Max-Age=604800/);
+  }
+  const crossSiteSession=await fetch(`${url}/api/session`,{headers:{cookie,'sec-fetch-site':'cross-site'}});
+  assert.equal(crossSiteSession.headers.get('set-cookie'),null);
+  const anonymousSession=await fetch(`${url}/api/session`);
+  assert.equal((await anonymousSession.json()).authenticated,false);
+  assert.equal(anonymousSession.headers.get('set-cookie'),null);
   assert.equal((await fetch(`${url}/healthz`)).status,200); assert.equal((await fetch(`${url}/readyz`)).status,200);
   assert.equal((await fetch(`${url}/api/context-settings`)).status,401);
   const contextPolicy=async(method='GET',value,extra={})=>fetch(`${url}/api/context-settings`,{method,headers:{'content-type':'application/json',origin,cookie,...extra},...(value?{body:JSON.stringify(value)}:{})});
