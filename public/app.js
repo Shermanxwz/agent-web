@@ -2305,15 +2305,19 @@ toggleOfficialPlanMode=async()=>{
   if(!hasRequest('thread/settings/update')){toast(tr('composerMentionUnavailable'),'warning');return}
   const id=String(threadId),enabled=planModeEnabledForThread(id),desiredMode=enabled?'default':'plan';
   const model=$('modelSelect')?.value||state.models?.[0]?.id||state.meta?.model||'gpt-5',effort=$('effortSelect')?.value||null;
-  const minRevision=Number(state.planModeAuthorityRevision.get(id)||0),waiter=cwebSealedPlanAckWaiter(id,desiredMode,minRevision);
+  let waiter=null;
+  const minRevision=Number(state.planModeAuthorityRevision.get(id)||0);
   state.planModeTransition.set(id,{mode:desiredMode,minRevision,startedAt:Date.now()});state.planModeBusy=true;renderPlanModeToggle();toast(tr('planModeSyncing'));
   try{
     await ensureThreadLoaded(id);
     const result=await rpc('thread/settings/update',{threadId:id,collaborationMode:buildCollaborationMode(desiredMode,model,effort)});
+    // The RPC already has a network deadline. Only start confirmation after
+    // it returns, so slow resume/settings requests cannot expire this waiter.
     if(!cwebSealedObservePlanMode(result,id))cwebSealedCommitAcceptedPlanMode(id,desiredMode);
+    waiter=cwebSealedPlanAckWaiter(id,desiredMode,minRevision);
     await waiter.promise;toast(tr(desiredMode==='plan'?'composerPlanEnabled':'composerPlanDisabled'));
   }catch(error){
-    waiter.cancel(error);await waiter.promise.catch(()=>{});
+    if(waiter){waiter.cancel(error);await waiter.promise.catch(()=>{})}
     const message=error?.code==='PLAN_MODE_UNCONFIRMED'?error.message:`${tr('sendFailed')}: ${error?.message||error}`;toast(message,'error');
   }finally{state.planModeTransition.delete(id);state.planModeBusy=false;renderPlanModeToggle()}
 };
