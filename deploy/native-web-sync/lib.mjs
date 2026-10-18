@@ -73,6 +73,28 @@ export function mergeCodexConfig(text, desired, previous=[]) {
   return output;
 }
 export const sleep = ms => new Promise(resolve=>setTimeout(resolve,ms));
+// A native foreground turn may be idle while its background tools, queue or approvals are still alive.
+export function claudeSessionBusy(live) {
+  if(live===null)return false;
+  if(!live||typeof live!=='object'||Array.isArray(live))return true;
+  // Older gateways can say idle while streaming. Let their live query close naturally before the first upgrade.
+  if(live.state!=='idle'||live.busy!==false)return true;
+  if(!Number.isFinite(live.backgroundTasks)||live.backgroundTasks!==0||!Number.isFinite(live.pendingCount)||live.pendingCount!==0)return true;
+  if(live.turn!=null||live.lockedBy!=null||live.context?.compacting)return true;
+  if(live.tasks!=null&&(typeof live.tasks!=='object'||Array.isArray(live.tasks)))return true;
+  const terminal=new Set(['completed','failed','killed','stopped','inactive']);
+  return Object.values(live.tasks||{}).some(task=>!task||typeof task!=='object'||task.ambient!==true&&!terminal.has(task.status));
+}
+// --timestamp=us + UTC avoids both local-zone ambiguity and second-rounded false positive restarts.
+export function systemdTimestampNs(text) {
+  const match=/^(.*:\d{2})(?:\.(\d{1,6}))? UTC$/.exec(text.trim());
+  const seconds=match?Date.parse(match[1]+' UTC'):NaN;
+  if(!Number.isFinite(seconds))fail('UNKNOWN_SERVICE_START_TIME');
+  return BigInt(seconds)*1_000_000n+BigInt((match[2]||'').padEnd(6,'0'))*1000n;
+}
+export function serviceStartedAtNs(unit) {
+  return systemdTimestampNs(run('systemctl',['show',unit,'--property=ActiveEnterTimestamp','--timestamp=us','--value'],{env:{...process.env,TZ:'UTC'}}).trim());
+}
 export function supportProcess(args) {
   const bin=path.basename(args[0]||'');
   if(['codex','claude','bwrap','codex-code-mode-host'].includes(bin))return true;

@@ -3,7 +3,32 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {atomic,digest,manifest,mergeCodexConfig,mergeManaged,parseToml,supportProcess} from './lib.mjs';
+import {atomic,claudeSessionBusy,digest,manifest,mergeCodexConfig,mergeManaged,parseToml,supportProcess,systemdTimestampNs} from './lib.mjs';
+
+test('Claude idle attestation includes background tools, approvals, queue/terminal ownership and unknown states',()=>{
+  const idle={state:'idle',busy:false,backgroundTasks:0,pendingCount:0,turn:null,lockedBy:null,tasks:{}};
+  assert.equal(claudeSessionBusy(null),false);
+  assert.equal(claudeSessionBusy(idle),false);
+  for(const patch of [{state:'running'},{state:'requires_action'},{busy:true},{busy:undefined},{backgroundTasks:1},
+    {pendingCount:1},{lockedBy:'terminal'},{turn:{startedAt:1}},{context:{compacting:{startedAt:1}}},
+    {tasks:{job:{status:'running'}}},{tasks:{job:{status:'queued'}}},{tasks:true},{backgroundTasks:undefined}]){
+    assert.equal(claudeSessionBusy({...idle,...patch}),true,JSON.stringify(patch));
+  }
+  assert.equal(claudeSessionBusy({...idle,tasks:{job:{status:'completed'}}}),false);
+  assert.equal(claudeSessionBusy({...idle,tasks:{watcher:{status:'running',ambient:true}}}),false);
+  assert.equal(claudeSessionBusy(undefined),true,'unknown inventory fails closed');
+});
+
+test('systemd startup keeps microseconds: a same-second copy before startup never causes a second restart',()=>{
+  const copy=BigInt(Date.parse('2026-10-17T19:44:26Z'))*1_000_000n+349_438_700n;
+  const started=systemdTimestampNs('Sat 2026-10-17 19:44:26.401052 UTC');
+  assert.equal(copy>started,false);
+  assert.equal(started,1792266266401052000n);
+  assert.equal(started+1n>started,true,'a genuinely later edit is still detected');
+  assert.equal(systemdTimestampNs('Sat 2026-10-17 19:44:26 UTC'),1792266266000000000n);
+  assert.throws(()=>systemdTimestampNs('n/a'),{code:'UNKNOWN_SERVICE_START_TIME'});
+  assert.throws(()=>systemdTimestampNs('Sat 2026-10-17 19:44:26.401052 CST'),{code:'UNKNOWN_SERVICE_START_TIME'});
+});
 
 test('managed MCP entries update/remove without touching remote-only entries',()=>{
   assert.deepEqual(mergeManaged({local:{x:1},old:{x:2},shared:{x:3}},{shared:{x:4}},['old','shared']),{local:{x:1},shared:{x:4}});

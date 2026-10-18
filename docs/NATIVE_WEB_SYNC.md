@@ -31,6 +31,11 @@
 此应用的 HTTP 转发服务，不停止共享 SSH/存储连接。接收端再次检查两次任务状态、
 等待旧 HTTP 连接排空，才更新空闲后端。忙时保持待更新，不打断任务。
 
+Claude 的前台状态为空闲不等于没有原生工作：后台/前台工具、排队输入、审批、
+终端占用及压缩均会阻止重载。接收端要求明确的 `live.busy: false`；旧网关未提供
+该字段时，须等已有查询自然关闭再首次升级，不强制结束。服务启动时间使用 UTC
+微秒精度，与文件纳秒时间比较，避免同一秒内复制文件后误判为需要再次重启。
+
 依赖仅在暂存区安装；代码、已退役文件和旧依赖保留备份。新后端启动/鉴权检查
 失败会恢复旧代码和依赖。开发机文件偏离自身清单时拒绝覆盖。备份/快照可能含
 敏感数据，不自动删除；管理员须限制权限并自行管理磁盘保留策略。
@@ -139,6 +144,12 @@ defers deployment. The sender quiesces only the application's HTTP tunnel, then
 the receiver rechecks native activity and old connections before restarting an
 idle backend. Failures restore old managed code/dependencies; remote source drift
 fails closed. Private backups are retained without automatic pruning.
+
+Claude foreground idle is not native idle: tools, background tasks, queued input,
+approvals, terminal ownership and compaction defer activation. Explicit
+`live.busy: false` is required; legacy live queries must close naturally before
+their first upgrade. UTC microsecond service startup is compared with file
+nanoseconds to prevent a second restart from same-second timestamp rounding.
 
 Install using the numbered commands above. Requirements are Node >=22.12, Linux
 systemd/cgroup v2, SSH, tar, iproute2/flock and, on the sender, Python >=3.11,

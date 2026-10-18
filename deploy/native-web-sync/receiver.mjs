@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {loadReceiver} from './config.mjs';
-import {atomic,digest,fail,json,manifest,mergeManaged,run,sleep,supportProcess,unitEnv} from './lib.mjs';
+import {atomic,claudeSessionBusy,digest,fail,json,manifest,mergeManaged,run,serviceStartedAtNs,sleep,supportProcess,unitEnv} from './lib.mjs';
 
 const {state,projects:targets}=loadReceiver(process.env.NATIVE_WEB_SYNC_RECEIVER_CONFIG||'/etc/native-web-sync/receiver.json');
 const input=JSON.parse(fs.readFileSync(0,'utf8'));const config=targets[input.app];
@@ -44,13 +44,13 @@ async function idle(){
       const port=matches[0].trim().split(/\s+/)[3].split(':').at(-1);if(!/^\d+$/.test(port))fail('UNKNOWN_WORKER_PORT');
       clients.push(await client('http://127.0.0.1:'+port,e.CAW_TOKEN,origin));
     }
-    for(const current of clients){let cursor='';const seen=new Set();do{const v=await current('/api/sessions?limit=500'+(cursor?'&cursor='+encodeURIComponent(cursor):''));if(!Array.isArray(v.sessions))fail('UNKNOWN_SESSION_STATE');for(const s of v.sessions){checked++;if(s.live&&s.live.state!=='idle')active++}cursor=v.nextCursor||'';if(cursor&&seen.has(cursor))fail('REPEATED_SESSION_CURSOR');seen.add(cursor)}while(cursor)}
+    for(const current of clients){let cursor='';const seen=new Set();do{const v=await current('/api/sessions?limit=500'+(cursor?'&cursor='+encodeURIComponent(cursor):''));if(!Array.isArray(v.sessions))fail('UNKNOWN_SESSION_STATE');for(const s of v.sessions){checked++;if(claudeSessionBusy(s.live))active++}cursor=v.nextCursor||'';if(cursor&&seen.has(cursor))fail('REPEATED_SESSION_CURSOR');seen.add(cursor)}while(cursor)}
   }
   const work=workProcesses(pids);return{idle:active===0&&work.length===0,active,workProcesses:work.length,checked};
 }
-function code(){let m;try{m=manifest(config.root)}catch{fail('REMOTE_SOURCE_DRIFT')};const start=Date.parse(run('systemctl',['show',config.unit,'--property=ActiveEnterTimestamp','--value'],{env:{...process.env,TZ:'UTC'}}).trim());
-  if(!Number.isFinite(start))fail('UNKNOWN_SERVICE_START_TIME');
-  const needsRestart=m.files.some(f=>f.startsWith('src/')&&fs.statSync(path.join(config.root,f)).mtimeMs>start)||(input.app==='codex'&&fs.statSync(path.join(config.codexHome,'config.toml')).mtimeMs>start);
+function code(){let m;try{m=manifest(config.root)}catch{fail('REMOTE_SOURCE_DRIFT')};const start=serviceStartedAtNs(config.unit);
+  const newer=file=>fs.statSync(file,{bigint:true}).mtimeNs>start;
+  const needsRestart=m.files.some(f=>f.startsWith('src/')&&newer(path.join(config.root,f)))||(input.app==='codex'&&newer(path.join(config.codexHome,'config.toml')));
   return{hash:m.hash,needsRestart};
 }
 async function inspect(){
