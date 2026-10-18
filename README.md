@@ -1,5 +1,7 @@
 # Official Codex App Server Web
 
+[Background request audit and account-connector migration](docs/BACKGROUND_REQUESTS.md).
+
 [Reasoning visibility and optional token-threshold early compaction](docs/CONTEXT_PREFERENCES.md).
 
 [Optional development-host code and managed MCP synchronization](docs/NATIVE_WEB_SYNC.md) (deployment tool, with idle checks and rollback).

@@ -1,5 +1,7 @@
 # Official Codex App Server Web
 
+[后台请求消耗审计与账号连接器迁移](docs/BACKGROUND_REQUESTS.md)。
+
 [开发机代码与托管 MCP 自动同步](docs/NATIVE_WEB_SYNC.md)：可选运维工具，忙时延后、失败回滚，不复制官方登录与项目数据。
 
 [推理摘要显示开关及可自定义 token 阈值的提前压缩](docs/CONTEXT_PREFERENCES.md)。
