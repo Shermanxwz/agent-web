@@ -292,7 +292,12 @@ try{
     for(const status of ['failed','interrupted','completed']){
       await emit('turn/completed',{threadId:t.id,turn:{id:'newer',status,durationMs:0,items:[]}});
       view=await snapshot();assert.equal(view.status,'就绪');assert.equal(view.blocks.some(b=>b.active),false);assert.equal(view.blocks.find(b=>b.id==='newer').detail,'0s','an explicit zero duration is preserved');
+      assert.equal(await page.locator('[data-turn-id="newer"] .turn-header-state').textContent(),{failed:'失败',interrupted:'已中断',completed:'任务完成'}[status],'failed/interrupted turns must not be mislabeled as successful');
     }
+    await emit('thread/status/changed',{threadId:t.id,status:{type:'active',activeFlags:[]}});
+    await page.locator('[data-turn-id="newer"] .turn-header-state.active').waitFor();
+    assert.equal(await page.locator('[data-turn-id="newer"] .turn-header-state').textContent(),'运行中','live status repairs a stale completed header without a new turn/started event');
+    await emit('turn/completed',{threadId:t.id,turn:{id:'newer',status:'completed',durationMs:0,items:[]}});
     console.log('PASS lifecycle: old completion preserves newer work; terminal statuses and explicit zero duration settle');
     await fixture.context.close();threads.delete(t.id);
   }

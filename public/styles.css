@@ -171,6 +171,7 @@ body.drawer-resizing{cursor:ew-resize!important;user-select:none}
 .turn-header-state{color:var(--faint);font-size:9px;white-space:nowrap}
 .turn-header-state.active{color:var(--warn)}
 .turn-header-state.completed{color:var(--ok)}
+.turn-header-state.failed{color:var(--bad)}
 .message-label{display:none}
 .message.agent .message-body{padding:0 4px}
 .official-plan{margin:2px 4px 4px;padding:10px 11px;border:1px solid color-mix(in srgb,var(--strong) 28%,var(--line));border-radius:12px;background:color-mix(in srgb,var(--strong) 6%,var(--panel));box-shadow:0 4px 18px color-mix(in srgb,var(--ink) 5%,transparent)}

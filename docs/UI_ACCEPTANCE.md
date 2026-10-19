@@ -1,5 +1,13 @@
 # Product UI acceptance — 2026-09-23
 
+## Truthful turn outcomes — 2026-10-19
+
+Turn headers distinguish native success, failure, interruption, cancellation and unknown status. Only explicit
+success is called “Task complete”; missing status is unconfirmed. Live activity also repairs a stale terminal
+header, even when the browser missed `turn/started` or timing is not available yet. This is presentation only:
+it does not acquire steering/stop ownership, resend prompts, change model settings or restart the engine.
+Unit and browser regressions cover terminal labels, live status recovery and delayed older completion events.
+
 The presentation refresh keeps the existing official App Server handlers and adds no runtime dependencies. Shared styles load in a deterministic order: base, collections, native capabilities, product presentation.
 
 ## Navigation
