@@ -38,32 +38,3 @@ export class ContextSettings {
     return next;
   }
 }
-
-/** One attempt per threshold crossing, never a repeated compaction loop above the threshold. */
-export class EarlyCompactionGate {
-  used = /** @type {number|null} */ (null);
-  busy = false;
-  pending = false;
-  armed = true;
-  policy = '';
-  compactions = 0;
-  /** @param {unknown} used */
-  observe(used) {
-    if (typeof used === 'number' && Number.isFinite(used) && used >= 0) this.used = used;
-  }
-  /** @param {{enabled: boolean, thresholdTokens: number}} settings */
-  reserve(settings) {
-    const key = JSON.stringify(settings);
-    if (key !== this.policy) { if (this.policy) this.armed = true; this.policy = key; }
-    if (this.used !== null && this.used < settings.thresholdTokens) this.armed = true;
-    if (!settings.enabled || this.used === null || this.used < settings.thresholdTokens || this.busy || this.pending || !this.armed) return false;
-    this.pending = true; this.armed = false;
-    return true;
-  }
-  /** Release the attempt; uncertain/failed outcomes stay disarmed until usage drops or the policy changes. */
-  finish() { this.pending = false; }
-  /** A native/manual compaction already did the work; discard pre-compaction usage. */
-  nativeCompaction() { this.compactions++; this.pending = false; this.used = null; this.armed = false; }
-  /** A busy authoritative read did not start a compaction; wait for the next idle boundary. */
-  defer() { this.pending = false; this.armed = true; }
-}

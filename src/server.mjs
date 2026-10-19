@@ -27,7 +27,7 @@ import { ConversationStore } from './conversation-store.mjs';
 import { ContextSettings } from './context-settings.mjs';
 import { RollingSessions } from './rolling-sessions.mjs';
 import { sessionState } from './session-state.mjs';
-import { CodexEarlyCompaction } from './early-compaction.mjs';
+import { CodexEarlyCompaction, nativeCompactionParams } from './early-compaction.mjs';
 import { assertDeclaredAttachmentSize, pipeAttachmentBody } from './attachment-upload.mjs';
 import { writeAttachmentViaStdio } from './attachment-file-client.mjs';
 import {
@@ -207,13 +207,7 @@ const contextSettings = new ContextSettings(path.join(hostConfig.stateDir, 'cont
 const earlyCompactionControllers = new WeakMap();
 function earlyCompactionController() {
   const client = collectionContext.getStore()?.client || defaultCodex;
-  if (!earlyCompactionControllers.has(client)) earlyCompactionControllers.set(client, new CodexEarlyCompaction({
-    settings: () => contextSettings.get(),
-    writable: () => controlState.webWriteEnabled !== false && config.accessProfile !== 'read',
-    supported: () => Boolean(registry.getRequest('thread/compact/start')),
-    request: (method, params) => client.request(method, params, config.rpcTimeoutMs),
-    warn: error => console.error(`[early-compaction] ${error.code || 'COMPACTION_FAILED'}`),
-  }));
+  if (!earlyCompactionControllers.has(client)) earlyCompactionControllers.set(client, new CodexEarlyCompaction());
   return earlyCompactionControllers.get(client);
 }
 function sendOfficialWithContextPolicy(method, params, signal) {
@@ -224,7 +218,6 @@ function sendOfficialWithContextPolicy(method, params, signal) {
   }
   return codex.request(method, params, config.rpcTimeoutMs, signal).then(result => {
     if (method === 'thread/read') controller.snapshot(params.threadId, result, contextRevision);
-    if (['turn/start', 'turn/steer', 'review/start'].includes(method)) controller.own(params.threadId);
     return result;
   });
 }
@@ -950,7 +943,9 @@ function methodEnvelope(body) {
 }
 
 function managedParams(method, params) {
-  const value = jsonObjectParams(method, params);
+  const value = nativeCompactionParams(method, jsonObjectParams(method, params), () => contextSettings.get(),
+    controlState.webWriteEnabled !== false && config.accessProfile !== 'read',
+    Boolean(registry.getRequest(method)?.paramsSchema?.properties?.config));
   if (method === 'thread/start' && dynamicToolHost.size && !collectionContext.getStore()?.collection) {
     if (value.dynamicTools !== undefined) {
       const error = new Error('thread/start.dynamicTools is managed by CWEB_DYNAMIC_TOOLS_FILE on this gateway');

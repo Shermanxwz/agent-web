@@ -1,48 +1,61 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { CodexEarlyCompaction } from '../src/early-compaction.mjs';
-const settle=()=>new Promise(resolve=>setImmediate(resolve));
-test('manual/native compaction does not collide with early compaction or reuse stale high usage',async()=>{
-  const h=harness();h.controller.own('one');h.emit('item/started',{item:{type:'contextCompaction',id:'manual'}});h.usage(250000);await settle();assert.equal(h.calls.length,0);
-  h.emit('item/completed',{item:{type:'contextCompaction',id:'manual'}});await settle();assert.equal(h.calls.length,0);
-  h.emit('thread/compacted');
-  h.usage(240000);await settle();assert.equal(h.calls.length,0);
+import fs from 'node:fs';
+import vm from 'node:vm';
+import { CodexEarlyCompaction, nativeCompactionParams } from '../src/early-compaction.mjs';
+const settings = () => ({ enabled: true, thresholdTokens: 200000 });
+
+test('start, resume and fork receive native total-context threshold without mutating caller overrides', () => {
+  for (const method of ['thread/start', 'thread/resume', 'thread/fork']) {
+    const original = { threadId: 'one', config: { model: 'unchanged', model_auto_compact_token_limit: 123456 }, effort: 'high' };
+    const result = nativeCompactionParams(method, original, settings);
+    assert.equal(result.config.model_auto_compact_token_limit, 200000);
+    assert.equal(result.config.model_auto_compact_token_limit_scope, 'total');
+    assert.equal(result.config.model, 'unchanged'); assert.equal(result.effort, 'high');
+    assert.equal(original.config.model_auto_compact_token_limit, 123456);
+  }
 });
-function harness(){
-  const settings={enabled:true,thresholdTokens:200000},calls=[],warnings=[];
-  const state={writable:true,supported:true,status:'idle',failure:null,failureMethod:null};
-  const controller=new CodexEarlyCompaction({settings:()=>({...settings}),writable:()=>state.writable,supported:()=>state.supported,
-    request:async(method,params)=>{calls.push({method,params});if(state.failure&&(!state.failureMethod||state.failureMethod===method))throw state.failure;return{thread:{status:{type:state.status}}};},warn:e=>warnings.push(e)});
-  const emit=(method,p={})=>controller.observe({method,params:{threadId:'one',...p}});
-  const usage=(input,total=9999999)=>emit('thread/tokenUsage/updated',{tokenUsage:{last:{inputTokens:input},total:{inputTokens:total}}});
-  return{settings,calls,warnings,state,controller,emit,usage,compacts:()=>calls.filter(c=>c.method==='thread/compact/start')};
-}
-test('only Web-owned conversations compact; current context, not cumulative tokens, decides',async()=>{
-  const h=harness();h.usage(220000);await settle();assert.equal(h.calls.length,0);
-  h.controller.own('one');await settle();assert.equal(h.compacts().length,1);
-  h.emit('turn/completed',{turn:{id:'compact'}});h.usage(300000);await settle();assert.equal(h.compacts().length,1);
-  h.usage(10000);await settle();h.usage(200000);await settle();assert.equal(h.compacts().length,2);
+test('disabled, read-only and turn calls preserve caller native configuration', () => {
+  const p = { config: { model_auto_compact_token_limit: 123456 } };
+  assert.equal(nativeCompactionParams('thread/start', p, () => ({ enabled: false })), p);
+  assert.equal(nativeCompactionParams('thread/start', p, settings, false), p);
+  for (const m of ['turn/start', 'turn/steer', 'thread/read', 'thread/compact/start']) {
+    assert.equal(nativeCompactionParams(m, p, () => { throw new Error('must not read policy'); }), p);
+  }
 });
-test('running work is deferred and nested completion is handled without duplicate requests',async()=>{
-  const h=harness();h.controller.own('one');h.emit('turn/started',{turn:{id:'work'}});h.usage(250000);await settle();assert.equal(h.calls.length,0);
-  h.emit('turn/completed',{turn:{id:'work'}});await settle();assert.equal(h.compacts().length,1);
-  h.usage(260000);await settle();assert.equal(h.compacts().length,1);
+test('unsupported native override is explicit, with no manual compact fallback', () => {
+  assert.throws(() => nativeCompactionParams('thread/start', {}, settings, true, false), e => e.code === 'NATIVE_COMPACTION_UNSUPPORTED');
 });
-test('old completion cannot start compaction while a newer native turn is running',async()=>{
-  const h=harness();h.controller.own('one');h.emit('turn/started',{turn:{id:'old'}});h.emit('turn/started',{turn:{id:'new'}});h.usage(250000);
-  h.emit('turn/completed',{turn:{id:'old'}});await settle();assert.equal(h.compacts().length,0);
+test('notifications never schedule model requests, reads or force-resumes', () => {
+  const c = new CodexEarlyCompaction();
+  c.observe({ method: 'thread/tokenUsage/updated', params: { threadId: 'one', tokenUsage: { last: { inputTokens: 900000 } } } });
+  assert.equal(c.isCompacting('one'), false);
+  c.observe({ method: 'item/started', params: { threadId: 'one', item: { type: 'contextCompaction' } } });
+  assert.equal(c.isCompacting('one'), true);
+  const old = c.revision('one');
+  c.observe({ method: 'turn/started', params: { threadId: 'one' } });
+  c.snapshot('one', { thread: { status: 'idle' } }, old); assert.equal(c.isCompacting('one'), true);
+  c.observe({ method: 'item/completed', params: { threadId: 'one', item: { type: 'contextCompaction' } } });
+  assert.equal(c.isCompacting('one'), false);
 });
-test('authoritative active status, read-only and unsupported runtimes never compact',async()=>{
-  for(const option of ['status','writable','supported']){const h=harness();h.state[option]=option==='status'?'active':false;h.controller.own('one');h.usage(250000);await settle();assert.equal(h.compacts().length,0);}
+
+test('the actual gateway applies native policy to managed loads only', () => {
+  const source = fs.readFileSync(new URL('../src/server.mjs', import.meta.url), 'utf8');
+  const start = source.indexOf('function managedParams('), end = source.indexOf('\nfunction encodedAttachmentHeader', start);
+  const context = vm.createContext({ nativeCompactionParams, jsonObjectParams: (_m, p) => structuredClone(p),
+    contextSettings: { get: settings }, controlState: { webWriteEnabled: true }, config: { accessProfile: 'full' },
+    registry: { getRequest: () => ({ paramsSchema: { properties: { config: {} } } }) },
+    dynamicToolHost: { size: 0 }, autonomousExecutionEnabled: () => false });
+  vm.runInContext(source.slice(start, end), context);
+  assert.equal(context.managedParams('thread/resume', { threadId: 'one' }).config.model_auto_compact_token_limit, 200000);
+  assert.equal(context.managedParams('turn/start', { threadId: 'one' }).config, undefined);
 });
-test('unknown compaction outcomes stay reserved until authoritative idle; no automatic retry loop',async()=>{
-  const h=harness();h.controller.own('one');h.state.failureMethod='thread/compact/start';h.state.failure=Object.assign(new Error('timeout'),{code:'CODEX_RPC_TIMEOUT'});h.usage(250000);await settle();
-  h.usage(260000);await settle();assert.equal(h.calls.length,2);assert.equal(h.warnings.length,1);assert.equal(h.controller.isCompacting('one'),true);
-  h.state.failure=null;h.controller.snapshot('one',{thread:{status:{type:'idle'}}});await settle();assert.equal(h.controller.isCompacting('one'),false);assert.equal(h.compacts().length,1);
-});
-test('a stale idle read cannot clear a newer compaction lifecycle',async()=>{
-  const h=harness();h.controller.own('one');h.usage(250000);await settle();const revision=h.controller.revision('one');
-  h.emit('turn/started',{turn:{id:'native-compact'}});h.controller.snapshot('one',{thread:{status:'idle'}},revision);
-  assert.equal(h.controller.isCompacting('one'),true);
-  h.controller.snapshot('one',{thread:{status:'idle'}});assert.equal(h.controller.isCompacting('one'),false);
+
+test('an old turn completion cannot release a newer native compaction', () => {
+  const c = new CodexEarlyCompaction();
+  c.observe({ method: 'item/started', params: { threadId: 'one', turnId: 'new', item: { type: 'contextCompaction' } } });
+  c.observe({ method: 'turn/completed', params: { threadId: 'one', turn: { id: 'old' } } });
+  assert.equal(c.isCompacting('one'), true);
+  c.observe({ method: 'turn/completed', params: { threadId: 'one', turn: { id: 'new' } } });
+  assert.equal(c.isCompacting('one'), false);
 });

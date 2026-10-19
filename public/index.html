@@ -374,7 +374,7 @@
           <label for="earlyCompactionEnabled" data-ui-zh="提前自动压缩" data-ui-en="Early automatic compaction">提前自动压缩</label>
           <label class="settings-switch"><input id="earlyCompactionEnabled" type="checkbox" role="switch" aria-describedby="earlyCompactionHint"><span class="settings-switch-track" aria-hidden="true"></span></label>
         </div>
-        <p id="earlyCompactionHint" data-ui-zh="达到当前上下文阈值后，在任务空闲时压缩。此设置在当前执行主机共享；关闭不影响官方自动压缩。" data-ui-en="Compact at a safe idle boundary when current context reaches the threshold. Shared on this execution host; turning it off leaves native automatic compaction unchanged.">达到当前上下文阈值后，在任务空闲时压缩。此设置在当前执行主机共享；关闭不影响官方自动压缩。</p>
+        <p id="earlyCompactionHint" data-ui-zh="加载会话时设置官方自动压缩阈值；引擎可在长任务中途压缩。已加载的会话在下次原生加载时生效，不中断当前任务。当前主机共享；关闭恢复默认或已有配置。" data-ui-en="Set the native auto-compaction threshold when loading a thread, allowing compaction within long turns. Already loaded threads adopt changes on their next native load; running work is not interrupted. Shared on this host; disabling restores defaults or inherited settings.">加载会话时设置官方自动压缩阈值；引擎可在长任务中途压缩。已加载的会话在下次原生加载时生效，不中断当前任务。当前主机共享；关闭恢复默认或已有配置。</p>
         <label for="earlyCompactionThreshold" data-ui-zh="上下文阈值（token）" data-ui-en="Context threshold (tokens)">上下文阈值（token）</label>
         <div class="conversation-root-input-row"><input id="earlyCompactionThreshold" type="number" min="1000" max="100000000" step="1" value="200000" required><button id="saveContextSettings" class="secondary-button" type="submit" data-ui-zh="保存" data-ui-en="Save">保存</button></div>
         <div id="contextSettingsStatus" class="conversation-root-status" role="status" aria-live="polite"></div>
