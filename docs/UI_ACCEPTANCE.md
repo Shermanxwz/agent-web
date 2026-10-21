@@ -36,6 +36,17 @@ Browser verification used existing live data for rendering and disposable in-mem
 
 ## Appearance and embedded MCP Apps
 
+Installed app launch metadata now declares a fixed dark background (`#191b18`). The existing 256px PNG remains unchanged;
+`CWEB_CHROMIUM_PATH=… node scripts/pwa-icons.mjs` resizes it into 192px and 512px installation icons without redrawing it.
+This is the browser-generated launch screen, not a replacement for Settings → Appearance: System, Light and Dark still
+apply to the page before its styles paint. The start URL and scope remain `/`. The manifest is public before sign-in
+and served as `application/json` at `/manifest.json`, using the gateway's existing JSON support without a backend change,
+adding a service worker or caching any conversations offline.
+Chromium regression tests verify its parsed colors in both OS schemes with an opposite saved page preference.
+Physical Android/Edge launch behavior is not exercised by the desktop browser fixture. Existing installed shortcuts may
+retain their old launch metadata: revisit the site in the installing browser, fully close and reopen the app; if needed,
+remove only the home-screen app/shortcut and add it again. Clearing site data is not required.
+
 Settings offers System, Light and Dark. The choice is remembered in this browser and applied before the main styles paint. Open MCP Apps receive the effective theme through the standard `ui/initialize` host context and `ui/notifications/host-context-changed` notification. Each embedded app owns its response to that context. This adds no runtime dependencies or new provider API.
 
 The loopback fixture is self-contained and renders official native agent activity without an adjacent application checkout. Generic MCP Apps host, proxy isolation and message handling remain covered by their bridge tests. The previous external configuration-panel fixture has been retired.

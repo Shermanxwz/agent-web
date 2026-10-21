@@ -248,6 +248,11 @@ test('full HTTP gateway admits only methods exported by official schema', async(
   assert.equal((await anonymousSession.json()).authenticated,false);
   assert.equal(anonymousSession.headers.get('set-cookie'),null);
   assert.equal((await fetch(`${url}/healthz`)).status,200); assert.equal((await fetch(`${url}/readyz`)).status,200);
+  const launchManifest=await fetch(`${url}/manifest.json`);
+  assert.equal(launchManifest.status,200,'launch metadata is public before sign-in');
+  assert.match(launchManifest.headers.get('content-type'),/^application\/json/);
+  assert.equal(launchManifest.headers.get('cache-control'),'no-store');
+  assert.equal((await launchManifest.json()).background_color,'#191b18');
   assert.equal((await fetch(`${url}/api/context-settings`)).status,401);
   const contextPolicy=async(method='GET',value,extra={})=>fetch(`${url}/api/context-settings`,{method,headers:{'content-type':'application/json',origin,cookie,...extra},...(value?{body:JSON.stringify(value)}:{})});
   assert.deepEqual(await (await contextPolicy()).json(),{enabled:false,thresholdTokens:200000});

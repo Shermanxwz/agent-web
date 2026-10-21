@@ -8,6 +8,8 @@ const assets = new Map(['/styles.css', '/native.css', '/product.css', '/product.
 assets.set('/ui-fixture.js', 'test/fixtures/ui-fixture.js');
 assets.set('/product-fixture.js', 'test/fixtures/product-fixture.js');
 assets.set('/viewport.js', 'public/viewport.js');
+assets.set('/manifest.json', 'public/manifest.json');
+for (const size of [192, 512]) assets.set(`/icon-${size}.png`, `public/icon-${size}.png`);
 const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url, 'http://127.0.0.1');
@@ -21,7 +23,7 @@ const server = http.createServer(async (req, res) => {
     }
     const path = assets.get(url.pathname);
     if (!path) { res.writeHead(404); res.end('Fixture: no backend'); return; }
-    const contentType = path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : path.endsWith('.html') ? 'text/html; charset=utf-8' : 'image/png';
+    const contentType = path.endsWith('.js') ? 'text/javascript' : path.endsWith('.css') ? 'text/css' : path.endsWith('.html') ? 'text/html; charset=utf-8' : path.endsWith('.json') ? 'application/json' : 'image/png';
     res.writeHead(200, { 'content-type': contentType });
     res.end(await fs.readFile(fileURLToPath(new URL(path, root))));
   } catch { res.writeHead(500); res.end('Fixture load failed'); }
