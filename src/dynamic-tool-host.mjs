@@ -10,7 +10,6 @@ const RESERVED_NAMESPACES = new Set([
   'api_tool', 'browser', 'computer', 'container', 'file_search', 'functions', 'image_gen',
   'multi_tool_use', 'python', 'python_user_visible', 'submodel_delegator', 'terminal', 'tool_search', 'web',
 ]);
-const MAX_CONFIG_BYTES = 1024 * 1024;
 const MAX_REQUEST_BYTES = 512 * 1024;
 const DEFAULT_MAX_CONCURRENT = 8;
 
@@ -242,11 +241,11 @@ export class DynamicToolHost {
     if (!file) return new DynamicToolHost();
     const resolved = path.resolve(file);
     const stat = fs.statSync(resolved);
-    if (!stat.isFile() || stat.size > MAX_CONFIG_BYTES) throw new Error('Dynamic tool configuration must be a file <= 1 MiB');
+    if (!stat.isFile()) throw new Error('Dynamic tool configuration must be a regular file');
     const raw = JSON.parse(fs.readFileSync(resolved, 'utf8'));
     assertPlainObject(raw, 'dynamic tool configuration');
     if (raw.version !== 1) throw new Error('Dynamic tool configuration version must be 1');
-    if (!Array.isArray(raw.tools) || raw.tools.length > 256) throw new Error('Dynamic tool configuration tools must contain at most 256 entries');
+    if (!Array.isArray(raw.tools)) throw new Error('Dynamic tool configuration tools must be an array');
     const configDir = path.dirname(resolved);
     return new DynamicToolHost({ tools: raw.tools.map((tool) => normalizeTool(tool, configDir)), sourceFile: resolved, maxConcurrent: raw.maxConcurrent });
   }

@@ -1,4 +1,4 @@
-name: ci
+name: Verify the workspace
 on:
   push:
   pull_request:
@@ -8,26 +8,28 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
-          node-version: '22.12.0'
+          node-version: '24'
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run manifest:verify
       - run: npm test
+      - run: npm run test:sync
+      - run: python3 -B -m unittest discover -s test/deploy -v
       - run: npm run check
 
   browser-regression:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
-          node-version: '22.12.0'
+          node-version: '24'
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npx playwright-core install --with-deps chromium
@@ -46,7 +48,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
         with:
-          node-version: '22.12.0'
+          node-version: '24'
           cache: npm
       - run: npm ci --ignore-scripts
       - name: Install official Codex under test

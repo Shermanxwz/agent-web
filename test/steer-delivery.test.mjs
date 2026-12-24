@@ -182,3 +182,190 @@ test('refresh restores unconfirmed steering without inventing a new turn; timeou
   assert.equal(h.state.delivery.status, 'retryable'); assert.equal(h.state.delivery.clientUserMessageId, 'uncertain');
   assert.equal(h.state.delivery.method, 'turn/steer'); assert.equal(h.state.activeTurnId, 'active-turn');
 });
+
+test('switching threads before confirmation still prunes submitted attachments from draft storage', async () => {
+  const h = harness(), ack = h.response();
+  const sentImg = { id: 'att-1', uploadId: 'file-1', name: 'image.png', type: 'image/png', size: 239000, isImage: true, remotePath: '/home/tester/.cweb-uploads/u1/image.png' };
+  const otherImg = { id: 'att-2', uploadId: 'file-2', name: 'other.png', type: 'image/png', size: 12000, isImage: true, remotePath: '/home/tester/.cweb-uploads/u2/other.png' };
+  h.state.attachments = [sentImg];
+  h.drafts.saveAttachments('scope:one', [sentImg]);
+  h.fill('这个不是成功了吗 为何说失败');
+  const sent = h.send();
+  await until(() => h.calls.length === 1);
+  // User immediately switches to another thread before RPC confirms
+  h.navigate('two');
+  h.state.attachments = [otherImg];
+  h.drafts.saveAttachments('scope:two', [otherImg]);
+  ack.resolve({ turnId: 'active-turn' });
+  await sent;
+  // Original thread draft text & attachment are both cleared; other thread attachment stays intact
+  assert.equal(h.drafts.read('scope:one'), '');
+  assert.deepEqual(h.drafts.readAttachments('scope:one'), []);
+  assert.deepEqual(h.drafts.readAttachments('scope:two').map(item => item.id), ['att-2']);
+});
+
+test('editing composer and adding a second file while first attachment uploads preserves the second draft', async () => {
+  const h = harness(), uploading = h.upload();
+  const file1 = { id: 'att-1', name: 'first.txt', type: 'text/plain', size: 10 };
+  const file2 = { id: 'att-2', name: 'second.txt', type: 'text/plain', size: 20 };
+  h.state.attachments = [file1];
+  h.fill('first message');
+  const sent = h.send();
+  await Promise.resolve();
+  await Promise.resolve();
+  // While file1 is uploading, user types a second message and attaches file2
+  h.fill('second message');
+  h.state.attachments.push(file2);
+  file1.uploadId = 'upl-1';
+  file1.remotePath = '/uploads/first.txt';
+  uploading.resolve();
+  await sent;
+  assert.equal(h.calls.length, 1);
+  assert.equal(h.calls[0].params.input[0].text, 'first message');
+  assert.equal(h.node('prompt').value, 'second message', 'second draft text must not be cleared');
+  assert.deepEqual(h.state.attachments.map(item => item.id), ['att-2'], 'only uploaded first attachment is removed');
+});
+
+test('slow reconciliation returning after switching to thread B never fills thread B empty composer with thread A text', async () => {
+  const h = harness();
+  const slowList = deferred();
+  const origRpc = h.c.rpc;
+  h.c.rpc = async (method, params) => {
+    if (method === 'thread/turns/list') return slowList.promise;
+    return origRpc(method, params);
+  };
+  const attempt = {
+    threadId: 'one', scopeKey: 'scope:one', clientUserMessageId: 'web-a', method: 'turn/start',
+    text: 'draft belonging to thread A', attachments: [], attachmentsCount: 0,
+    status: 'unknown', sentAt: Date.now() - 5_100, knownTurnIds: new Set(['active-turn']),
+    startedIds: new Set(), reconcilePolls: 1,
+  };
+  h.state.pendingSubmission = attempt;
+  h.state.delivery = { status: 'confirming', threadId: 'one', clientUserMessageId: 'web-a' };
+  const reconciling = h.c.reconcilePendingSubmission(attempt);
+  // User switches to thread B with an empty composer while thread A lookup is still in flight
+  h.navigate('two');
+  assert.equal(h.node('prompt').value, '');
+  slowList.resolve({ data: [{ id: 'active-turn', status: 'completed' }] });
+  await reconciling;
+  assert.equal(h.node('prompt').value, '', 'thread B empty composer must stay empty');
+  // Even direct restoreComposerFromAttempt must guard against cross-thread fill
+  h.c.restoreComposerFromAttempt(attempt);
+  assert.equal(h.node('prompt').value, '');
+});
+
+test('a turn submitted by another client (different cwebSubmittedInputs receipt) never clears our pending submission', () => {
+  const h = harness();
+  const attempt = {
+    threadId: 'one', clientUserMessageId: 'web-mine', method: 'turn/start',
+    sentAt: Date.now(), knownTurnIds: new Set(['turn-0']),
+  };
+  const pageWithOtherClient = {
+    data: [
+      { id: 'turn-0', status: 'completed' },
+      { id: 'turn-other', status: 'inProgress', cwebSubmittedInputs: [{ clientUserMessageId: 'web-other-device', method: 'turn/start', input: [] }] },
+    ],
+  };
+  assert.equal(h.c.findPendingSubmissionTurn(pageWithOtherClient, attempt), null, 'other client receipt must not match our attempt');
+  const pageWithMine = {
+    data: [
+      { id: 'turn-0', status: 'completed' },
+      { id: 'turn-mine', status: 'inProgress', cwebSubmittedInputs: [{ clientUserMessageId: 'web-mine', method: 'turn/start', input: [] }] },
+    ],
+  };
+  assert.equal(h.c.findPendingSubmissionTurn(pageWithMine, attempt)?.id, 'turn-mine');
+});
+
+test('a single unrelated or undated historical row cannot acknowledge a send', () => {
+  const { c } = harness(), sentAt = Date.now();
+  const attempt = { method: 'turn/start', clientUserMessageId: 'request', sentAt, knownTurnIds: new Set() };
+  const match = row => c.findPendingSubmissionTurn({ data: [row] }, attempt);
+  for (const status of ['inProgress', 'completed']) {
+    assert.equal(match({ id: 'old', status, startedAt: sentAt - 86_400_000 }), null);
+    assert.equal(match({ id: 'unknown', status }), null);
+  }
+  assert.equal(match({ id: 'receipt', clientUserMessageId: 'request' }).id, 'receipt');
+  assert.equal(match({ id: 'recent', startedAt: sentAt }).id, 'recent');
+});
+
+test('an attachment receipt clears the restored composer before removing the submitted files', () => {
+  const h = harness();
+  const file = { id: 'one', uploadId: 'upload', name: 'one.txt', remotePath: '/fixture/one.txt' };
+  h.fill('sent'); h.state.attachments = [file]; h.drafts.saveAttachments('scope:one', [file]);
+  const attempt = { threadId: 'one', scopeKey: 'scope:one', clientUserMessageId: 'request', text: 'sent',
+    attachmentsCount: 1, attachmentIds: ['upload'], composerEpoch: 'test-page', composerRevision: 1 };
+  h.state.pendingSubmission = attempt;
+  h.c.confirmWebSubmission(attempt, 'done');
+  assert.equal(h.node('prompt').value, '');
+  assert.equal(h.state.attachments.length, 0);
+  assert.equal(h.drafts.read('scope:one'), '');
+  assert.deepEqual(h.drafts.readAttachments('scope:one'), []);
+});
+
+test('reconciliation follows the current pending thread when a previous request returns', async () => {
+  const h = harness(), pending = deferred();
+  h.c.rpc = () => pending.promise;
+  const first = { threadId: 'one', sentAt: Date.now() }, next = { threadId: 'two', sentAt: Date.now() };
+  h.state.pendingSubmission = first;
+  const query = h.c.reconcilePendingSubmission(first);
+  h.navigate('two'); h.state.pendingSubmission = next;
+  await h.c.reconcilePendingSubmission(next);
+  pending.resolve({ data: [] }); await query;
+  assert.equal(h.state.deliveryReconcileInFlight, false);
+  assert.equal(h.scheduled.at(-1), next);
+});
+
+test('a late confirmation cannot clear a newer active turn in the same thread', async () => {
+  const h = harness(), pending = deferred();
+  const attempt = { threadId: 'one', sentAt: Date.now(), clientUserMessageId: 'request', startedIds: new Set() };
+  h.c.rpc = () => pending.promise;
+  h.state.pendingSubmission = attempt;
+  const query = h.c.reconcilePendingSubmission(attempt);
+  h.state.officialActiveTurnId = h.state.activeTurnId = 'new';
+  pending.resolve({ data: [{ id: 'old', status: 'completed', clientUserMessageId: 'request' }] });
+  await query;
+  assert.equal(attempt.status, 'confirmed');
+  assert.equal(h.state.officialActiveTurnId, 'new');
+  assert.equal(h.state.activeTurnId, 'new');
+});
+
+test('changing files on a retry with the same text gets a new request ID', async () => {
+  const h = harness();
+  h.c.persistPendingSubmission({ threadId: 'one', clientUserMessageId: 'existing', text: 'same',
+    method: 'turn/steer', attachmentsCount: 1, attachmentIds: ['old-file'] }, 'retryable');
+  h.fill('same');
+  h.state.attachments = [{ uploadId: 'new-file' }];
+  await h.send();
+  assert.equal(h.calls.length, 1);
+  assert.notEqual(h.calls[0].params.clientUserMessageId, 'existing');
+});
+
+test('an unchanged tab flushing on page hide leaves newer text and attachments intact', () => {
+  const h = harness();
+  vm.runInContext('const attachmentDrafts=new Map(); let draftSaveTimer=null;' +
+    section('function saveComposerDraft()', "$('prompt').addEventListener('input',()=>{editComposerRevision()"), h.c);
+  const other = new DraftStore(h.c.localStorage);
+  h.node('prompt').value = 'first';
+  h.state.attachments = [{ id: 'one', name: 'one.txt', remotePath: '/fixture/one.txt' }];
+  h.c.flushComposerDraft();
+  other.save('scope:one', 'new');
+  other.saveAttachments('scope:one', [{ id: 'two', name: 'two.txt', remotePath: '/fixture/two.txt' }]);
+  h.c.flushComposerDraft();
+  assert.equal(other.read('scope:one'), 'new');
+  assert.equal(other.readAttachments('scope:one')[0].id, 'two');
+  h.node('prompt').value = '';
+  h.c.flushComposerDraft();
+  assert.equal(other.read('scope:one'), '');
+  assert.equal(other.readAttachments('scope:one')[0].id, 'two');
+});
+
+test('confirming a send preserves another tab’s newly attached draft', async () => {
+  const h = harness(), request = h.response(), other = new DraftStore(h.c.localStorage);
+  h.fill('sent'); const send = h.send();
+  await until(() => h.calls.length === 1);
+  other.save('scope:one', 'edited in another tab');
+  other.saveAttachments('scope:one', [{ id: 'new', name: 'other.txt', remotePath: '/fixture/other.txt' }]);
+  request.resolve({ turnId: 'active-turn' }); await send;
+  assert.equal(other.read('scope:one'), 'edited in another tab');
+  assert.equal(other.readAttachments('scope:one')[0]?.id, 'new');
+});

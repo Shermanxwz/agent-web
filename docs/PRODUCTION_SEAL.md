@@ -1,6 +1,6 @@
 # Production Seal — v0.4.0
 
-“Seal” means a validation receipt for the installed runtime, not a frozen production version. Deployments follow the installed official CLI; latest-release compatibility is a blocking CI check. `npm run seal` emits `RUNTIME_VALIDATED` and records `runtimeValidated: true` plus the tested version in `.state/production-seal.json` after core and authenticated read-RPC checks. Real model-Turn evidence requires the separate opt-in runtime/gateway smoke tests.
+“Seal” means a validation receipt for the installed runtime, not a frozen production version. Deployments follow the installed official CLI; compatibility is checked against the installed runtime. GitHub Actions is intentionally disabled in the owner deployment; run verification directly on the development host. `npm run seal` emits `RUNTIME_VALIDATED` and records `runtimeValidated: true` plus the tested version in `.state/production-seal.json` after core and authenticated read-RPC checks. Real model-Turn evidence requires the separate opt-in runtime/gateway smoke tests.
 
 ## Runtime invariants
 
@@ -30,11 +30,10 @@
 
 ## History invariants
 
-- new threads request official paginated history when advertised; official `legacy` threads use stable `thread/read(includeTurns:true)` and never call paginated turn/item methods;
-
-- quick view always requests a fresh official recent `itemsView: notLoaded` page on an explicit thread selection, visibly labels the bounded recent window, never exposes an older-page control, and automatically hydrates every one of those ten Turns through official `thread/items/list` calls with bounded concurrency;
+- New threads request official paginated history when advertised. On the WebSocket gateway, legacy details use an isolated reader if native item paging fails.
+- Quick view requests a recent `itemsView: summary` page on explicit thread selection. It can preview work for an active turn. A late-answer check on a legacy thread uses summaries when item paging is unavailable.
 - full-history mode is the only path that follows official cursors beyond the recent page; its conversation and work-process items remain per-Turn lazy reads, so selecting a thread does not aggregate the entire conversation or attachment payloads into one response;
-- schema presence is not treated as runtime proof: an unsupported optional history response disables experimental history once, clears only bounded Web history state, hides paging/search controls, and reloads the selected thread through stable `thread/read` without retrying the rejected method;
+- Loading details requires a separate action after disclosure. A pause or failure preserves the last usable cursor. Neither action disables paging or reloads the whole thread.
 - superseded history reads cannot overwrite a newer selection or its page cursor.
 
 ## Protocol invariants

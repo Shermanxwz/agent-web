@@ -8,7 +8,9 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { Readable } from 'node:stream';
 import http from 'node:http';
+import { createECDH, createHash, randomBytes } from 'node:crypto';
 import { attachmentStagingDirectory } from '../src/attachment-maintenance.mjs';
+import { PushStore } from '../src/push-store.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 function getFreePort(){return new Promise((resolve,reject)=>{const s=net.createServer();s.once('error',reject);s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p));});});}
@@ -172,16 +174,16 @@ process.exit(2);
 `,{mode:0o755});return file;
 }
 
-function fakeActiveWriterCodex(dir){
+function fakeActiveWriterCodex(dir,{historyFixture=false}={}){
   const file=path.join(dir,'codex');
   fs.writeFileSync(file,`#!/usr/bin/env node
-const readline=require('node:readline');
+const readline=require('node:readline');const historyFixture=${JSON.stringify(historyFixture)};
 const args=process.argv.slice(2);
 if(args[0]==='--version'){console.log('codex-cli 9.9.9-active-writer-test');process.exit(0)}
 if(args[0]==='app-server'&&args[1]==='generate-json-schema'){
  const out=args[args.indexOf('--out')+1];require('node:fs').mkdirSync(out,{recursive:true});
  const variant=(method,ref)=>({title:method,properties:{id:{},method:{enum:[method]},params:{$ref:'#/definitions/'+ref}},required:['id','method','params']});
- const req={definitions:{InitializeParams:{type:'object'},ThreadReadParams:{type:'object'},ThreadResumeParams:{type:'object'},ThreadArchiveParams:{type:'object'}},oneOf:[variant('initialize','InitializeParams'),variant('thread/read','ThreadReadParams'),variant('thread/resume','ThreadResumeParams'),variant('thread/archive','ThreadArchiveParams')]};
+ const req={definitions:{InitializeParams:{type:'object'},ThreadReadParams:{type:'object'},ThreadResumeParams:{type:'object',properties:{excludeTurns:{type:'boolean'}}},ThreadArchiveParams:{type:'object'}},oneOf:[variant('initialize','InitializeParams'),variant('thread/read','ThreadReadParams'),variant('thread/resume','ThreadResumeParams'),variant('thread/archive','ThreadArchiveParams')]};
  const empty={definitions:{},oneOf:[]};
  for(const [name,data] of [['ClientRequest.json',req],['ClientNotification.json',empty],['ServerRequest.json',empty],['ServerNotification.json',empty]])require('node:fs').writeFileSync(require('node:path').join(out,name),JSON.stringify(data));process.exit(0);
 }
@@ -193,7 +195,7 @@ if(args[0]==='app-server'&&args[1]==='generate-ts'){
 }
 if(args[0]==='app-server'){
  const rl=readline.createInterface({input:process.stdin});
- rl.on('line',line=>{const m=JSON.parse(line);if(m.method==='initialize')return console.log(JSON.stringify({id:m.id,result:{codexHome:'/fake',platformFamily:'unix',platformOs:'linux'}}));if(m.method==='initialized')return;if(m.method==='thread/read')return console.log(JSON.stringify({id:m.id,result:{thread:{id:'thread-1',turns:[]}}}));if(m.method==='thread/resume'||m.method==='thread/archive')return console.log(JSON.stringify({id:m.id,error:{code:-32600,message:'thread thread-1 already has an active writer'}}));if(m.id!==undefined)console.log(JSON.stringify({id:m.id,result:{}}));});return;
+ rl.on('line',line=>{const m=JSON.parse(line);if(m.method==='initialize')return console.log(JSON.stringify({id:m.id,result:{codexHome:'/fake',platformFamily:'unix',platformOs:'linux'}}));if(m.method==='initialized')return;if(m.method==='thread/read')return console.log(JSON.stringify({id:m.id,result:{thread:{id:'thread-1',...(historyFixture?{path:'/fake/rollout.jsonl',status:{type:'active'}}:{}),turns:historyFixture&&m.params.includeTurns?[{id:'turn-1',items:[{id:'image-1',type:'userMessage',content:[{type:'image',url:'data:image/png;base64,'+Buffer.alloc(10000,1).toString('base64')}]}]}]:[]}}}));if(historyFixture&&m.method==='thread/resume')return setTimeout(()=>console.log(JSON.stringify({id:m.id,result:{}})),1500);if(m.method==='thread/resume'||m.method==='thread/archive')return console.log(JSON.stringify({id:m.id,error:{code:-32600,message:'thread thread-1 already has an active writer'}}));if(m.id!==undefined)console.log(JSON.stringify({id:m.id,result:{}}));});return;
 }
 process.exit(2);
 `,{mode:0o755}); return file;
@@ -227,6 +229,22 @@ process.exit(2);
 async function waitReady(url, child){let logs='';child.stderr?.on('data',x=>logs+=x);child.stdout?.on('data',x=>logs+=x);for(let i=0;i<80;i++){if(child.exitCode!==null)throw new Error(`server exited ${child.exitCode}\n${logs}`);try{const r=await fetch(`${url}/readyz`);if(r.status===200)return;}catch{}await new Promise(r=>setTimeout(r,50));}throw new Error(`server/app-server did not become ready\n${logs}`);}
 function sseReader(response){const reader=response.body.getReader();const decoder=new TextDecoder();let buffer='';return{async next(){for(;;){const boundary=buffer.indexOf('\n\n');if(boundary>=0){const frame=buffer.slice(0,boundary);buffer=buffer.slice(boundary+2);const data=frame.split('\n').filter(line=>line.startsWith('data:')).map(line=>line.slice(5).trimStart()).join('\n');if(data)return JSON.parse(data);continue}const chunk=await reader.read();if(chunk.done)return null;buffer+=decoder.decode(chunk.value,{stream:true})}},cancel(){return reader.cancel()}}}
 function sseNextWithTimeout(reader,ms=5000){let timer;return Promise.race([reader.next(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error(`SSE event timeout after ${ms}ms`)),ms)})]).finally(()=>clearTimeout(timer))}
+
+test('runtime details are authenticated, read-only and report configured native CLIs', async t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cweb-runtime-http-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const binary=fakeCodex(dir),port=await getFreePort(),url=`http://127.0.0.1:${port}`,token='runtime-fixture-secret';
+  const child=spawn(process.execPath,['src/server.mjs'],{cwd:root,env:{...process.env,HOME:dir,CWEB_CODEX_BIN:binary,CWEB_AGY_BIN:binary,CWEB_DSH_BIN:path.join(dir,'absent'),CWEB_EXTERNAL_AGENTS:'1',CWEB_STATE_DIR:path.join(dir,'state'),CWEB_CONFIG_DIR:path.join(dir,'config'),CWEB_COLLECTION_ROOT:path.join(dir,'collections'),CWEB_WORKSPACE:dir,CWEB_PORT:String(port),CWEB_REQUIRE_AUTH:'1',CWEB_TOKEN:token,CWEB_MCP_APPS:'0',CWEB_SHARED_MCP:'0'},stdio:['ignore','pipe','pipe']});
+  t.after(()=>{if(child.exitCode===null)child.kill('SIGTERM')});await waitReady(url,child);
+  assert.equal((await fetch(url+'/api/runtime-details')).status,401);
+  const login=await fetch(url+'/api/login',{method:'POST',headers:{'content-type':'application/json',origin:url},body:JSON.stringify({token})});
+  const cookie=login.headers.get('set-cookie').split(';',1)[0];
+  const response=await fetch(url+'/api/runtime-details',{headers:{cookie}}),body=await response.json();
+  assert.equal(response.status,200); assert.equal(body.workspace,dir);
+  assert.deepEqual(body.engines.map(row=>[row.id,row.status]),[['codex','available'],['agy','available'],['dsh','not_installed']]);
+  assert.match(body.engines[0].version,/9\.9\.9/); assert.equal(body.engines[0].source,'cli-version');
+  assert.equal(JSON.stringify(body).includes(token),false);
+});
 
 test('full HTTP gateway admits only methods exported by official schema', async(t)=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cweb-http-')); t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
@@ -304,6 +322,37 @@ test('authenticated attachments are written through the official filesystem meth
   const large=Buffer.alloc(5*1024*1024,97);
   const uploaded=await fetch(url+'/api/attachments',{method:'POST',headers:{origin,cookie,'content-type':'application/octet-stream','X-CWEB-Workspace':encodeURIComponent(workspace),'X-CWEB-Batch':'upload-large123','X-CWEB-File':'file-large123','X-CWEB-Filename':'large.bin'},body:large});
   assert.equal(uploaded.status,200,logs);const result=await uploaded.json();assert.equal(result.attachment.bytes,large.length);assert.deepEqual(fs.readFileSync(result.attachment.path),large);
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=','base64');
+  const photo=await fetch(url+'/api/attachments',{method:'POST',headers:{
+    origin,cookie,'content-type':'image/png','X-CWEB-Workspace':encodeURIComponent(workspace),
+    'X-CWEB-Batch':'upload-photo123','X-CWEB-File':'file-photo123','X-CWEB-Filename':encodeURIComponent('测试 图片.png'),
+  },body:png});
+  assert.equal(photo.status,200,logs);
+  const {attachment}=await photo.json();
+  assert.equal(attachment.localImagePreviewReady,true);
+  const endpoint = file => url + '/api/conversation-files/' + createHash('sha256').update(file).digest('hex');
+  assert.equal((await fetch(endpoint(attachment.path))).status, 401);
+  assert.equal((await fetch(endpoint(path.join(workspace, 'private.txt')), { headers: {cookie} })).status, 404);
+  const metadata = await fetch(endpoint(attachment.path), { method: 'HEAD', headers: {cookie} });
+  assert.equal(metadata.status, 200, logs);
+  assert.equal(metadata.headers.get('content-type'), 'image/png');
+  assert.equal(Number(metadata.headers.get('content-length')), png.length);
+  assert.ok(Number(metadata.headers.get('x-cweb-expires')) > Date.now());
+  const fileResponse = await fetch(endpoint(body.attachment.path), { headers: {cookie} });
+  assert.equal(fileResponse.status, 200);
+  assert.equal(fileResponse.headers.get('content-type'), 'text/plain; charset=utf-8');
+  assert.deepEqual(Buffer.from(await fileResponse.arrayBuffer()), fs.readFileSync(body.attachment.path));
+  const download = await fetch(endpoint(attachment.path) + '?download=1', { headers: { cookie } });
+  assert.equal(download.headers.get('content-disposition'), "attachment; filename*=UTF-8''" + encodeURIComponent('测试 图片.png'));
+  assert.deepEqual(Buffer.from(await download.arrayBuffer()), png);
+  const liveUrl=file=>url+'/api/history-assets/local-'+createHash('sha256').update(file).digest('hex');
+  assert.equal((await fetch(liveUrl(attachment.path))).status,401);
+  assert.equal((await fetch(liveUrl(body.attachment.path),{headers:{cookie}})).status,404,'an uploaded text file is not a registered preview');
+  const preview=await fetch(liveUrl(attachment.path),{headers:{cookie}});
+  assert.equal(preview.status,200);
+  assert.equal(preview.headers.get('content-type'),'image/png');
+  assert.match(preview.headers.get('cache-control'),/^private/);
+  assert.deepEqual(Buffer.from(await preview.arrayBuffer()),png);
   child.kill('SIGTERM');await new Promise(resolve=>child.once('exit',resolve));
 });
 
@@ -435,6 +484,28 @@ test('multiple SSE clients stay independent when one client disconnects', async(
   const event=await second.next();assert.equal(event.type,'controlChanged');assert.equal(event.payload.control.webWriteEnabled,true);assert.equal(Object.hasOwn(event.payload.control,'desktopWriteProtection'),false);
 });
 
+test('history reads do not wait for event subscription; image presentation stays authenticated and native RPC stays lossless', async t => {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cweb-history-http-'));
+  const codex=fakeActiveWriterCodex(dir,{historyFixture:true}),port=await getFreePort(),url=`http://127.0.0.1:${port}`,token='history-test';let logs='';
+  const child=spawn(process.execPath,['src/server.mjs'],{cwd:root,env:{...process.env,CWEB_CODEX_BIN:codex,CWEB_STATE_DIR:path.join(dir,'state'),CWEB_COLLECTION_ROOT:path.join(dir,'collections'),CWEB_WORKSPACE:dir,CWEB_HOST:'127.0.0.1',CWEB_PORT:String(port),CWEB_REQUIRE_AUTH:'1',CWEB_TOKEN:token,CWEB_MCP_APPS:'0'},stdio:['ignore','pipe','pipe']});
+  child.stdout.on('data',x=>logs+=x);child.stderr.on('data',x=>logs+=x);
+  t.after(async()=>{if(child.exitCode===null){const ended=new Promise(resolve=>child.once('exit',resolve));child.kill('SIGTERM');await ended;}fs.rmSync(dir,{recursive:true,force:true});});
+  await waitReady(url,child);
+  const login=await fetch(url+'/api/login',{method:'POST',headers:{origin:url,'content-type':'application/json'},body:JSON.stringify({token})});
+  const cookie=login.headers.get('set-cookie').split(';',1)[0];
+  const rpc=async(includeTurns,assets=false)=>{const response=await fetch(url+'/api/rpc',{method:'POST',headers:{origin:url,cookie,'content-type':'application/json',...(assets?{'x-cweb-history-assets':'1'}:{})},body:JSON.stringify({method:'thread/read',params:{threadId:'thread-1',includeTurns}})});assert.equal(response.status,200,logs);return(await response.json()).result;};
+  const began=performance.now();await rpc(false);assert.ok(performance.now()-began<1200,'must not wait for the 1500ms native event attachment');
+  const native=await rpc(true),presented=await rpc(true,true);
+  const image=presented.thread.turns[0].items[0].content[0].url;
+  assert.match(image,/^\/api\/history-assets\//);
+  assert.match(native.thread.turns[0].items[0].content[0].url,/^data:image\/png;base64,/);
+  assert.equal((await fetch(url+image)).status,401);
+  const response=await fetch(url+image,{headers:{cookie}});
+  assert.equal(response.status,200);assert.equal(response.headers.get('content-type'),'image/png');
+  assert.match(response.headers.get('cache-control'),/^private/);assert.equal((await response.arrayBuffer()).byteLength,10000);
+  assert.equal((await fetch(url+'/api/history-assets/not-a-hash',{headers:{cookie}})).status,404);
+});
+
 test('active-writer resume is a read-only conflict, never an HTTP 502', async(t)=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cweb-active-writer-')); t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
   const codex=fakeActiveWriterCodex(dir); const port=await getFreePort(); const url=`http://127.0.0.1:${port}`; const token='active-writer-test-token'; let logs='';
@@ -462,7 +533,7 @@ test('Web write control blocks mutations while preserving official reads', async
   const blocked=await fetch(url+'/api/rpc',{method:'POST',headers:{'content-type':'application/json',origin,cookie},body:JSON.stringify({method:'thread/resume',params:{threadId:'thread-1'}})}); assert.equal(blocked.status,403,logs); assert.equal((await blocked.json()).error,'WEB_WRITE_DISABLED');
   const on=await fetch(url+'/api/control',{method:'POST',headers:{'content-type':'application/json',origin,cookie},body:JSON.stringify({webWriteEnabled:true})}); assert.equal(on.status,200,logs);
   const conflict=await fetch(url+'/api/rpc',{method:'POST',headers:{'content-type':'application/json',origin,cookie},body:JSON.stringify({method:'thread/resume',params:{threadId:'thread-1'}})}); assert.equal(conflict.status,409,logs); assert.equal((await conflict.json()).error,'THREAD_READ_ONLY');
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,'state','control.json'),'utf8')),{webWriteEnabled:true,autonomousMode:false});
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,'state','control.json'),'utf8')),{webWriteEnabled:true,autonomousMode:false,companionAutoAllow:false});
 });
 
 test('unattended control injects the official Full access policy at the gateway boundary', async(t)=>{
@@ -473,6 +544,8 @@ test('unattended control injects the official Full access policy at the gateway 
   await waitReady(url,child); const origin=url; const login=await fetch(url+'/api/login',{method:'POST',headers:{'content-type':'application/json',origin},body:JSON.stringify({token})}); assert.equal(login.status,200,logs); const cookie=login.headers.get('set-cookie').split(';',1)[0];
   const meta=await (await fetch(url+'/api/meta',{headers:{cookie}})).json(); assert.equal(meta.autonomous.supported,true,JSON.stringify(meta)); assert.equal(meta.control.autonomousMode,false);
   const enabled=await fetch(url+'/api/control',{method:'POST',headers:{'content-type':'application/json',origin,cookie},body:JSON.stringify({autonomousMode:true})}); assert.equal(enabled.status,200,logs); const enabledBody=await enabled.json(); assert.equal(enabledBody.control.effectiveAutonomousMode,true);
+  assert.equal(enabledBody.control.companionAutoAllow, false);
+  assert.equal(enabledBody.control.effectiveCompanionAutoAllow, false);
   const headers={'content-type':'application/json',origin,cookie};
   const send=(method,params)=>fetch(url+'/api/rpc',{method:'POST',headers,body:JSON.stringify({method,params})});
   assert.equal((await send('thread/start',{cwd:dir,approvalPolicy:'on-request',sandbox:'read-only',permissions:'safe'})).status,200,logs);
@@ -490,6 +563,42 @@ test('unattended control injects the official Full access policy at the gateway 
   const command=byMethod('command/exec');assert.deepEqual(command.sandboxPolicy,{type:'dangerFullAccess'});assert.equal(Object.hasOwn(command,'permissionProfile'),false);
   const disabled=await fetch(url+'/api/control',{method:'POST',headers,body:JSON.stringify({autonomousMode:false})}); assert.equal(disabled.status,200,logs); assert.equal((await disabled.json()).control.effectiveAutonomousMode,false);
   const normal=await send('turn/start',{threadId:'thread-1',input:[],approvalPolicy:'on-request',sandboxPolicy:{type:'readOnly'}}); assert.equal(normal.status,200,logs); const normalParams=byMethod('turn/start'); assert.equal(normalParams.approvalPolicy,'on-request'); assert.deepEqual(normalParams.sandboxPolicy,{type:'readOnly'});
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,'state','control.json'),'utf8')),{webWriteEnabled:true,autonomousMode:false});
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir,'state','control.json'),'utf8')),{webWriteEnabled:true,autonomousMode:false,companionAutoAllow:false});
   child.kill('SIGTERM'); await new Promise(resolve=>child.once('exit',resolve));
+});
+
+
+test('task notification API authenticates devices, enforces origin, stays primary under collection scope, and serves an uncached SW', async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'cweb-push-http-'));t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const binary=fakeCodex(dir),port=await getFreePort(),url=`http://127.0.0.1:${port}`,token='push-http-private-test-token';
+  const child=spawn(process.execPath,['src/server.mjs'],{cwd:root,env:{...process.env,CWEB_CODEX_BIN:binary,CWEB_STATE_DIR:path.join(dir,'state'),CWEB_COLLECTION_ROOT:path.join(dir,'collections'),CWEB_WORKSPACE:dir,CWEB_HOST:'127.0.0.1',CWEB_PORT:String(port),CWEB_REQUIRE_AUTH:'1',CWEB_TOKEN:token,CWEB_MCP_APPS:'0',CWEB_LIFECYCLE_MAINTENANCE_ON_START:'0',CWEB_SANDBOX_SWEEP_ON_START:'0'},stdio:['ignore','pipe','pipe']});
+  child.stdout.resume();child.stderr.resume();t.after(()=>{if(child.exitCode===null)child.kill('SIGTERM')});await waitReady(url,child);
+  assert.equal((await fetch(url+'/api/push/config')).status,401);
+  assert.equal((await fetch(url+'/api/push/stream')).status,401);
+  const login=await fetch(url+'/api/login',{method:'POST',headers:{'content-type':'application/json',origin:url},body:JSON.stringify({token})});
+  const cookie=login.headers.get('set-cookie').split(';',1)[0];
+  const request=(path,method='GET',body,origin=url)=>fetch(url+'/api/push/'+path,{method,headers:{cookie,origin,'content-type':'application/json'},...(body?{body:JSON.stringify(body)}:{})});
+  const config=await(await request('config?collection=missing-remote')).json();assert.match(config.publicKey,/^[\w-]{87}$/);assert.equal(config.privateKey,undefined);
+  assert.equal((await request('subscription','POST',{subscription:{}},'https://evil.example')).status,403);
+  assert.equal((await request('subscription','POST',{subscription:{endpoint:'https://127.0.0.1/'}})).status,400);
+  // A return receipt does not depend on a live login cookie, but requires its
+  // encrypted payload's unguessable, single-delivery credential and origin.
+  assert.equal((await fetch(url+'/api/push/receipt',{method:'POST',headers:{origin:url,'content-type':'application/json'},body:JSON.stringify({event:'fake',device:'fake',token:'fake',phase:'shown'})})).status,403);
+  assert.equal((await fetch(url+'/api/push/receipt',{method:'POST',headers:{origin:'https://evil.example','content-type':'application/json'},body:'{}'})).status,403);
+  const dh=createECDH('prime256v1');dh.generateKeys();
+  const subscription={endpoint:'https://fcm.googleapis.com/fcm/send/http-fixture',keys:{p256dh:dh.getPublicKey().toString('base64url'),auth:randomBytes(16).toString('base64url')}};
+  const response=await request('subscription?collection=missing-remote','POST',{subscription});assert.equal(response.status,200);const {id}=await response.json();
+  assert.equal((await(await request('config?device='+id)).json()).enabled,true);
+  assert.deepEqual(await(await request('ack','POST',{device:id,event:'does-not-exist'})).json(),{ok:false});
+  assert.deepEqual(await(await request('stream?after=tail')).json(),{cursor:0,events:[]});
+  const store=new PushStore(path.join(dir,'state'));
+  const notice=store.test(id);store.claim(notice.id,id);store.result(notice.id,id,'sent');
+  const receipt={event:notice.id,device:id,token:store.receiptToken(notice.id,id),phase:'shown'};store.close();
+  const accepted=await fetch(url+'/api/push/receipt',{method:'POST',headers:{origin:url,'content-type':'application/json'},body:JSON.stringify(receipt)});
+  assert.equal(accepted.status,200,'valid receipt works without a login cookie');
+  assert.equal((await(await request('config?device='+id)).json()).lastTest.receipt,'shown');
+  assert.equal((await fetch(url+'/api/push/config?device='+id)).status,401,'receipt does not grant data access');
+  const sw=await fetch(url+'/notifications-sw.js');assert.equal(sw.status,200);assert.equal(sw.headers.get('cache-control'),'no-store');assert.match(sw.headers.get('content-type'),/javascript/);
+  assert.match((await fetch(url+'/')).headers.get('content-security-policy'),/worker-src 'self'/);
+  assert.equal((await request('subscription','DELETE',{id})).status,200);assert.equal((await(await request('config?device='+id)).json()).enabled,false);
 });

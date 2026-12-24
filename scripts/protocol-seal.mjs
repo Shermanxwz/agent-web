@@ -41,7 +41,9 @@ function sealMode(experimental) {
   const missingMcp = MCP_REQUIRED.filter((method) => !registry.getRequest(method));
   if (missingMcp.length) throw new Error(`Official ${label} protocol is missing MCP Apps Host RPCs: ${missingMcp.join(', ')}`);
   if (experimental) {
-    if (!registry.getServerRequest('currentTime/read')) throw new Error('Official experimental protocol is missing currentTime/read');
+    if (registry.getServerRequest('currentTime/read') && SERVER_REQUEST_SUPPORT['currentTime/read'] !== 'native-experimental-host') {
+      throw new Error('Official experimental currentTime/read has no native host disposition');
+    }
     if (!registry.getRequest('thread/start')?.paramsSchema?.properties?.dynamicTools) throw new Error('Official experimental thread/start schema is missing dynamicTools');
   }
 
@@ -53,6 +55,7 @@ function sealMode(experimental) {
     serverNotificationFallback: SERVER_NOTIFICATION_FALLBACK,
     mcpAppsRpcSurface: MCP_REQUIRED,
     dynamicToolsField: Boolean(registry.getRequest('thread/start')?.paramsSchema?.properties?.dynamicTools),
+    currentTimeReadField: Boolean(registry.getServerRequest('currentTime/read')),
   };
 }
 

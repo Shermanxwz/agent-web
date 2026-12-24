@@ -3,13 +3,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import {loadReceiver} from './config.mjs';
-import {atomic,claudeSessionBusy,digest,fail,json,manifest,mergeManaged,run,serviceStartedAtNs,sleep,supportProcess,unitEnv} from './lib.mjs';
+import {atomic,claudeSessionBusy,digest,fail,json,manifest,mergeCustomProviders,mergeManaged,run,serviceStartedAtNs,sleep,supportProcess,unitEnv} from './lib.mjs';
 
 const {state,projects:targets}=loadReceiver(process.env.NATIVE_WEB_SYNC_RECEIVER_CONFIG||'/etc/native-web-sync/receiver.json');
 const input=JSON.parse(fs.readFileSync(0,'utf8'));const config=targets[input.app];
 if(!config)fail('UNKNOWN_APP');
 fs.mkdirSync(state,{recursive:true,mode:0o700});
 function environment(){return unitEnv(config.unit)}
+function customProvidersFile(env){return env.CWEB_CUSTOM_PROVIDERS_FILE||path.join(env.CWEB_STATE_DIR||path.join(env.HOME||'/root','.local/state/codex-app-server-web'),'custom-providers.json')}
 async function client(base,token,origin){
   const login=await fetch(base+'/api/login',{method:'POST',headers:{origin,'content-type':'application/json',connection:'close'},body:JSON.stringify({token}),signal:AbortSignal.timeout(15000)});
   if(!login.ok)fail('BACKEND_LOGIN_FAILED');const cookie=login.headers.getSetCookie().map(v=>v.split(';')[0]).join('; ');
@@ -56,7 +57,7 @@ function code(){let m;try{m=manifest(config.root)}catch{fail('REMOTE_SOURCE_DRIF
 async function inspect(){
   const{env}=environment(),home=env.HOME||'/root',claudeFile=path.join(home,'.claude.json'),codexFile=path.join(config.codexHome,'config.toml');
   const result={code:code(),claudeFile:input.app==='claude'?claudeFile:undefined,managedNames:json(path.join(state,input.app+'-mcp.json')).names||[]};
-  if(input.app==='codex'){result.codexText=fs.readFileSync(codexFile,'utf8');result.codexHash=digest(result.codexText)}
+  if(input.app==='codex'){result.codexText=fs.readFileSync(codexFile,'utf8');result.codexHash=digest(result.codexText);const cpFile=customProvidersFile(env);let cpText='';try{cpText=fs.readFileSync(cpFile,'utf8')}catch(e){if(e.code!=='ENOENT')throw e}result.customProvidersHash=digest(cpText)}
   if(!input.skipActivity){try{result.activity=await idle()}catch{result.activity={idle:false,unknown:true}}}
   return result;
 }
@@ -67,11 +68,22 @@ function syncMcp(){
     const{env}=environment(),file=path.join(env.HOME,'.claude.json');
     for(let attempt=0;attempt<3;attempt++){const text=fs.readFileSync(file,'utf8'),current=JSON.parse(text),next={...current,mcpServers:mergeManaged(current.mcpServers||{},input.servers,oldStatus.names||[])};
       if(JSON.stringify(current.mcpServers||{})===JSON.stringify(next.mcpServers))break;
-      try{changed=atomic(file,JSON.stringify(next,null,2)+'\n',digest(text),path.join(state,'backups','claude-mcp-'+Date.now()+'.json'));break}catch(e){if(e.code!=='CONCURRENT_EDIT'||attempt===2)throw e}}
+      try{changed=atomic(file,JSON.stringify(next,null,2)+'\n',digest(text));break}catch(e){if(e.code!=='CONCURRENT_EDIT'||attempt===2)throw e}}
   }else{
     const file=path.join(config.codexHome,'config.toml'),previous=fs.readFileSync(file,'utf8');
-    changed=atomic(file,input.codexText,input.expected,path.join(state,'backups','codex-mcp-'+Date.now()+'.toml'));
+    changed=atomic(file,input.codexText,input.expected);
     if(changed){try{const{env}=environment();JSON.parse(run(env.CWEB_CODEX_BIN||'codex',['mcp','list','--json'],{env:{...env,HOME:env.HOME,CODEX_HOME:config.codexHome}}))}catch{atomic(file,previous);fail('CODEX_MCP_VALIDATION_FAILED')}}
+    let providersChanged=false,providerIds;
+    if(Array.isArray(input.customProviders)){
+      const{env}=environment(),cpFile=customProvidersFile(env),cpStatus=path.join(state,'codex-providers.json'),oldIds=json(cpStatus).ids||[];
+      let cpPrev='';try{cpPrev=fs.readFileSync(cpFile,'utf8')}catch(e){if(e.code!=='ENOENT')throw e}
+      const cpNext=mergeCustomProviders(cpPrev,input.customProviders,oldIds);
+      providersChanged=atomic(cpFile,cpNext,input.expectedCustomProviders??null);
+      providerIds=input.customProviders.map(p=>p.id);
+      atomic(cpStatus,JSON.stringify({ids:providerIds,updatedAt:new Date().toISOString()}));
+    }
+    atomic(statusFile,JSON.stringify({names,updatedAt:new Date().toISOString()}));
+    return{changed,names,...(providerIds!==undefined?{providersChanged,providerIds}:{})};
   }
   atomic(statusFile,JSON.stringify({names,updatedAt:new Date().toISOString()}));return{changed,names};
 }
@@ -84,21 +96,27 @@ async function activate(){
   // old HTTP streams to be gone before stopping any idle native runtime.
   const{env}=environment(),port=Number(env.CWEB_PORT||env.CAW_PORT);
   const connections=run('ss',['-tnH','state','established',`( sport = :${port} )`]).trim();if(connections)return{pending:true,activity:{idle:false,connections:true}};
-  const backup=path.join(state,'backups',input.app+'-code-'+Date.now());
-  old=manifest(config.root);fs.mkdirSync(backup,{recursive:true,mode:0o700});
-  for(const f of [...old.files,'SOURCE_MANIFEST.sha256']){const dest=path.join(backup,f);fs.mkdirSync(path.dirname(dest),{recursive:true});fs.copyFileSync(path.join(config.root,f),dest)}
-  run('systemctl',['stop',config.unit]);let dependencies=false,hadModules=false;
+  // Reuse an already verified immutable release for rollback; do not create
+  // unregistered whole-project operational backups on every activation.
+  old=manifest(config.root);
+  const rollback=path.join(state,'releases',input.app+'-'+before.hash);
+  if(staged){
+    try{if(manifest(rollback).hash!==before.hash)fail('ROLLBACK_RELEASE_MISSING')}catch{fail('ROLLBACK_RELEASE_MISSING')}
+    if(fs.existsSync(path.join(staged,'node_modules'))&&fs.existsSync(path.join(rollback,'node_modules')))fail('ROLLBACK_DEPENDENCIES_EXIST');
+  }
+  run('systemctl',['stop',config.unit]);let movedOldModules=false,installedModules=false;
   try{
     if(staged){const next=manifest(staged);for(const f of [...next.files,'SOURCE_MANIFEST.sha256']){const dest=path.join(config.root,f);fs.mkdirSync(path.dirname(dest),{recursive:true});fs.copyFileSync(path.join(staged,f),dest)}
-      for(const f of old.files)if(!next.files.includes(f))fs.renameSync(path.join(config.root,f),path.join(backup,f)+'.retired');
-      if(fs.existsSync(path.join(staged,'node_modules'))){hadModules=fs.existsSync(path.join(config.root,'node_modules'));if(hadModules)fs.renameSync(path.join(config.root,'node_modules'),path.join(backup,'node_modules'));fs.renameSync(path.join(staged,'node_modules'),path.join(config.root,'node_modules'));dependencies=true;}}
+      for(const f of old.files)if(!next.files.includes(f))fs.unlinkSync(path.join(config.root,f));
+      if(fs.existsSync(path.join(staged,'node_modules'))){if(fs.existsSync(path.join(config.root,'node_modules'))){fs.renameSync(path.join(config.root,'node_modules'),path.join(rollback,'node_modules'));movedOldModules=true;}fs.renameSync(path.join(staged,'node_modules'),path.join(config.root,'node_modules'));installedModules=true;}}
     run('systemctl',['start',config.unit]);await ready();
-    return{activated:true,hash:code().hash,backup};
+    return{activated:true,hash:code().hash,...(staged?{rollbackRelease:before.hash}:{})};
   }catch(error){
     run('systemctl',['stop',config.unit]);
-    if(staged){const next=manifest(staged);for(const f of next.files)if(!old.files.includes(f)&&fs.existsSync(path.join(config.root,f))){const dest=path.join(backup,'failed-new',f);fs.mkdirSync(path.dirname(dest),{recursive:true});fs.renameSync(path.join(config.root,f),dest)}}
-    for(const f of [...old.files,'SOURCE_MANIFEST.sha256']){const dest=path.join(config.root,f);fs.mkdirSync(path.dirname(dest),{recursive:true});fs.copyFileSync(path.join(backup,f),dest)}
-    if(dependencies){fs.renameSync(path.join(config.root,'node_modules'),path.join(staged,'node_modules'));if(hadModules)fs.renameSync(path.join(backup,'node_modules'),path.join(config.root,'node_modules'))}
+    if(staged){const next=manifest(staged);for(const f of next.files)if(!old.files.includes(f)&&fs.existsSync(path.join(config.root,f)))fs.unlinkSync(path.join(config.root,f))}
+    if(staged)for(const f of [...old.files,'SOURCE_MANIFEST.sha256']){const dest=path.join(config.root,f);fs.mkdirSync(path.dirname(dest),{recursive:true});fs.copyFileSync(path.join(rollback,f),dest)}
+    if(installedModules)fs.renameSync(path.join(config.root,'node_modules'),path.join(staged,'node_modules'));
+    if(movedOldModules)fs.renameSync(path.join(rollback,'node_modules'),path.join(config.root,'node_modules'));
     run('systemctl',['start',config.unit]);await ready();fail('UPDATE_ROLLED_BACK');
   }
 }

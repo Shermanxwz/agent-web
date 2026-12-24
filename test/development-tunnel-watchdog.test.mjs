@@ -19,5 +19,5 @@ test('shared development-link watchdog configuration and recovery safety', { ski
   });
   assert.equal(result.error, undefined, result.error?.message);
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stderr, /Ran 23 tests/);
+  assert.match(result.stderr, /Ran \d+ tests[\s\S]*\nOK\b/);
 });

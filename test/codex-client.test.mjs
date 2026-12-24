@@ -12,7 +12,7 @@ function fakeCodex(){
   fs.writeFileSync(file,`#!/usr/bin/env node
 const fs=require('node:fs'),readline=require('node:readline');
 const rl=readline.createInterface({input:process.stdin});
-rl.on('line',line=>{const m=JSON.parse(line); if(m.method==='initialize'){console.log(JSON.stringify({id:m.id,result:{codexHome:'/fake',platformFamily:'unix',platformOs:'linux',clientCapabilities:m.params.capabilities}}));return;} if(m.method==='initialized')return; if(m.method==='thread/list'){console.log(JSON.stringify({id:m.id,result:{data:[{id:'t1',preview:'hello'}]}}));return;} if(m.method==='test/requestServer'){console.log(JSON.stringify({id:m.id,result:{ok:true}})); console.log(JSON.stringify({id:99,method:'item/commandExecution/requestApproval',params:{threadId:'t1'}})); return;} if(m.method==='test/manyServerRequests'){console.log(JSON.stringify({id:m.id,result:{ok:true}})); for(let i=0;i<3;i++) console.log(JSON.stringify({id:200+i,method:'item/commandExecution/requestApproval',params:{n:i}})); return;} if(m.method==='test/oversize'){process.stdout.write('x'.repeat(1000)+'\\n');return;} if(m.method==='test/crash'){process.exit(42)} if(m.method==='test/closeStdin'){process.stdin.destroy();try{fs.closeSync(0)}catch{}setTimeout(()=>{},1000);return;} if(m.method==='test/hang')return; if(m.id!==undefined) console.log(JSON.stringify({id:m.id,result:{echo:m.params}}));});
+rl.on('line',line=>{const m=JSON.parse(line); if(m.method==='initialize'){console.log(JSON.stringify({id:m.id,result:{codexHome:'/fake',platformFamily:'unix',platformOs:'linux',clientCapabilities:m.params.capabilities}}));return;} if(m.method==='initialized')return; if(m.method==='thread/list'){console.log(JSON.stringify({id:m.id,result:{data:[{id:'t1',preview:'hello'}]}}));return;} if(m.method==='test/resolveServer'){console.log(JSON.stringify({method:'serverRequest/resolved',params:{requestId:99,threadId:'t1'}}));} if(m.method==='test/requestServer'){console.log(JSON.stringify({id:m.id,result:{ok:true}})); console.log(JSON.stringify({id:99,method:'item/commandExecution/requestApproval',params:{threadId:'t1'}})); return;} if(m.method==='test/manyServerRequests'){console.log(JSON.stringify({id:m.id,result:{ok:true}})); for(let i=0;i<3;i++) console.log(JSON.stringify({id:200+i,method:'item/commandExecution/requestApproval',params:{n:i}})); return;} if(m.method==='test/oversize'){process.stdout.write('x'.repeat(1000)+'\\n');return;} if(m.method==='test/crash'){process.exit(42)} if(m.method==='test/closeStdin'){process.stdin.destroy();try{fs.closeSync(0)}catch{}setTimeout(()=>{},1000);return;} if(m.method==='test/hang')return; if(m.id!==undefined) console.log(JSON.stringify({id:m.id,result:{echo:m.params}}));});
 `,{mode:0o755});
   return {dir,file};
 }
@@ -30,6 +30,11 @@ test('CodexAppServer performs honest handshake, RPC, and server-request response
   await client.request('test/requestServer',{});
   const [request]=await serverRequestPromise; assert.equal(request.id,99);
   client.respond(99,{decision:'accept'});
+  assert.equal(client.pendingServerRequests().length,0);
+  const second=once(client,'serverRequest');
+  await client.request('test/requestServer',{});
+  await second;
+  await client.request('test/resolveServer',{});
   assert.equal(client.pendingServerRequests().length,0);
 });
 

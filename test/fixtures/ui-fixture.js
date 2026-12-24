@@ -33,6 +33,8 @@ update.onclick = () => {
   }, 250);
 };
 for (const id of ['modelSelect', 'effortSelect']) $(id).append(new Option('Fixture only', 'fixture'));
+const syncFixtureModelLabel=()=>{const label=$('selectedModelLabel');if(label)label.textContent=$('modelSelect').selectedOptions[0]?.textContent||''};
+$('modelSelect').addEventListener('change',syncFixtureModelLabel);syncFixtureModelLabel();
 for (const id of ['planModeToggle', 'contextUsage']) { $(id).classList.remove('hidden'); $(id).setAttribute('aria-hidden', 'false'); }
 $('prompt').oninput = () => { $('prompt').style.height = 'auto'; $('prompt').style.height = Math.min($('prompt').scrollHeight, 190) + 'px'; };
 $('send').onclick = () => { counter.textContent = 'Fixture does not send model requests'; };
@@ -54,3 +56,9 @@ for (const host of [$('timeline'), $('workerDetailBody')]) {
   const button = document.createElement('button'); button.textContent = 'Check fixture layout';
   button.onclick = () => { checkLayout(); host.append(layoutReport); }; host.append(button);
 }
+
+$('homeButton').onclick = () => { $('timeline').classList.add('hidden'); $('emptyState').classList.remove('hidden'); };
+$('collapseSidebar').onclick = () => $('app').classList.add('sidebar-collapsed');
+$('expandSidebar').onclick = () => $('app').classList.remove('sidebar-collapsed');
+$('menuToggle').onclick = () => { $('sidebar').classList.add('open'); $('sidebarScrim').classList.remove('hidden'); };
+$('sidebarScrim').onclick = () => { $('sidebar').classList.remove('open'); $('sidebarScrim').classList.add('hidden'); };

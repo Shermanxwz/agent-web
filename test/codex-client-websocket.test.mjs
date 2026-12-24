@@ -4,6 +4,7 @@ import crypto from 'node:crypto';
 import net from 'node:net';
 import { once } from 'node:events';
 import { CodexAppServer } from '../src/codex-client.mjs';
+import { ensureLoadedThreadSubscription } from '../src/thread-subscriptions.mjs';
 
 function websocketFrame(payload) {
   const body = Buffer.from(payload);
@@ -22,6 +23,7 @@ async function fakeWebSocketAppServer() {
   const server = net.createServer((socket) => {
     clients.add(socket);
     let upgraded = false;
+    let subscribed = false;
     let input = Buffer.alloc(0);
     const send = (message) => { if (!socket.destroyed) socket.write(websocketFrame(JSON.stringify(message))); };
     const handle = (message) => {
@@ -31,6 +33,17 @@ async function fakeWebSocketAppServer() {
         // The official server accepts this notification after initialize.
       } else if (message.method === 'thread/list') {
         send({ id: message.id, result: { data: [{ id: 'thread-ws', preview: 'persistent' }] } });
+      } else if (message.method === 'thread/loaded/list') {
+        send({ id: message.id, result: { data: ['thread-ws'] } });
+      } else if (message.method === 'thread/read' || message.method === 'thread/resume') {
+        if (message.method === 'thread/resume') {
+          assert.deepEqual(message.params, { threadId: 'thread-ws', excludeTurns: true });
+          subscribed = true;
+        }
+        send({ id: message.id, result: { thread: { id: 'thread-ws', path: '/fake/rollout.jsonl', status: { type: 'active' }, turns: [] } } });
+      } else if (message.method === 'test/liveTick') {
+        if (subscribed) send({ method: 'item/agentMessage/delta', params: { threadId: 'thread-ws', turnId: 'still-running', itemId: 'reply', delta: 'progress' } });
+        send({ id: message.id, result: {} });
       } else if (message.method === 'fs/writeFile') {
         send({ id: message.id, result: { bytes: Buffer.byteLength(message.params.dataBase64, 'base64') } });
       } else if (message.method === 'test/requestServer') {
@@ -102,6 +115,27 @@ test('CodexAppServer supports the persistent official WebSocket transport', { sk
   assert.equal(request.method, 'item/commandExecution/requestApproval');
   client.respond(request.id, { decision: 'accept' });
   client.close();
+});
+
+test('a replacement WebSocket reattaches a still-loaded turn instead of mistaking reads for subscriptions', async t => {
+  const fixture = await fakeWebSocketAppServer();
+  t.after(() => fixture.close());
+  const descriptor = { paramsSchema: { properties: { excludeTurns: {} } } };
+  for (let connection = 0; connection < 2; connection++) {
+    const client = new CodexAppServer({ transport: 'websocket', serverUrl: fixture.url, timeoutMs: 2_000 });
+    t.after(() => client.close());
+    const events = [];
+    client.on('notification', event => events.push(event));
+    assert.deepEqual((await client.request('thread/loaded/list', {})).data, ['thread-ws']);
+    const { thread } = await client.request('thread/read', { threadId: 'thread-ws', includeTurns: false });
+    await client.request('test/liveTick', {});
+    assert.equal(events.length, 0, 'the running thread exists but the new connection is not subscribed');
+    await ensureLoadedThreadSubscription(client, thread, descriptor);
+    await client.request('test/liveTick', {});
+    assert.equal(events.at(-1)?.method, 'item/agentMessage/delta');
+    assert.equal(events.at(-1)?.params.turnId, 'still-running');
+    client.close();
+  }
 });
 
 test('default WebSocket buffer accepts a 5 MiB file after base64 expansion', { skip: typeof globalThis.WebSocket !== 'function' }, async (t) => {

@@ -7,7 +7,8 @@ const source = fs.readFileSync(new URL('../src/server.mjs', import.meta.url), 'u
 const start = source.indexOf('function turnStartDedupeKey('), end = source.indexOf('function officialPlanIdentity(', start);
 function harness(answer = async () => ({ turn: { id: 'native' } })) {
   const calls = [], cache = new Map();
-  const context = vm.createContext({ createHash, Date, turnStartDedupe: cache,
+  const context = vm.createContext({ taskNotifications: null, createHash, Date, turnStartDedupe: cache,
+    scheduleThreadReservations:new Map(),officialInputInFlight:new Map(),scheduleThreadKey:id=>JSON.stringify(['',id]),
     earlyCompactionController: () => ({ isCompacting: () => false, own() {}, snapshot() {}, revision: () => 0 }),
     TURN_START_DEDUPE_TTL_MS: 600000, TURN_START_DEDUPE_MAX: 1024, config: { rpcTimeoutMs: 1000 },
     codex: { async request(...args) { calls.push(args); return answer(...args); } } });

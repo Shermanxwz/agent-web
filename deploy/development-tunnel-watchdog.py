@@ -18,12 +18,14 @@ import urllib.request
 PORT = 22224
 RELAY_UNIT = 'development-relay-sshd.service'
 RELAY_USER = 'development-tunnel'
-STATE_DIR = Path('/var/lib/development-tunnel-watchdog')
+STATE_DIR = Path(os.environ.get('STATE_DIRECTORY') or '/var/lib/development-tunnel-watchdog')
 FAILURE_SECONDS = 60
 MINIMUM_FAILURES = 3
 MINIMUM_SESSION_AGE = 90
 COOLDOWN_SECONDS = 120
 BACKENDS = {'codex': 4184, 'claude': 4187}
+SYNC_LOCK_PATH = Path('/run/native-web-sync.lock')
+ACTIVE_TRANSFER_BYTES = 16_384
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 
@@ -122,6 +124,43 @@ def process_info(pid):
     return {'pid': pid, 'parent': int(stat[1]), 'start': int(stat[19]), 'command': command}
 
 
+def proc_io_bytes(pid):
+    try:
+        raw = Path(f'/proc/{int(pid)}/io').read_text()
+    except (OSError, ValueError):
+        return None
+    total = 0
+    found = False
+    for line in raw.splitlines():
+        key, _, val = line.partition(':')
+        if key.strip() in {'rchar', 'wchar'}:
+            try:
+                total += int(val.strip())
+                found = True
+            except ValueError:
+                return None
+    return total if found else None
+
+
+def sync_in_progress(lock_path=None):
+    target = Path(lock_path) if lock_path else SYNC_LOCK_PATH
+    try:
+        fd = os.open(str(target), os.O_RDONLY)
+    except OSError:
+        return False
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return True
+    except OSError:
+        return False
+    else:
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        return False
+    finally:
+        os.close(fd)
+
+
 def relay_identity(pid):
     try:
         child = process_info(pid)
@@ -139,6 +178,7 @@ def relay_identity(pid):
             return None
         uptime = float(Path('/proc/uptime').read_text().split()[0])
         child['age'] = uptime - child['start'] / os.sysconf('SC_CLK_TCK')
+        child['io_bytes'] = proc_io_bytes(pid)
         return child
     except (OSError, ValueError, IndexError, subprocess.SubprocessError):
         return None
@@ -153,6 +193,7 @@ def observation():
     pid = listener_pid()
     identity = relay_identity(pid) if pid else None
     return {'ssh': ssh, 'backends': health, 'listener': identity, 'raw_listener': pid,
+            'sync_active': sync_in_progress(),
             'boot': Path('/proc/sys/kernel/random/boot_id').read_text().strip()}
 
 
@@ -162,12 +203,22 @@ def decision(previous, current, now):
     unchanged = previous.get('boot') == current['boot'] and previous.get('signature') == signature
     last_repair = float(previous.get('last_repair', 0)) if previous.get('boot') == current['boot'] else 0
     state = {'boot': current['boot'], 'signature': signature, 'last_repair': last_repair,
+             'io_bytes': identity.get('io_bytes') if identity else None,
              'failures': 0, 'first_failure': now}
     # Existing healthy APIs veto a reset even when new SSH handshakes are slow.
     if current['ssh'] or any(current['backends'].values()):
-        return state, 'healthy' if current['ssh'] else 'preserve-working-connections'
+        return state, ('healthy' if all(current['backends'].values()) else 'preserve-ssh-backend-unavailable') if current['ssh'] else 'preserve-working-connections'
+    if current.get('sync_active'):
+        return state, 'preserve-active-sync'
     if not identity:
         return state, 'await-client-reconnect' if not current.get('raw_listener') else 'untrusted-listener'
+    if (
+        unchanged
+        and isinstance(identity.get('io_bytes'), int)
+        and isinstance(previous.get('io_bytes'), int)
+        and identity['io_bytes'] - previous['io_bytes'] >= ACTIVE_TRANSFER_BYTES
+    ):
+        return state, 'preserve-active-transfer'
     continuing_failure = unchanged and previous.get('failures', 0) > 0
     state['failures'] = previous.get('failures', 0) + 1 if continuing_failure else 1
     state['first_failure'] = previous.get('first_failure', now) if continuing_failure else now
@@ -187,8 +238,8 @@ def retire(identity):
         fresh = relay_identity(identity['pid'])
         if not fresh or fresh['start'] != identity['start'] or listener_pid() != identity['pid']:
             return False
-        # Recheck recovery immediately before changing the shared link.
-        if ssh_banner() or any(backend_health(port) for port in BACKENDS.values()):
+        # Recheck recovery or active sync immediately before changing the shared link.
+        if ssh_banner() or any(backend_health(port) for port in BACKENDS.values()) or sync_in_progress():
             return False
         signal.pidfd_send_signal(descriptor, signal.SIGTERM)
         return True

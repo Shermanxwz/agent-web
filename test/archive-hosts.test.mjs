@@ -55,6 +55,19 @@ test('MCP Apps proxy preserves the stable double-iframe isolation profile', () =
   assert.doesNotMatch(PROXY_SOURCE, /allow-top-navigation|allow-popups|allow-downloads/);
 });
 
+test('Dynamic Tool Host loads a local catalog larger than 256 tools and 1 MiB', t => {
+  const file = path.join(tempDir(t), 'tools.json');
+  const tools = Array.from({ length: 1024 }, (_, i) => ({
+    name: 'inspect_' + i, description: 'x'.repeat(1024), inputSchema: { type: 'object' },
+    handler: { type: 'process', command: process.execPath },
+  }));
+  fs.writeFileSync(file, JSON.stringify({ version: 1, tools }));
+  const host = DynamicToolHost.load(file);
+  t.after(() => host.close());
+  assert.equal(host.size, tools.length);
+  assert.equal(host.specs.at(-1).name, tools.at(-1).name);
+});
+
 test('Dynamic Tool Host executes an explicit process without shell or CWEB secret inheritance', async (t) => {
   const dir = tempDir(t);
   const handler = path.join(dir, 'handler.mjs');

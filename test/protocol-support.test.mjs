@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -49,7 +51,9 @@ test('composer keeps workspace selection in the primary new-thread flow and supp
   assert.match(app, /function handleClipboardPaste/);
   assert.match(app, /addEventListener\('paste',handleClipboardPaste\)/);
   assert.match(app, /threadSelectionSerial/);
-  assert.match(app, /function loadMethodSchema/);
+  assert.doesNotMatch(html, /id="(?:developerTab|developerView|extensionsTab|methodSearch|methodKind|methodList|officialEventLog)"/);
+  assert.doesNotMatch(html, /class="tools-tabs"/);
+  assert.doesNotMatch(app, /function loadMethodSchema/);
   assert.match(app, /mcpServerStatus\/list/);
   assert.match(app, /plugin\/list/);
   assert.match(app, /method!==['"]plugin\/list['"]\|\|Boolean\(state\.meta\?\.capabilities\?\.experimentalApi\)/);
@@ -59,7 +63,8 @@ test('composer keeps workspace selection in the primary new-thread flow and supp
   assert.match(html, /id="composerMode"/);
   assert.match(html, /id="planModeToggle"/);
   assert.match(html, /id="contextIndicator"/);
-  assert.match(html, /id="compactThread"/);
+  assert.doesNotMatch(html, /id="(?:compactThread|reloadThread|conversationActions|homeButtonTop)"/);
+  assert.doesNotMatch(html, /id="requestMetrics"/);
   assert.match(html, /id="contextUsage"/);
   assert.match(html, /id="contextUsageFill"/);
   assert.match(html, /id="contextUsageRemainingValue"/);
@@ -76,7 +81,7 @@ test('composer keeps workspace selection in the primary new-thread flow and supp
   assert.match(html, /id="autoScrollToggle"/);
   assert.match(html, /id="deliveryStatus"/);
   assert.match(html, /id="homeButton"/);
-  assert.match(html, /id="homeButtonTop"/);
+
   assert.match(html, /id="autonomousToggle"/);
   assert.match(html, /id="accountUsageModal"/);
   assert.match(html, /id="officialBillingLink"[^>]+href="https:\/\/chatgpt\.com\/#settings\/Account"/);
@@ -126,7 +131,7 @@ test('composer keeps workspace selection in the primary new-thread flow and supp
   assert.match(app, /hook\/completed/);
   assert.match(app, /scheduleTurnReconciliation\(7_000\)/);
   assert.match(app, /externalActivityReconcileMisses/);
-  assert.match(app, /threadCache:new Map/);
+  assert.match(app, /threadCache:new BoundedCache/);
   assert.match(app, /function cachedThreadResponse/);
   assert.match(app, /function renderHistoryBatches/);
   assert.match(app, /function showThreadLoading/);
@@ -146,7 +151,26 @@ test('composer keeps workspace selection in the primary new-thread flow and supp
   assert.match(app, /historyQuickBoundary/);
   assert.match(app, /explicitSelection/);
   assert.match(app, /renderQuickHistoryMarker/);
-  assert.match(app, /if\(!state\.fullHistoryMode\)\{renderQuickHistoryMarker\(\);return\}/);
+  // Both reading controls belong to the explicit header slot. Refresh the
+  // status before mode/paging early returns so full-history and home transitions
+  // also clear it, rather than preserving the former timeline-only marker.
+  const topbar = html.match(/<header class="topbar">([\s\S]*?)<\/header>/)?.[1] || '';
+  assert.match(topbar, /id="quickHistoryStatus"/);
+  assert.match(topbar, /id="jumpBottom"/);
+  assert.equal((html.match(/id="quickHistoryStatus"/g) || []).length, 1);
+  assert.equal((html.match(/id="jumpBottom"/g) || []).length, 1);
+  const quickHistoryMarker = app.slice(app.indexOf('function renderQuickHistoryMarker()'), app.indexOf('function renderHistoryPager()'));
+  assert.match(quickHistoryMarker, /const slot=\$\('quickHistoryStatus'\)/);
+  assert.match(quickHistoryMarker, /!state\.homeView\s*&&\s*!state\.fullHistoryMode/);
+  assert.match(quickHistoryMarker, /slot\.classList\.toggle\('hidden',!visible\)/);
+  assert.match(quickHistoryMarker, /if\(!visible\)\{slot\.replaceChildren\(\);return\}/);
+  assert.match(quickHistoryMarker, /slot\.replaceChildren\(marker\)/);
+  assert.doesNotMatch(quickHistoryMarker, /timeline\.(?:prepend|append)\(marker\)/);
+  const historyPager = app.slice(app.indexOf('function renderHistoryPager()'), app.indexOf('async function loadOlderHistoryPage('));
+  assert.match(historyPager, /^function renderHistoryPager\(\)\{\s*renderQuickHistoryMarker\(\);/);
+  assert.match(historyPager, /if\(!state\.fullHistoryMode\)return/);
+  const historyModeButton = app.slice(app.indexOf('function renderHistoryModeButton()'), app.indexOf('function renderQuickHistoryMarker()'));
+  assert.match(historyModeButton, /renderQuickHistoryMarker\(\)/);
   assert.match(app, /if\(!pager\?\.hasMore\)return/);
   assert.match(app, /thread\/turns\/list/);
   assert.match(app, /itemsView:'notLoaded'/);
@@ -155,7 +179,7 @@ test('composer keeps workspace selection in the primary new-thread flow and supp
   assert.match(app, /QUICK_HISTORY_HYDRATION_CONCURRENCY=2/);
   assert.match(app, /function sealedHydrateQuickHistory\(thread\)/);
   assert.match(app, /function sealedQuickTurnNeedsHydration\(threadId,turn,block=null\)/);
-  assert.match(app, /itemsView:mode==='full'\?'notLoaded':'summary'/);
+  assert.match(app, /const pagePending=officialHistoryPage\('thread\/turns\/list'.*itemsView:'summary'/);
   assert.match(app, /sealedHydrateHistoryTurn\(requestTurn,block,\{force:true,allowActive:true,maxPages:1\}\)/);
   assert.match(app, /function sealedResetHistoryPlaceholder/);
   assert.match(app, /sealedResetHistoryPlaceholder\(block,turn\)/);
@@ -175,7 +199,7 @@ test('composer keeps workspace selection in the primary new-thread flow and supp
   assert.match(pagedHistory, /source\?\.historyMode/);
   assert.match(pagedHistory, /toLowerCase\(\)==='legacy'/);
   assert.match(pagedHistory, /rpc\('thread\/read',\{threadId:id,includeTurns:true\}/);
-  assert.match(pagedHistory, /itemsView:mode==='full'\?'notLoaded':'summary'/);
+  assert.match(pagedHistory, /itemsView:'summary'/);
   assert.doesNotMatch(pagedHistory, /itemsView:'full'/);
   assert.match(app, /itemsView:'full'/);
   assert.match(app, /QUICK_HISTORY_PAGE_SIZE/);
@@ -225,7 +249,7 @@ test('composer keeps workspace selection in the primary new-thread flow and supp
   assert.match(app, /resyncAuthoritativeStateBeforeInitialRestore/);
   assert.match(app, /afterLoginBeforeInitialRestore/);
   assert.match(app, /scheduleTurnReconciliation/);
-  assert.match(app, /queueTerminalThreadRefresh\(threadKey\)/);
+  assert.match(app, /queueTerminalThreadRefresh\(threadKey,\{turnId:id\}\)/);
   assert.match(app, /queueTerminalThreadRefresh\(threadId,\{allowActive:true\}\)/);
   assert.match(app, /turns\/list',\{threadId,limit:3,sortDirection:'desc',itemsView:'notLoaded'\},\{timeoutMs:8_000\}/);
   assert.doesNotMatch(app, /desktopWriteProtection|controlDesktopGuardEnabled|桌面占用保护|Desktop ownership guard/);
@@ -286,7 +310,7 @@ test('composer keeps workspace selection in the primary new-thread flow and supp
   assert.match(app, /function invalidateThreadHistory/);
   assert.match(app, /function runThreadOperation/);
   assert.match(app, /threadOperationBusy/);
-  assert.match(app, /readThreadForUi\(id,\{force:force\|\|explicitSelection,signal:controller\.signal\}\)/);
+  assert.match(app, /readThreadForUi\(id,\{force,refresh:explicitSelection,signal:controller\.signal\}\)/);
   assert.doesNotMatch(app, /if\(!force\)await ensureThreadLoaded/);
   assert.doesNotMatch(protocol, /'turn\/diff\/updated'\s*:\s*'ignore'/);
   assert.match(app, /function appendProtocolWorkEvent/);
@@ -318,7 +342,7 @@ test('composer keeps workspace selection in the primary new-thread flow and supp
   assert.match(app, /const incomingIds=new Set/);
   assert.match(app, /pending=visibleBlocks\.some/);
   assert.match(css, /\.topbar\{min-width:0;max-width:100%;overflow:hidden\}/);
-  assert.match(css, /\.top-actions #openProtocolTop\{display:none\}/);
+  assert.doesNotMatch(css, /\.top-actions #openProtocolTop\{display:none\}/);
   assert.match(css, /\.approval-card-head/);
   assert.match(css, /\.approval-technical/);
 });
@@ -430,4 +454,80 @@ test('legacy and v2 approval decision vocabularies remain separate', () => {
   for (const decision of ['approved', 'approved_for_session', 'accept', 'acceptForSession']) assert.match(app, new RegExp(`decision\\s*:\\s*['\"]${decision}['\"]`), decision);
   assert.match(app, /action\s*:\s*['\"]accept['\"]\s*,\s*content\s*:/);
   assert.match(app, /_meta\s*:\s*null/);
+});
+
+test('protocol seal treats experimental currentTime/read as capability-gated across CLI releases', (t) => {
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'cweb-protocol-seal-test-'));
+  t.after(() => fs.rmSync(tempDir, { recursive: true, force: true }));
+
+  function writeFakeCodexBin(name, { includeCurrentTime }) {
+    const binPath = path.join(tempDir, name);
+    fs.writeFileSync(
+      binPath,
+      `#!/usr/bin/env node
+const fs = require('node:fs');
+const path = require('node:path');
+const args = process.argv.slice(2);
+const includeCurrentTime = ${JSON.stringify(Boolean(includeCurrentTime))};
+if (args[0] === '--version') {
+  console.log('codex-cli 0.171.0-fixture');
+  process.exit(0);
+}
+const out = args[args.indexOf('--out') + 1];
+const experimental = args.includes('--experimental');
+const reqMethods = ['thread/start', 'mcpServerStatus/list', 'mcpServer/resource/read', 'mcpServer/tool/call'];
+const serverReqMethods = ['item/commandExecution/requestApproval', ...(experimental && includeCurrentTime ? ['currentTime/read'] : [])];
+const serverNotifMethods = ['item/agentMessage/delta'];
+if (args[0] === 'app-server' && args[1] === 'generate-json-schema') {
+  fs.mkdirSync(out, { recursive: true });
+  const v = (method, ref) => ({
+    title: method,
+    properties: { id: {}, method: { enum: [method] }, params: ref ? { $ref: '#/definitions/' + ref } : { type: 'object' } },
+    required: ['id', 'method', 'params'],
+  });
+  const req = {
+    definitions: { ThreadStartParams: { type: 'object', properties: experimental ? { dynamicTools: {} } : {} } },
+    oneOf: reqMethods.map((m) => v(m, m === 'thread/start' ? 'ThreadStartParams' : null)),
+  };
+  const empty = { definitions: {}, oneOf: [] };
+  const sreq = { definitions: {}, oneOf: serverReqMethods.map((m) => v(m, null)) };
+  const snotif = { definitions: {}, oneOf: serverNotifMethods.map((m) => ({ title: m, properties: { method: { enum: [m] }, params: { type: 'object' } }, required: ['method', 'params'] })) };
+  fs.writeFileSync(path.join(out, 'ClientRequest.json'), JSON.stringify(req));
+  fs.writeFileSync(path.join(out, 'ClientNotification.json'), JSON.stringify(empty));
+  fs.writeFileSync(path.join(out, 'ServerRequest.json'), JSON.stringify(sreq));
+  fs.writeFileSync(path.join(out, 'ServerNotification.json'), JSON.stringify(snotif));
+  process.exit(0);
+}
+if (args[0] === 'app-server' && args[1] === 'generate-ts') {
+  fs.mkdirSync(path.join(out, 'v2'), { recursive: true });
+  const union = (arr) => arr.length ? arr.map((m) => '{ "method": ' + JSON.stringify(m) + ' }').join(' | ') : 'never';
+  fs.writeFileSync(path.join(out, 'ClientRequest.ts'), 'export type ClientRequest = ' + union(reqMethods) + ';');
+  fs.writeFileSync(path.join(out, 'ClientNotification.ts'), 'export type ClientNotification = never;');
+  fs.writeFileSync(path.join(out, 'ServerRequest.ts'), 'export type ServerRequest = ' + union(serverReqMethods) + ';');
+  fs.writeFileSync(path.join(out, 'ServerNotification.ts'), 'export type ServerNotification = ' + union(serverNotifMethods) + ';');
+  fs.writeFileSync(path.join(out, 'v2', 'ThreadItem.ts'), 'export type ThreadItem = { "type": "userMessage" } | { "type": "agentMessage" };');
+  process.exit(0);
+}
+process.exit(2);
+`,
+      { mode: 0o755 },
+    );
+    return binPath;
+  }
+
+  for (const includeCurrentTime of [false, true]) {
+    const binPath = writeFakeCodexBin(includeCurrentTime ? 'codex-with-time' : 'codex-without-time', { includeCurrentTime });
+    const res = spawnSync(process.execPath, [path.join(root, 'scripts/protocol-seal.mjs')], {
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, CWEB_PROTOCOL_SEAL_MODE: 'both', CWEB_CODEX_BIN: binPath },
+    });
+    assert.equal(res.status, 0, res.stderr || res.stdout);
+    assert.match(res.stdout, /PROTOCOL_DISPOSITION_SEALED_BOTH/);
+    const jsonText = res.stdout.slice(0, res.stdout.lastIndexOf('\nPROTOCOL_DISPOSITION_SEALED_BOTH'));
+    const report = JSON.parse(jsonText);
+    const exp = report.sealed.find((entry) => entry.mode === 'experimental');
+    assert.equal(exp?.dynamicToolsField, true);
+    assert.equal(exp?.currentTimeReadField, includeCurrentTime);
+  }
 });

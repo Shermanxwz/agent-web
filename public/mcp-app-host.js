@@ -2,13 +2,12 @@ import {
   MCP_APPS_PROTOCOL_VERSION, buildGrantedPermissions, buildIframeAllow, jsonRpcEnvelope,
   normalizeResourceCsp, safeExternalUrl, toolVisibleToApp, validateMcpAppResource,
 } from './mcp-app-core.js';
+import { findMcpServer } from './mcp-catalog.js';
 import { sandboxProxyUrl } from './mcp-sandbox-proxy.js';
 
 const MAX_SESSIONS = 32;
 const MAX_SESSION_REQUESTS = 32;
 const MAX_INVENTORY_CACHE = 64;
-const MAX_INVENTORY_ITEMS = 1000;
-const MAX_INVENTORY_PAGES = 20;
 const MAX_SLOT_HEIGHT = 1200;
 const MCP_RPC_TIMEOUT_MS = 45_000;
 const nativeFetch = window.fetch.bind(window);
@@ -168,22 +167,6 @@ function showError(card, error) {
   slot.replaceChildren(node);
 }
 
-async function paged(method, params, key) {
-  const all = [];
-  const seenCursors = new Set();
-  let cursor = null;
-  for (let page = 0; page < MAX_INVENTORY_PAGES; page += 1) {
-    const result = await rpc(method, { ...params, ...(cursor ? { cursor } : {}), limit: 100 });
-    const values = Array.isArray(result?.[key]) ? result[key] : [];
-    all.push(...values.slice(0, Math.max(0, MAX_INVENTORY_ITEMS - all.length)));
-    if (all.length >= MAX_INVENTORY_ITEMS || !result?.nextCursor) break;
-    const next = String(result.nextCursor);
-    if (seenCursors.has(next) || next === String(cursor || '')) break;
-    seenCursors.add(next); cursor = result.nextCursor;
-  }
-  return all;
-}
-
 async function inventory(threadId, server) {
   const key = `${threadId || ''}\u0000${server}`;
   const cached = inventoryCache.get(key);
@@ -191,8 +174,9 @@ async function inventory(threadId, server) {
   const pending = inventoryInFlight.get(key);
   if (pending) return pending;
   const task = (async () => {
-    const servers = await paged('mcpServerStatus/list', { detail: 'full', ...(threadId ? { threadId } : {}) }, 'data');
-    const value = servers.find((entry) => entry?.name === server) || null;
+    const value = await findMcpServer(page => rpc('mcpServerStatus/list', {
+      detail: 'full', limit: 100, ...(threadId ? { threadId } : {}), ...page,
+    }), server);
     if (!value) throw new Error(`MCP server is not available: ${server}`);
     inventoryCache.set(key, { at: Date.now(), value });
     while (inventoryCache.size > MAX_INVENTORY_CACHE) inventoryCache.delete(inventoryCache.keys().next().value);

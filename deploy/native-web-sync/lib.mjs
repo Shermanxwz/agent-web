@@ -41,13 +41,41 @@ export function manifest(root) {
   if(new Set(files).size!==files.length)fail('DUPLICATE_MANIFEST_PATH');
   return{hash:digest(text),files,text};
 }
+export function mergeCustomProviders(text, desired = [], previous = []) {
+  let current = { version: 1, providers: [] };
+  if (typeof text === 'string' && text.trim()) {
+    try { current = JSON.parse(text); } catch { fail('CUSTOM_PROVIDERS_INVALID'); }
+    if (!current || typeof current !== 'object' || Array.isArray(current) || !Array.isArray(current.providers)) fail('CUSTOM_PROVIDERS_INVALID');
+  }
+  if (!Array.isArray(desired) || !Array.isArray(previous)) fail('CUSTOM_PROVIDERS_INVALID');
+  const seen = new Set();
+  for (const p of desired) {
+    if (!p || typeof p !== 'object' || Array.isArray(p) || !/^[a-z0-9][a-z0-9_]{0,31}$/.test(String(p.id || ''))) fail('UNSAFE_PROVIDER_ID');
+    if (seen.has(p.id)) fail('DUPLICATE_PROVIDER_ID');
+    seen.add(p.id);
+  }
+  const managed = new Set([...previous, ...seen]);
+  const kept = current.providers.filter(p => {
+    if (!p || typeof p !== 'object' || Array.isArray(p) || typeof p.id !== 'string') fail('CUSTOM_PROVIDERS_INVALID');
+    return !managed.has(p.id);
+  });
+  return JSON.stringify({ version: 1, providers: [...kept, ...desired] }, null, 2) + '\n';
+}
 export function mergeManaged(current, desired, previous=[]) {
   const result={...current};for(const name of previous)if(!Object.hasOwn(desired,name))delete result[name];
   for(const[name,value]of Object.entries(desired)){if(!/^[A-Za-z0-9_.:@ -]{1,100}$/.test(name))fail('UNSAFE_MCP_NAME');Object.defineProperty(result,name,{value,enumerable:true,configurable:true,writable:true})}
   return result;
 }
 export function parseToml(text) {
-  return JSON.parse(run('python3',['-c','import sys,tomllib,json; print(json.dumps(tomllib.loads(sys.stdin.read())))'],{input:text}));
+  const program = `import sys,json
+try:
+    import tomllib
+except ModuleNotFoundError as error:
+    if error.name != 'tomllib':
+        raise
+    import tomli as tomllib
+print(json.dumps(tomllib.loads(sys.stdin.read())))`;
+  return JSON.parse(run('python3',['-c',program],{input:text}));
 }
 function valueToml(value) {
   if(typeof value==='string')return JSON.stringify(value);
@@ -101,4 +129,13 @@ export function supportProcess(args) {
   if(bin!=='node')return false;
   const file=args[1]||'';
   return file.endsWith('/src/server.mjs')||file.endsWith('/src/collection-worker.mjs')||file.endsWith('/src/collection-sdk-call.mjs')||/\/(?:codex|cli)\.js$/.test(file)||path.basename(file)==='codex'&&args.includes('app-server');
+}
+
+// Install only locked production dependencies inside the validation snapshot.
+// Never borrow mutable modules from the running gateway or execute package hooks.
+export function snapshotDependencyArgs(root) {
+  const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
+  if(!Object.keys(pkg.dependencies||{}).length)return null;
+  if(!fs.existsSync(path.join(root,'package-lock.json')))fail('RUNTIME_LOCKFILE_REQUIRED');
+  return ['ci','--omit=dev','--ignore-scripts','--no-audit','--no-fund'];
 }

@@ -93,8 +93,20 @@ test('conversation reconciliation detects a missing prompt, reordered messages a
 });
 
 test('detached item nodes cannot swallow new live updates after a turn block is replaced', () => {
-  const detached={isConnected:false},connected={isConnected:true},state={liveItems:new Map([['old',detached],['new',connected]])},context=vm.createContext({state});
-  vm.runInContext(app.split('\n').find(s=>s.startsWith('function findItem(')),context);assert.equal(context.findItem('old'),null);assert.equal(state.liveItems.has('old'),false);assert.equal(context.findItem('new'),connected);
+  const detached={isConnected:false},connected={isConnected:true},state={liveItems:new Map([['old',detached],['new',connected]])},context=vm.createContext({state,$:()=>null});
+  vm.runInContext(app.slice(app.indexOf('function findItem('),app.indexOf('function findLiveItemNode(')),context);
+  assert.equal(context.findItem('old'),null);assert.equal(state.liveItems.has('old'),false);assert.equal(context.findItem('new'),connected);
+});
+
+test('a repeated history item id can only patch the turn named by the event', () => {
+  const previous = { isConnected:true, closest:()=>({dataset:{turnId:'earlier'}}) }, current = { isConnected:true };
+  const state = { liveItems:new Map([['item-1',previous]]) };
+  const block = { querySelector:()=>current };
+  const context = vm.createContext({state, CSS:{escape:s=>s}, $:()=>({querySelector:sel=>sel.includes('later')?block:null})});
+  vm.runInContext(app.slice(app.indexOf('function findItem('),app.indexOf('function findLiveItemNode(')),context);
+  assert.equal(context.findItem('item-1','later'),current);
+  assert.equal(context.findItem('item-1','earlier'),previous);
+  assert.equal(context.findItem('item-1','unloaded'),null);
 });
 
 test('a repeated cursor cannot create an unbounded read loop', async () => {
@@ -156,13 +168,45 @@ test('truncated JSON bodies report invalid responses instead of silently removin
 
 test('completed official summaries stay lazy; only active or unloaded turns need a bounded preview', () => {
   const state = { activeTurnId: 'active', historyHydratedTurns: new Set() };
-  const context = vm.createContext({ state, sealedHistoryTurnKey: (a, b) => `${a}:${b}`, sealedCachedTurnItems: () => null });
+  const context = vm.createContext({ state, sealedHistoryTurnKey: (a, b) => `${a}:${b}`, sealedCachedTurnItems: () => null, sealedIsTerminalTurn: turn => turn.status === 'completed' });
   vm.runInContext(app.split('\n').find(s => s.startsWith('function sealedQuickTurnNeedsHydration(')), context);
   assert.equal(context.sealedQuickTurnNeedsHydration('thread', { id: 'done', itemsView: 'summary' }), false);
   assert.equal(context.sealedQuickTurnNeedsHydration('thread', { id: 'old', itemsView: 'notLoaded' }), true);
   assert.equal(context.sealedQuickTurnNeedsHydration('thread', { id: 'active', itemsView: 'summary' }), true);
+  assert.equal(context.sealedQuickTurnNeedsHydration('thread', { id: 'missing', status: 'completed', itemsView: 'summary', items: [{ type: 'userMessage' }] }), true);
+  assert.equal(context.sealedQuickTurnNeedsHydration('thread', { id: 'answer', status: 'completed', itemsView: 'summary', items: [{ type: 'agentMessage' }] }), false);
   state.historyHydratedTurns.add('thread:active');
   assert.equal(context.sealedQuickTurnNeedsHydration('thread', { id: 'active', itemsView: 'summary' }), false);
+});
+
+test('terminal preview merges do not consume live content before it is committed', () => {
+  const state={liveTurnItems:new Map([['thread:turn',new Map([['answer',{id:'answer',type:'agentMessage',text:'好。'}]])]])};
+  const context=vm.createContext({state,mergeTurnItems,liveTurnKey:(a,b)=>`${a}:${b}`,statusKey:v=>v,SEALED_TERMINAL_TURN_STATUSES:new Set(['completed']),sealedHistorySummaryTurn:()=>true,forgetLiveTurnItems(){throw Error('preview must not consume live items')}});
+  vm.runInContext(app.split('\n').find(s=>s.startsWith('function mergeLiveItemsIntoTurn(')),context);
+  const terminal={id:'turn',status:'completed',itemsView:'notLoaded',items:[]};
+  assert.equal(context.mergeLiveItemsIntoTurn('thread',terminal).items[0].text,'好。');
+  assert.equal(context.mergeLiveItemsIntoTurn('thread',terminal).items[0].text,'好。');
+});
+
+test('a new item invalidates both the cached history and the hydrated marker', () => {
+  const state={historyTurnItemsCache:new Map([['thread:turn',[]]]),historyHydratedTurns:new Set(['thread:turn']),historyTurnItemVersions:new Map()};
+  const context=vm.createContext({state,MAX_HISTORY_ITEM_VERSIONS:512,sealedHistoryTurnKey:(a,b)=>`${a}:${b}`,sealedHistoryTurnVersion:()=>0});
+  vm.runInContext(app.split('\n').find(s=>s.startsWith('function sealedInvalidateTurnItemCache(')),context);
+  context.sealedInvalidateTurnItemCache('thread','turn');
+  assert.equal(state.historyHydratedTurns.has('thread:turn'),false);
+  assert.equal(state.historyTurnItemsCache.has('thread:turn'),false);
+});
+
+test('terminal delivery reconciliation renders the preserved turn, not an empty status snapshot', async () => {
+  const attempt={threadId:'thread',sentAt:Date.now(),startedIds:new Set(),knownTurnIds:new Set(),clientUserMessageId:'client'};
+  const current={id:'turn',status:'completed',itemsView:'summary',items:[{id:'answer',type:'agentMessage',text:'好。'}]};
+  const state={pendingSubmission:attempt,deliveryReconcileInFlight:false,currentThread:{id:'thread',turns:[current]},fullHistoryMode:false};
+  const rendered=[],forgottenPlans=[],context=vm.createContext({state,Date,DELIVERY_CONFIRM_TIMEOUT_MS:60000,hasRequest:()=>true,rpc:async()=>({data:[{id:'turn',status:'completed',itemsView:'notLoaded',items:[]}]}),findPendingSubmissionTurn:page=>page.data[0],mergeCompletedTurn(){},mergeLiveItemsIntoTurn:(_id,t)=>t,turnIsActiveForDelivery:()=>false,adoptPendingTurnBlock(){},observeTurnCompleted(){},confirmWebSubmission(){state.pendingSubmission=null},forgetOfficialPlan:id=>forgottenPlans.push(id),sealedHistoryTurn:()=>current,sealedReplaceTurnBlock:(turn,opts)=>rendered.push({turn,opts}),sealedHydrateQuickHistory:async()=>{},renderThreads(){},updateStatus(){},historyPageRows:p=>p.data,schedulePendingReconciliation(){},console});
+  vm.runInContext(app.split('\n').find(s=>s.startsWith('function sameThread(')),context);
+  vm.runInContext(app.split('\n').find(s=>s.startsWith('async function reconcilePendingSubmission(')),context);
+  await context.reconcilePendingSubmission(attempt);
+  assert.deepEqual(forgottenPlans,['turn']);
+  assert.equal(rendered[0].turn.items[0].text,'好。');assert.equal(rendered[0].opts.preserveOptimistic,true);
 });
 
 test('live updates do not mislabel incomplete official history as fully loaded', () => {
@@ -186,4 +230,16 @@ test('a terminal answer-only snapshot retains the earlier live user input before
   vm.runInContext(app.split('\n').find(s => s.startsWith('function mergeLiveItemsIntoTurn(')), context);
   const merged = context.mergeLiveItemsIntoTurn('thread', { id: 'turn', status: 'completed', items: [answer] });
   assert.deepEqual(Array.from(merged.items, item => item.id), ['user', 'answer']);
+});
+
+test('navigation placeholders preserve local steering ownership until authoritative history arrives', () => {
+  let marker={threadId:'thread',turnId:'active'};
+  const state={},context=vm.createContext({state,readLocalTurnMarker:()=>marker,
+    forgetLocalTurn:()=>{marker=null},activeTurnRecord:turn=>turn.status==='inProgress'});
+  vm.runInContext(app.split('\n').find(line=>line.startsWith('function localTurnForThread(')),context);
+  assert.equal(context.localTurnForThread({id:'thread',turns:[],cwebHistoryPending:true}),null);
+  assert.ok(marker,'an empty loading surface is not proof that work ended');
+  assert.equal(context.localTurnForThread({id:'thread',turns:[{id:'active',status:'inProgress'}]}),'active');
+  assert.equal(context.localTurnForThread({id:'thread',turns:[{id:'active',status:'completed'}]}),null);
+  assert.equal(marker,null,'authoritative completion still releases ownership');
 });

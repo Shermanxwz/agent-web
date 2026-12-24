@@ -7,6 +7,7 @@ export function installViewportSizing(win = window, root = document.documentElem
   const clear = () => {
     root.style.removeProperty('--cweb-viewport-height');
     root.style.removeProperty('--cweb-viewport-top');
+    root.removeAttribute('data-compact-viewport');
   };
   function update() {
     frame = null;
@@ -17,6 +18,7 @@ export function installViewportSizing(win = window, root = document.documentElem
     if (!Number.isFinite(height) || height <= 0) return;
     root.style.setProperty('--cweb-viewport-height', `${height}px`);
     root.style.setProperty('--cweb-viewport-top', `${Math.max(0, viewport?.offsetTop || 0)}px`);
+    root.toggleAttribute('data-compact-viewport', height <= 420);
   }
   function schedule() {
     if (frame === null) frame = win.requestAnimationFrame(update);

@@ -42,6 +42,8 @@ export function extractPlanModeState(value, fallbackThreadId = '') {
     threadSettings?.collaboration_mode,
     settings?.collaborationMode,
     settings?.collaboration_mode,
+    thread?.collaborationMode,
+    thread?.collaboration_mode,
     thread?.settings?.collaborationMode,
     thread?.settings?.collaboration_mode,
   ];
@@ -61,13 +63,14 @@ export function extractPlanModeState(value, fallbackThreadId = '') {
   };
 }
 
-export function buildCollaborationMode(mode, model = 'gpt-5', reasoningEffort = null) {
+export function buildCollaborationMode(mode, model, reasoningEffort = null) {
   const normalized = normalizePlanMode(mode);
   if (!normalized) throw new TypeError(`Unsupported collaboration mode: ${mode}`);
+  if (!String(model || '').trim()) throw new TypeError('Please select a model first.');
   return {
     mode: normalized,
     settings: {
-      model: String(model || 'gpt-5'),
+      model: String(model),
       reasoning_effort:
         reasoningEffort === undefined || reasoningEffort === '' ? null : reasoningEffort,
       developer_instructions: null,

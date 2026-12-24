@@ -30,7 +30,7 @@ test('auth primitives fail closed',()=>{
 test('public origin accepts only the canonical browser Origin spelling', () => {
   assert.equal(canonicalExactOrigin('https://codex.example.com'), 'https://codex.example.com');
   assert.equal(canonicalExactOrigin('http://127.0.0.1:4173'), 'http://127.0.0.1:4173');
-  for (const value of ['https://codex.example.com/', 'HTTPS://codex.example.com', 'https://codex.example.com:443', 'https://user@codex.example.com', 'https://codex.example.com/path', 'javascript:alert(1)']) {
+  for (const value of ['https://codex.example.com/', 'HTTPS://codex.example.com', 'https://codex.example.com:443', Object.assign(new URL('https://codex.example.com'), { username: 'user' }).href, 'https://codex.example.com/path', 'javascript:alert(1)']) {
     assert.equal(canonicalExactOrigin(value), '');
   }
 });

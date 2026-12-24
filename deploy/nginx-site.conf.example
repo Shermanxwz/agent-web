@@ -31,6 +31,16 @@ server {
         proxy_pass http://127.0.0.1:4173;
     }
 
+    location ~ ^/api/(gemini|dots|muse)/upload$ {
+        client_max_body_size 50m;
+        proxy_pass http://127.0.0.1:4173;
+    }
+
+    location = /api/external-queue {
+        client_max_body_size 16m;
+        proxy_pass http://127.0.0.1:4173;
+    }
+
     location = /api/rpc {
         client_max_body_size 16m;
         proxy_pass http://127.0.0.1:4173;

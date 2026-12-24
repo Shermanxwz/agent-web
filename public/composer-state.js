@@ -11,15 +11,18 @@ export class DraftStore {
     try { return String(this.storage?.getItem(this.key(scope)) || ''); } catch { return ''; }
   }
   save(scope, text) {
-    const value = String(text || ''); this.memory.set(scope, value);
+    const value = String(text || '');
+    if (!this.storage) { this.memory.set(scope, value); return false; }
     try {
       if (value) this.storage?.setItem(this.key(scope), value); else this.storage?.removeItem(this.key(scope));
+      // Successful writes are shared between tabs. Cache only unsaved text.
+      this.memory.delete(scope);
       return true;
-    } catch { return false; }
+    } catch { this.memory.set(scope, value); return false; }
   }
   clear(scope) { this.memory.delete(scope); try { this.storage?.removeItem(this.key(scope)); } catch { /* optional storage */ } }
   saveAttachments(scope, items) {
-    const ready = items.filter(item => item.remotePath).map(item => ({ id: item.id, uploadId: item.uploadId, name: item.name, type: item.type, size: item.size, isImage: Boolean(item.isImage), remotePath: item.remotePath }));
+    const ready = items.filter(item => item.remotePath).map(item => ({ id: item.id, uploadId: item.uploadId, name: item.name, type: item.type, size: item.size, isImage: Boolean(item.isImage), remotePath: item.remotePath, ...(item.localImagePreviewReady === true ? { localImagePreviewReady: true } : {}) }));
     try { const key = `${this.key(scope)}:attachments`; if (ready.length) this.storage?.setItem(key, JSON.stringify(ready)); else this.storage?.removeItem(key); } catch { /* optional storage */ }
   }
   readAttachments(scope) {
@@ -27,6 +30,21 @@ export class DraftStore {
       const items = JSON.parse(this.storage?.getItem(`${this.key(scope)}:attachments`) || '[]');
       return Array.isArray(items) ? items.filter(item => item && typeof item.remotePath === 'string' && item.remotePath.startsWith('/') && !item.remotePath.includes('\0') && typeof item.name === 'string').slice(0, 10) : [];
     } catch { return []; }
+  }
+  removeAttachments(scope, submitted = [], { clearAll = false } = {}) {
+    const existing = this.readAttachments(scope);
+    if (!existing.length) return [];
+    if (clearAll) { this.saveAttachments(scope, []); return []; }
+    const keys = new Set();
+    for (const item of Array.isArray(submitted) ? submitted : []) {
+      if (typeof item === 'string') { if (item) keys.add(item); continue; }
+      if (!item || typeof item !== 'object') continue;
+      for (const field of [item.id, item.uploadId, item.remotePath]) if (field) keys.add(String(field));
+    }
+    if (!keys.size) return existing;
+    const remaining = existing.filter(item => ![item.id, item.uploadId, item.remotePath].some(field => field && keys.has(String(field))));
+    if (remaining.length !== existing.length) this.saveAttachments(scope, remaining);
+    return remaining;
   }
 }
 

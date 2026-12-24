@@ -4,7 +4,20 @@ import {
   classifyOfficialActivity,
   inferOfficialActiveTurnId,
   isActiveOfficialStatus,
+  interruptTurnTarget,
 } from '../public/live-activity.js';
+
+test('stop works for reopened native and external turns without claiming ownership', () => {
+  for (const turnId of ['native-turn', 'turn-ext-agy', 'turn-ext-dsh']) {
+    const thread = {id:'t',status:{type:'active'},turns:[{id:turnId,status:'inProgress'}]};
+    assert.deepEqual(interruptTurnTarget({thread}),{threadId:'t',turnId});
+    assert.equal(interruptTurnTarget({thread,writable:false}),null);
+    assert.equal(interruptTurnTarget({thread,navigating:true}),null);
+    thread.turns[0].status='completed';
+    assert.equal(interruptTurnTarget({thread,officialTurnId:turnId}),null);
+  }
+  assert.equal(interruptTurnTarget({thread:{id:'t',status:'active',turns:[]}}),null);
+});
 
 const thread = {
   id: 'thread-1',
@@ -43,7 +56,7 @@ test('official activity classifier follows a foreign turn without claiming Web o
   assert.equal(completed.turnId, 'turn-foreign');
 });
 
-test('thread/status/changed active is sufficient even though the official event has no turnId', () => {
+test('thread/status/changed active does not identify an old completed turn as running', () => {
   const activeThread = { ...thread, status: { type: 'active', activeFlags: [] }, turns: [...thread.turns, { id: 'turn-latest', status: 'completed' }] };
   const event = classifyOfficialActivity({
     method: 'thread/status/changed',
@@ -51,8 +64,8 @@ test('thread/status/changed active is sufficient even though the official event 
   }, { currentThreadId: 'thread-1', thread: activeThread });
   assert.equal(event.kind, 'threadStatus');
   assert.equal(event.active, true);
-  assert.equal(event.turnId, 'turn-latest');
-  assert.equal(inferOfficialActiveTurnId(activeThread), 'turn-latest');
+  assert.equal(event.turnId, null);
+  assert.equal(inferOfficialActiveTurnId(activeThread), null);
   assert.equal(isActiveOfficialStatus({ type: 'active', activeFlags: [] }), true);
 
   const noHistory = classifyOfficialActivity({

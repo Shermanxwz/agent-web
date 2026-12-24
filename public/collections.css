@@ -1,65 +1,87 @@
 /* Collection navigation has a single visual hierarchy: collection, then chats.
    Keep its styles here instead of layering sidebar overrides in product.css. */
-.collection-context-badge{display:inline-block;max-width:min(34vw,280px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle;color:var(--muted);font-size:12px}
-.collections-section{display:flex;flex-direction:column;gap:6px;margin:0 2px 14px;padding-bottom:12px;border-bottom:1px solid var(--line);min-width:0}
-.collections-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 4px}
-.collections-heading-copy{min-width:0}
-.collections-title{color:var(--muted);font-size:12px;font-weight:600}
-.collections-heading-actions{display:flex;gap:2px}
-.collections-icon-button{display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer;font-size:18px;line-height:1}
-.collections-icon-button:hover{background:var(--hover);color:var(--text)}
-.collections-normal-workspace{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;margin-bottom:8px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:var(--muted);font-size:13px;text-align:left;cursor:pointer}
-.collections-normal-workspace::before{content:'←';font-size:16px}
-.collections-normal-workspace:hover{background:var(--hover);color:var(--text)}
-.collections-list{display:flex;flex-direction:column;gap:4px;min-width:0}
-.collection-card{position:relative;min-width:0;z-index:0}
-.collection-card:focus-within,.collection-card.collection-card-open{z-index:20}
-.collection-card-head{display:grid;grid-template-columns:24px minmax(0,1fr);align-items:center;gap:4px;min-height:42px;padding:4px 38px 4px 4px;border-radius:9px}
-.collection-card-head:hover{background:var(--soft)}
-.collection-card[data-current="true"]>.collection-card-head{background:var(--hover)}
-.collection-toggle{display:grid;place-items:center;width:24px;min-height:32px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--muted);cursor:pointer}
-.collection-toggle:hover{background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--text)}
-.collection-chevron{display:block;font-size:18px;line-height:1}
-.collection-card-copy{display:flex;flex-direction:column;justify-content:center;gap:2px;min-width:0;min-height:32px;margin:0;padding:3px 2px;border:0;border-radius:4px;background:transparent;color:var(--text);text-align:left;cursor:pointer}
-.collection-name{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;line-height:1.5;font-weight:600}
-.collection-meta{color:var(--muted);font-size:11px;line-height:1.35}
-.collection-status-deleting .collection-meta{color:var(--warn)}
-.collection-status-delete_failed .collection-meta{color:var(--bad)}
-
-/* Native disclosure stays in flow so its menu cannot be clipped by the sidebar. */
-.collection-card-actions{display:block;padding:0}
-.collection-actions-summary{position:absolute;right:4px;top:5px;display:grid;place-items:center;width:32px;min-height:32px;padding:0;border:0;border-radius:7px;background:transparent;color:var(--muted);cursor:pointer;font-size:0;line-height:1;list-style:none;user-select:none}
-.collection-actions-summary::-webkit-details-marker,.collection-actions-summary::marker{display:none}
-.collection-actions-summary::before{content:'⋯';font-size:20px;line-height:1}
-.collection-actions-summary:hover,.collection-card-actions[open]>.collection-actions-summary{background:color-mix(in srgb,var(--text) 7%,transparent);color:var(--text)}
-.collection-action-menu{display:grid;gap:2px;margin:4px 4px 8px 28px;padding:5px;border:1px solid var(--line);border-radius:10px;background:var(--panel);box-shadow:0 4px 14px rgb(0 0 0 / 6%)}
-.collection-action{display:flex;align-items:center;justify-content:flex-start;min-width:0;min-height:34px;padding:0 10px;border:0;border-radius:6px;background:transparent;color:var(--text);font-size:12px;text-align:left;cursor:pointer}
-.collection-action:hover{background:var(--soft)}
-.collection-action.danger{color:var(--bad)}
-.collection-action:disabled,.collection-new-thread:disabled{cursor:not-allowed;opacity:.5}
-.collection-card-primary-actions{padding:3px 4px 0 28px}
-.collection-new-thread{display:flex;align-items:center;gap:8px;width:100%;min-height:36px;padding:0 8px;border:0;border-radius:8px;background:transparent;color:var(--muted);font-size:12px;font-weight:500;text-align:left;cursor:pointer}
-.collection-new-thread::before{content:'+';font-size:18px;font-weight:400;line-height:1}
-.collection-new-thread:hover:not(:disabled){background:var(--soft);color:var(--text)}
-.collection-card-body{display:flex;flex-direction:column;gap:6px;padding:0 4px 6px 28px;min-width:0}
-.collection-thread-host{display:block;min-width:0;position:relative;z-index:1}
-.collection-thread-host .thread-menu-wrap{z-index:30}
-.collection-thread-host[hidden]{display:none}
-.collection-thread-host .section-label{padding:0 8px}
-.collection-thread-host .thread{padding:9px 8px}
-.collection-thread-host .thread-list>.thread-meta{margin:0;padding:10px 8px!important}
-.collection-note,.collections-note{color:var(--muted);font-size:12px;line-height:1.5}
-.collection-note{padding:8px}
-.collection-usage{padding:4px 8px 2px 36px;color:var(--muted);font-size:11px;line-height:1.5;overflow-wrap:anywhere}
-.collection-inline-error{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:8px 8px 8px 36px;color:var(--bad);font-size:12px;line-height:1.4;overflow-wrap:anywhere}
-.collections-retry{display:inline-flex;align-items:center;justify-content:center;min-height:32px;padding:0 9px;border:1px solid color-mix(in srgb,var(--bad) 35%,var(--line));border-radius:8px;background:transparent;color:var(--bad);font-size:12px;cursor:pointer;white-space:nowrap}
-.collections-state{display:flex;align-items:center;gap:8px;padding:9px 5px;color:var(--muted);font-size:12px;line-height:1.5}
-.collections-state.error{color:var(--bad);align-items:flex-start;flex-direction:column}
+.collection-context-badge{display:inline-flex;align-items:center;gap:4px;max-width:min(34vw,260px);padding:1px 7px;border-radius:999px;background:color-mix(in srgb,var(--accent) 12%,transparent);border:1px solid color-mix(in srgb,var(--accent) 26%,var(--line));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:middle;color:var(--text);font-size:11.5px;font-weight:550;line-height:1.5;transition:background-color .15s ease,border-color .15s ease}
+.collection-context-badge.is-clickable{cursor:pointer}
+.collection-context-badge.is-clickable:hover{background:color-mix(in srgb,var(--accent) 20%,transparent);border-color:color-mix(in srgb,var(--accent) 45%,var(--line))}
+.thread-collection-tag{display:inline-flex;align-items:center;gap:2px;margin-left:6px;padding:0 6px;border-radius:999px;background:var(--soft);border:1px solid var(--line);color:var(--muted);font-size:10.5px;line-height:1.55;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#collectionTools:not([hidden]) { display:flex; align-items:center; margin-left:auto; gap:3px; flex:none }
+#collectionTools button, .collections-section button {
+  display:inline-flex; align-items:center; justify-content:center; gap:5px; min-width:0; padding:0;
+  border:0; background:transparent; color:var(--muted); border-radius:8px; cursor:pointer;
+  font:inherit; font-size:12px; font-weight:520; line-height:1.4; text-align:left; touch-action:manipulation;
+}
+#collectionTools button, .collections-section :is(.collection-new-thread,.collection-actions-summary,.collection-thread-menu-btn) {
+  min-height:32px; white-space:nowrap; flex:none;
+}
+#collectionTools svg, .collections-section svg { flex:none; pointer-events:none }
+#collectionTools .collection-create { background:var(--soft); color:var(--text); padding:0 9px 0 6px; font-weight:600 }
+#collectionTools .collections-icon-button, .collections-section :is(.collection-actions-summary,.collection-thread-menu-btn) { width:32px }
+.collections-section { min-width:0; display:flex; flex-direction:column }
+.collection-card { min-width:0; position:relative; padding:3px 0; color:var(--text) }
+.collection-card + .collection-card { border-top:1px solid var(--line); margin-top:4px; padding-top:7px }
+.collection-card-head, .collection-thread-row { display:grid; grid-template-columns:minmax(0,1fr) auto auto; align-items:center; gap:2px }
+.collections-section .collection-toggle { min-height:36px; justify-content:flex-start; gap:7px; padding:4px 6px; color:var(--text); font-size:14px; font-weight:630 }
+.collection-toggle svg { width:15px; height:15px; color:var(--muted); transition:transform .15s ease }
+.collection-toggle[aria-expanded=true] svg { transform:rotate(90deg) }
+.collection-name-text, .collection-thread-title-text { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.collection-count { flex:none; color:var(--muted); font-size:11px; font-weight:550; font-variant-numeric:tabular-nums; padding:0 5px; line-height:17px; border-radius:6px; background:var(--soft) }
+.collections-section .collection-new-thread { padding:0 7px; font-size:11.5px }
+.collection-card-body { margin:2px 0 3px 13px; border-left:1px solid var(--line); padding-left:7px }
+.collection-inline-threads { display:grid; gap:2px }
+.collection-thread-row { grid-template-columns:minmax(0,1fr) auto; border-radius:9px; position:relative }
+.collection-thread-row.active { background:color-mix(in srgb,var(--ok) 10%,var(--panel)) }
+.collection-thread-row.active::before { content:""; position:absolute; left:-8px; height:55%; width:2px; border-radius:2px; background:var(--ok) }
+.collections-section .collection-thread-open { min-height:38px; padding:6px 6px 6px 9px; justify-content:space-between; gap:10px; font-size:12.5px; color:var(--text) }
+.collection-thread-title { display:flex; align-items:center; gap:5px; min-width:0 }
+.collection-thread-meta { font-size:10.5px; color:var(--muted); font-weight:430; white-space:nowrap; font-variant-numeric:tabular-nums }
+.collection-action-menu, .collection-thread-menu {
+  position:fixed; inset:auto; margin:0; box-sizing:border-box; padding:5px; width:min(234px,calc(100vw - 16px));
+  border:1px solid var(--line); border-radius:12px; background:var(--panel); color:var(--text);
+  box-shadow:0 12px 32px rgb(0 0 0 / 18%),0 2px 6px rgb(0 0 0 / 8%); overflow:auto; overscroll-behavior:contain;
+}
+.collection-thread-menu { width:min(164px,calc(100vw - 16px)) }
+.collections-section :is(.collection-action-menu,.collection-thread-menu):not([popover]) {
+  position:static; grid-column:1/-1; justify-self:end; width:100%; box-shadow:none; background:var(--soft)
+}
+.collections-section .collection-action { width:100%; justify-content:space-between; padding:6px 10px; min-height:36px; color:var(--text); font-size:12.5px; gap:8px }
+.collections-section .collection-action.danger { color:var(--bad); margin-top:4px }
+.collection-action-note { font-size:10.5px; color:var(--muted); font-weight:440; text-align:right }
+#collectionTools button:disabled, .collections-section button:disabled { opacity:.5; cursor:default }
+#collectionTools button:focus-visible, .collections-section button:focus-visible { outline:2px solid var(--accent); outline-offset:-2px }
+@media(hover:hover) {
+  #collectionTools button:hover:not(:disabled), .collections-section button:hover:not(:disabled) { background:var(--hover); color:var(--text) }
+  .collections-section .collection-action.danger:hover:not(:disabled) { color:var(--bad); background:var(--badBg) }
+}
+.collections-section :is(.collection-actions-summary,.collection-thread-menu-btn)[aria-expanded=true] { background:var(--hover); color:var(--text) }
+.collections-state,.collection-usage,.collection-inline-error,.collection-empty-threads {
+  display:flex; gap:6px; align-items:center; color:var(--muted); font-size:12px; line-height:1.6; padding:7px 9px; overflow-wrap:anywhere
+}
+.collection-usage { padding:2px 12px 5px 29px; font-size:11.5px }
+.collection-inline-error,.collections-state.error { color:var(--bad) }
+.collections-section .collections-retry { flex:none; min-height:32px; padding:4px 9px; background:var(--soft); color:var(--text) }
+@media(pointer:coarse), (max-width:760px) {
+  #collectionTools button,.collections-section :is(.collection-new-thread,.collection-toggle,.collection-thread-open,.collection-actions-summary,.collection-thread-menu-btn,.collection-action) { min-height:44px }
+  #collectionTools .collections-icon-button,.collections-section :is(.collection-actions-summary,.collection-thread-menu-btn) { width:40px }
+  .collection-thread-row .collection-thread-open { font-size:13px; gap:6px; flex-wrap:wrap }
+  .collection-thread-meta { font-size:11px }
+  .collections-section .collection-action { font-size:14px }
+  .collection-card-body { padding-left:5px }
+  .collection-thread-row.active::before { left:-6px }
+  .collections-section .collection-new-thread { padding:0 5px }
+  .collections-section .collection-toggle { gap:5px; padding:4px }
+}
+@media(max-width:360px) {
+  .collection-card-head .collection-new-thread { width:40px }
+  .collection-new-thread span { display:none }
+}
 
 /* Collection forms use one rhythm and a generous editing area. */
-.collection-modal{z-index:90}
-.collection-modal-card{width:min(560px,calc(100vw - 28px));border-radius:12px;padding:20px}
-.collection-modal-card h2{margin:0;font-size:18px;line-height:1.3}
+/* Match the app modal shell and keep the active field above the keyboard. */
+.modal.collection-modal{z-index:90;inset:var(--cweb-viewport-top,0px) 0 auto;height:var(--cweb-viewport-height,100dvh);padding:12px;box-sizing:border-box}
+.modal.collection-modal .collection-modal-card{width:min(510px,100%);max-height:calc(var(--cweb-viewport-height,100dvh) - 28px);min-width:0;overflow:auto;overscroll-behavior:contain;box-sizing:border-box;border-radius:16px;padding:18px 20px 20px}
+.modal.collection-modal .collection-modal-card .modal-head{display:flex;align-items:center;gap:12px;min-width:0;padding:0;margin:0 0 10px}
+.modal.collection-modal .collection-modal-card h2{margin:0;min-width:0;font-size:17px;line-height:1.35;overflow-wrap:anywhere}
+.collection-modal-card .icon-button{flex:none;margin-left:auto;min-width:38px;min-height:38px}
 .collection-form-label{display:flex;flex-direction:column;gap:7px;margin-top:16px;color:var(--muted);font-size:12px;line-height:1.35}
 .collection-form-label input{width:100%;min-height:44px;box-sizing:border-box;padding:0 12px;border:1px solid var(--line);border-radius:12px;background:var(--panel);font-size:13px}
 .collection-form-label input:focus{border-color:var(--accent);outline:2px solid color-mix(in srgb,var(--accent) 18%,transparent);outline-offset:1px}
@@ -69,70 +91,78 @@
 .collection-memory-status{margin:0;color:var(--muted);font-size:12px;line-height:1.45;overflow-wrap:anywhere}
 .collection-memory-status.success{color:var(--ok)}
 .collection-memory-status.error{color:var(--bad)}
-.collection-memory-label{display:block;margin-top:14px;color:var(--muted);font-size:12px;line-height:1.35}
 .collection-memory-textarea{display:block;width:100%;min-height:280px;margin-top:7px;box-sizing:border-box;resize:vertical;padding:12px;border:1px solid var(--line);border-radius:12px;background:var(--panel);font-size:13px;line-height:1.6}
 .collection-memory-textarea:focus{border-color:var(--accent);outline:2px solid color-mix(in srgb,var(--accent) 18%,transparent);outline-offset:1px}
 .collection-memory-textarea:read-only{background:var(--soft);cursor:default}
 .collection-memory-counter{display:block;margin-top:6px;color:var(--muted);font-size:12px;line-height:1.35;text-align:right}
-.collection-legacy-memory-mount{margin-top:14px}
-.collection-legacy-memories{border:1px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--soft) 58%,var(--panel));padding:0 12px}
-.collection-legacy-summary{min-height:38px;display:flex;align-items:center;color:var(--muted);font-size:12px;font-weight:650;cursor:pointer;list-style:none}
-.collection-legacy-summary::-webkit-details-marker,.collection-legacy-summary::marker{display:none}
-.collection-legacy-summary::before{content:'›';display:inline-block;width:16px;color:var(--muted);font-size:16px;transition:transform .15s ease}
-.collection-legacy-memories[open]>.collection-legacy-summary::before{transform:rotate(90deg)}
-.collection-legacy-note{margin:0 0 10px;color:var(--muted);font-size:12px;line-height:1.5}
-.collection-legacy-list{display:flex;flex-direction:column;gap:8px;padding-bottom:12px}
-.collection-legacy-item{padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
-.collection-legacy-name{margin:0;color:var(--text);font-size:12px;line-height:1.4}
-.collection-legacy-content{margin:6px 0 0;max-height:160px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted);font:12px/1.5 inherit}
-.collection-modal-card .modal-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:16px}
-.collection-modal-card .modal-actions>*{min-height:44px;border-radius:12px;font-size:13px}
-.collection-modal-card .icon-button{min-width:40px;min-height:40px;border-radius:10px}
-.collection-modal-card .error{font-size:12px;line-height:1.4;min-height:17px;margin:8px 0 0}
-
+.modal.collection-modal .collection-modal-card .modal-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;margin:14px 0 0;flex-wrap:wrap}
+.modal.collection-modal .collection-modal-card .modal-actions button{min-height:42px;border-radius:11px;font-size:13px}
+.modal.collection-modal .collection-modal-card .collection-memory-textarea{min-height:clamp(105px,calc(var(--cweb-viewport-height,100dvh) - 293px),285px);padding:12px;font-size:14px;margin-top:14px}
+.modal.collection-modal .collection-modal-card .collection-memory-counter{margin:0 auto 0 0;min-height:0}
+.collection-modal-card .error{font-size:12px;line-height:1.4;margin:8px 0 0;overflow-wrap:anywhere}
+.collection-modal-card .error:empty,.collection-modal-card .modal-actions:empty{display:none}
+.collection-location-note,.collection-directory-status,.collection-note{margin:8px 0;color:var(--muted);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
+.collection-modal-card .collection-directory-toolbar{display:flex;gap:6px;margin:14px 0 10px;min-width:0}
+.collection-modal-card .collection-directory-toolbar input{min-width:0;width:0;flex:1;padding:0 10px;border:1px solid var(--line);border-radius:10px;font-size:13px}
+.collection-modal-card .collection-directory-toolbar button{display:grid;place-items:center;flex:0 0 42px;min-height:42px;padding:0}
+.collection-directory-list{max-height:min(245px,33dvh);overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:10px}
+.collection-modal-card .collection-directory-item{display:flex;align-items:center;gap:8px;width:100%;min-height:42px;padding:8px 11px;text-align:left;color:var(--text);border:0;background:transparent;cursor:pointer}
+.collection-directory-item:hover:enabled{background:var(--hover)}
+.collection-directory-item:disabled{cursor:default}
+.collection-directory-item>svg,.collection-directory-kind{color:var(--muted);flex:none;font-size:11px}
+.collection-directory-item>span:first-of-type{flex:1;min-width:0;overflow-wrap:anywhere;font-size:13px}
+.collection-create-options{margin-top:14px}
+.collection-create-options>summary{cursor:pointer;line-height:36px;color:var(--muted);font-size:13px}
 @media(max-width:760px){
   .collection-context-badge{max-width:42vw}
-  .collection-modal-card{width:calc(100vw - 24px);padding:16px}
-}
-
-/* product.css is intentionally loaded after this file. Keep collection
-   dialogs on their own 12px radius and editor rhythm without changing the
-   shared modal treatment used by the rest of the app. */
-.modal.collection-modal .collection-modal-card{border-radius:12px;padding:20px}
-.modal.collection-modal .collection-modal-card h2{font-size:18px}
-.modal.collection-modal .collection-modal-card .collection-form-label{font-size:12px}
-.modal.collection-modal .collection-modal-card .collection-form-label input{min-height:44px;padding:0 12px;border-radius:12px;font-size:13px}
-.modal.collection-modal .collection-modal-card .collection-delete-warning,.modal.collection-modal .collection-modal-card .collection-memory-facts,.modal.collection-modal .collection-modal-card .collection-memory-status,.modal.collection-modal .collection-modal-card .collection-memory-label{font-size:12px}
-.modal.collection-modal .collection-modal-card .collection-memory-textarea{min-height:280px;padding:12px;border-radius:12px;font-size:13px;line-height:1.6}
-.modal.collection-modal .collection-modal-card .modal-actions>*{min-height:44px;border-radius:12px;font-size:13px}
-@media(max-width:760px){.modal.collection-modal .collection-modal-card{padding:16px;border-radius:12px}.modal.collection-modal .collection-modal-card .collection-form-label input,.modal.collection-modal .collection-modal-card .collection-memory-textarea{font-size:13px}}
-
-.modal.collection-modal.collection-root-modal{inset:var(--cweb-viewport-top,0px) 0 auto;height:var(--cweb-viewport-height,100dvh);padding:12px;box-sizing:border-box}
-.modal.collection-modal .collection-root-dialog{max-height:calc(var(--cweb-viewport-height,100dvh) - 28px);overflow:auto;min-width:0;box-sizing:border-box}
-.collection-root-dialog .collection-form-label{margin-top:12px}
-.collection-form-label select{width:100%;min-height:44px;box-sizing:border-box;border:1px solid var(--line);border-radius:12px;padding:8px 12px;background:var(--panel);color:var(--text);font:inherit}
-.collection-location-note{margin:8px 0 0;color:var(--muted);font-size:12px;line-height:1.5;overflow-wrap:anywhere}
-.collection-directory-toolbar{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
-.collection-directory-toolbar>button,.collection-directory-new>button{min-height:44px;padding:8px 12px;border-radius:10px;font-size:13px;white-space:normal}
-.collection-directory-status{margin:10px 0 6px;color:var(--muted);font-size:12px;line-height:1.4;overflow-wrap:anywhere}
-.collection-directory-list{max-height:min(190px,25dvh);overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:10px;padding:4px;min-width:0}
-.collection-directory-item{display:block;width:100%;min-height:44px;padding:9px 10px;border:0;border-radius:6px;background:transparent;color:var(--text);text-align:left;font-size:13px;line-height:1.4;overflow-wrap:anywhere;cursor:pointer}
-.collection-directory-item:hover{background:var(--hover)}
-.collection-directory-new{display:flex;gap:8px;align-items:stretch;min-width:0}
-.collection-directory-new>input{flex:1;min-width:0}
-.collection-directory-new>button{flex:0 0 auto;max-width:45%}
-@media(max-width:760px){
-  .modal.collection-modal .collection-root-dialog .collection-form-label input,.collection-root-dialog .collection-form-label select{font-size:16px}
-  .collection-root-dialog .modal-actions{flex-wrap:wrap}
+  .modal.collection-modal .collection-modal-card{padding:14px 16px 16px}
+  .modal.collection-modal .collection-modal-card .collection-memory-textarea,.modal.collection-modal .collection-modal-card input[type=text]{font-size:16px}
+  .modal.collection-modal .collection-modal-card .modal-actions button{min-height:44px}
 }
 .collection-mcp-field{display:grid;gap:6px;min-width:0;margin:16px 0 0;padding:0;border:0}
 .collection-mcp-legend{padding:0;color:var(--muted);font-size:12px;line-height:1.35}
-.collection-mcp-list{display:grid;gap:4px;max-height:min(40vh,320px);overflow-y:auto}
+.collection-allocation-bar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:12px 0 4px}
+.collection-allocation-bar .collection-note{margin:0;font-variant-numeric:tabular-nums}
+.collection-allocation-bar input[type=search]{box-sizing:border-box;width:0;min-width:min(100%,135px);min-height:40px;flex:1 1 135px;padding:0 11px;color:var(--text);background:var(--panel);font:inherit;font-size:13px;border:1px solid var(--line);border-radius:10px}
+.collection-allocation-body{max-height:clamp(165px,48dvh,490px);overscroll-behavior:contain;overflow:auto;padding-right:3px}
+.collection-allocation-body .collection-mcp-field:first-of-type{margin-top:8px}
+.collection-allocation-body .collection-mcp-legend{margin-bottom:6px;font-weight:600;color:var(--text)}
+.collection-allocation-body [hidden],.collection-allocation [hidden]{display:none!important}
+.collection-mcp-list{display:grid;gap:4px}
+.collection-tool-peer{flex-basis:100%;font-size:11px;color:var(--muted);line-height:1.45;overflow-wrap:anywhere}
+.collection-tool-count{font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.collection-mcp-option:has(input:checked){background:color-mix(in srgb,var(--accent) 5%,var(--panel));border-color:color-mix(in srgb,var(--accent) 26%,var(--line))}
+.collection-mcp-option:focus-within{box-shadow:inset 0 0 0 1px var(--accent)}
+@media(max-width:620px){.collection-allocation-bar input[type=search]{font-size:16px}.collection-allocation-body{max-height:clamp(150px,44dvh,420px)}}
 .collection-mcp-option{display:flex;align-items:center;gap:10px;min-height:44px;box-sizing:border-box;padding:6px 10px;border:1px solid var(--line);border-radius:10px;background:var(--panel);cursor:pointer}
 .collection-mcp-option input{flex:0 0 auto;width:22px;height:22px;margin:0;accent-color:var(--accent)}
-.collection-mcp-copy{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0;color:var(--text);font-size:13px}
+.collection-mcp-copy{flex:1;display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;min-width:0;color:var(--text);font-size:13px}
 .collection-mcp-name{overflow-wrap:anywhere}
 .collection-mcp-badges{display:inline-flex;flex-wrap:wrap;gap:4px}
 .collection-mcp-badge{padding:0 6px;border-radius:999px;background:var(--soft);color:var(--muted);font-size:11px;line-height:1.6;white-space:nowrap}
+.collection-mcp-badge.direct{background:color-mix(in srgb,var(--ok) 12%,transparent);color:var(--ok)}
 .collection-mcp-badge.unavailable{color:var(--bad)}
+.collection-more-connectors{margin-top:14px;border:1px solid var(--line);border-radius:11px;padding:6px 10px 8px;background:color-mix(in srgb,var(--soft) 40%,transparent)}
+.collection-more-summary{cursor:pointer;list-style:none;display:flex;align-items:center;gap:6px;min-height:34px;color:var(--muted);font-size:12px;font-weight:600;user-select:none}
+.collection-more-summary::-webkit-details-marker,.collection-more-summary::marker{display:none}
+.collection-more-summary::before{content:'›';display:inline-block;width:12px;font-size:15px;line-height:1;transition:transform .14s ease}
+.collection-more-connectors[open]>.collection-more-summary{margin-bottom:8px;color:var(--text)}
+.collection-more-connectors[open]>.collection-more-summary::before{transform:rotate(90deg)}
 .collection-mcp-status{margin:0;color:var(--bad);font-size:12px;line-height:1.45;overflow-wrap:anywhere}
+.collection-card .collection-usage,.collection-delete-modal .collection-usage {
+  display:grid;gap:5px;min-width:0;margin:4px 4px 10px;padding:10px 12px;
+  border:1px solid var(--line);background:color-mix(in srgb,var(--soft) 60%,transparent);
+  border-radius:11px;line-height:1.5;font-size:12px;color:var(--muted)
+}
+.collection-delete-modal .collection-usage{margin:0 0 12px}
+.collection-size-row {display:flex;justify-content:space-between;gap:6px;align-items:baseline}
+.collection-size-row>span:last-child{font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--text)}
+.collection-size-row.total {color:var(--text);font-weight:620;font-size:13px;padding-bottom:6px;margin-bottom:2px;border-bottom:1px solid var(--line)}
+.collection-size-row.total>span:last-child{color:var(--accent)}
+.collection-size-foot{font-size:11px;border-top:1px solid var(--line);margin-top:3px;padding-top:7px}
+.collection-delete-path{display:block;margin-top:6px;overflow-wrap:anywhere;white-space:normal;font-size:11px}
+.collection-move-source{font-size:14px;font-weight:560;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;margin:0}
+.collection-form-label select{width:100%;min-width:0;min-height:44px;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:11px;padding:0 12px;font:inherit;font-size:14px}
+.collection-move-modal .collection-note{margin-top:12px}
+.thread:has(.thread-menu:not(.hidden)) {z-index:10}
+@media(max-width:760px){.collection-form-label select{font-size:16px}.thread-menu .thread-menu-action{min-height:39px}}

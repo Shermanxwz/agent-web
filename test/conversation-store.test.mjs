@@ -13,6 +13,21 @@ async function fixture() {
   return { dir, stateDir, root };
 }
 
+test('durably planned scratch allocation is retryable and rejects redirected ownership', async t => {
+  const { dir, stateDir, root } = await fixture();
+  t.after(() => fs.rm(dir, { recursive: true, force: true }));
+  const store = new ConversationStore({ stateDir, defaultRoot: root });
+  await store.init();
+  const first = await store.createSandboxDirectory({ allocationId: 'durable-cycle' });
+  await fs.writeFile(path.join(first.path, 'keep'), 'existing allocation');
+  assert.equal((await store.createSandboxDirectory({ allocationId: 'durable-cycle' })).path, first.path);
+  assert.equal(await fs.readFile(path.join(first.path, 'keep'), 'utf8'), 'existing allocation');
+  await assert.rejects(store.createSandboxDirectory({ allocationId: '../outside' }));
+  await fs.symlink(first.path, path.join(root, '.sandbox', 'sandbox-redirect'));
+  await assert.rejects(store.createSandboxDirectory({ allocationId: 'redirect' }));
+  assert.equal(await fs.readFile(path.join(first.path, 'keep'), 'utf8'), 'existing allocation');
+});
+
 test('ordinary conversation root persists and each allocation is a private directory', async (t) => {
   const { dir, stateDir, root } = await fixture();
   t.after(() => fs.rm(dir, { recursive: true, force: true }));

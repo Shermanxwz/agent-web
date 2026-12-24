@@ -31,7 +31,14 @@ class WatchdogTest(unittest.TestCase):
     def test_transient_failure_never_resets(self):
         state, action = w.decision({}, snapshot(), 100)
         self.assertEqual(action, 'confirming-failure')
-        self.assertEqual(w.decision(state, snapshot(ssh=True), 120)[1], 'healthy')
+        self.assertEqual(w.decision(state, snapshot(ssh=True), 120)[1], 'preserve-ssh-backend-unavailable')
+
+    def test_health_requires_ssh_and_all_configured_backends(self):
+        current = snapshot(ssh=True)
+        current['backends'] = {'codex': True}
+        self.assertEqual(w.decision({}, current, 120)[1], 'healthy')
+        current['backends']['codex'] = False
+        self.assertEqual(w.decision({}, current, 120)[1], 'preserve-ssh-backend-unavailable')
 
     def test_persistent_failure_retires_verified_old_session(self):
         self.assertEqual(self.failed_for_minute()[1], 'retire-stale-session')
@@ -77,6 +84,7 @@ class WatchdogTest(unittest.TestCase):
         with patch.object(w.os, 'pidfd_open', return_value=9), patch.object(w.os, 'close'), \
              patch.object(w, 'relay_identity', return_value=identity), patch.object(w, 'listener_pid', return_value=100), \
              patch.object(w, 'ssh_banner', return_value=False), patch.object(w, 'backend_health', return_value=False), \
+             patch.object(w, 'sync_in_progress', return_value=False), \
              patch.object(w.signal, 'pidfd_send_signal') as send:
             self.assertTrue(w.retire(identity))
             send.assert_called_once_with(9, w.signal.SIGTERM)
@@ -87,13 +95,53 @@ class WatchdogTest(unittest.TestCase):
             identity = w.process_info(child.pid)
             with patch.object(w, 'relay_identity', return_value=identity), \
                  patch.object(w, 'listener_pid', return_value=child.pid), \
-                 patch.object(w, 'ssh_banner', return_value=False), patch.object(w, 'backend_health', return_value=False):
+                 patch.object(w, 'ssh_banner', return_value=False), patch.object(w, 'backend_health', return_value=False), \
+                 patch.object(w, 'sync_in_progress', return_value=False):
                 self.assertTrue(w.retire(identity))
             self.assertEqual(child.wait(timeout=2), -w.signal.SIGTERM)
         finally:
             if child.poll() is None:
                 child.terminate()
                 child.wait(timeout=2)
+
+    def test_active_sync_or_bulk_io_transfer_vetoes_reset(self):
+        previous, _ = self.failed_for_minute()
+        sync_snap = {**snapshot(), 'sync_active': True}
+        state, action = w.decision(previous, sync_snap, 180)
+        self.assertEqual(action, 'preserve-active-sync')
+        self.assertEqual(state['failures'], 0)
+
+        prev_io = {**previous, 'io_bytes': 10_000}
+        cur_io = snapshot()
+        cur_io['listener']['io_bytes'] = 10_000 + w.ACTIVE_TRANSFER_BYTES
+        state, action = w.decision(prev_io, cur_io, 180)
+        self.assertEqual(action, 'preserve-active-transfer')
+        self.assertEqual(state['failures'], 0)
+
+        idle_io = snapshot()
+        idle_io['listener']['io_bytes'] = 10_000
+        _, idle_action = w.decision(prev_io, idle_io, 180)
+        self.assertEqual(idle_action, 'retire-stale-session')
+
+    def test_sync_in_progress_detects_held_flock(self):
+        import fcntl
+        with tempfile.TemporaryDirectory() as directory:
+            lock_path = Path(directory) / 'sync.lock'
+            lock_path.write_text('')
+            self.assertFalse(w.sync_in_progress(lock_path))
+            with lock_path.open('r+') as held:
+                fcntl.flock(held.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.assertTrue(w.sync_in_progress(lock_path))
+            self.assertFalse(w.sync_in_progress(lock_path))
+
+        identity = snapshot()['listener']
+        with patch.object(w.os, 'pidfd_open', return_value=9), patch.object(w.os, 'close'), \
+             patch.object(w, 'relay_identity', return_value=identity), patch.object(w, 'listener_pid', return_value=100), \
+             patch.object(w, 'ssh_banner', return_value=False), patch.object(w, 'backend_health', return_value=False), \
+             patch.object(w, 'sync_in_progress', return_value=True), \
+             patch.object(w.signal, 'pidfd_send_signal') as send:
+            self.assertFalse(w.retire(identity))
+            send.assert_not_called()
 
     def test_recovered_connection_is_never_terminated(self):
         identity = snapshot()['listener']

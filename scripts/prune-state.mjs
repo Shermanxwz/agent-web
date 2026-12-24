@@ -4,6 +4,10 @@ import { pruneStateArtifacts } from '../src/state-maintenance.mjs';
 
 const result = pruneStateArtifacts(config.stateDir);
 console.log(`STATE_PRUNE scanned=${result.scanned} removed=${result.removed.length}`);
+if (result.fileErrors) {
+  console.error(`STATE_PRUNE errors=${result.fileErrors}`);
+  process.exitCode = 1;
+}
 if (result.removed.length) console.log(result.removed.join('\n'));
 
 const attachments = pruneTrackedAttachmentArtifacts(config.stateDir, { fallbackWorkspaces: [config.workspace] });

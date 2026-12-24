@@ -43,7 +43,9 @@ const maxAttachmentBytes = Math.min(
 
 export const config = Object.freeze({
   host: process.env.CWEB_HOST || '127.0.0.1',
-  port: integer('CWEB_PORT', 4173, 1, 65535),
+  port: integer('CWEB_PORT', 4173, 0, 65535),
+  codexEnabled: !bool('CWEB_DISABLE_CODEX', false),
+  requireCodex: bool('CWEB_REQUIRE_CODEX', false),
   codexBin: process.env.CWEB_CODEX_BIN || 'codex',
   // Keep stdio as the library/portable default. The Linux installer opts into
   // a separately supervised official WebSocket App Server so a Web gateway
@@ -58,12 +60,6 @@ export const config = Object.freeze({
   // The value is only a default; the persisted conversation-settings file
   // wins after the first explicit PATCH.
   conversationRoot: path.resolve(process.env.CWEB_CONVERSATION_ROOT || path.join(home, 'CodexConversations')),
-  collectionMaxActive: integer('CWEB_COLLECTION_MAX_ACTIVE', 3, 1, 32),
-  collectionRemoteUrl: process.env.CWEB_COLLECTION_REMOTE_URL || '',
-  collectionRemoteTokenFile: process.env.CWEB_COLLECTION_REMOTE_TOKEN_FILE || '',
-  collectionRemoteMount: process.env.CWEB_COLLECTION_REMOTE_MOUNT || '',
-  collectionRemoteRoot: process.env.CWEB_COLLECTION_REMOTE_ROOT || '',
-  collectionLocalStateDir: path.resolve(process.env.CWEB_COLLECTION_LOCAL_STATE_DIR || (process.env.CWEB_COLLECTION_REMOTE_URL ? path.join(process.env.CWEB_STATE_DIR || path.join(stateHome, 'codex-app-server-web'), 'local-collections') : process.env.CWEB_STATE_DIR || path.join(stateHome, 'codex-app-server-web'))),
   requireAuth: bool('CWEB_REQUIRE_AUTH', true),
   // Negotiate experimental pagination when the installed runtime exports it.
   // The browser checks the actual schema and falls back to stable reads if
@@ -80,6 +76,8 @@ export const config = Object.freeze({
   // bounded Official Events observer. Operators may still opt out explicitly.
   notificationOptOut: list('CWEB_NOTIFICATION_OPT_OUT'),
   mcpAppsEnabled: bool('CWEB_MCP_APPS', true),
+  chatgptScope: choice('CWEB_CHATGPT_SCOPE', 'personal', ['personal', 'all']),
+  sharedAccountAppIds: list('CWEB_SHARED_ACCOUNT_APP_IDS'),
   mcpAppPermissions: allowedList('CWEB_MCP_APP_PERMISSIONS', ['camera', 'microphone', 'geolocation', 'clipboardWrite']),
   dynamicToolsFile: process.env.CWEB_DYNAMIC_TOOLS_FILE ? path.resolve(process.env.CWEB_DYNAMIC_TOOLS_FILE) : '',
   rpcTimeoutMs: integer('CWEB_RPC_TIMEOUT_MS', 600_000, 1_000, 3_600_000),
@@ -95,4 +93,30 @@ export const config = Object.freeze({
   sseMaxBufferBytes: integer('CWEB_SSE_MAX_BUFFER', 2 * 1024 * 1024, 64 * 1024, 32 * 1024 * 1024),
   eventMaxBytes: integer('CWEB_EVENT_MAX_BYTES', 16 * 1024 * 1024, 1024 * 1024, 64 * 1024 * 1024),
   restartMaxDelayMs: integer('CWEB_RESTART_MAX_DELAY_MS', 30_000, 1_000, 120_000),
+  museBaseUrl: (process.env.CWEB_MUSE_BASE_URL || '').trim(),
+  museApiKey: (process.env.CWEB_MUSE_API_KEY || '').trim(),
+  museLabel: (process.env.CWEB_MUSE_LABEL || 'Muse').trim() || 'Muse',
+  dotsBaseUrl: (process.env.CWEB_DOTS_BASE_URL || '').trim(),
+  dotsApiKey: (process.env.CWEB_DOTS_API_KEY || '').trim(),
+  dotsLabel: (process.env.CWEB_DOTS_LABEL || 'Dots').trim() || 'Dots',
+  companionsOauthConfig: (process.env.CWEB_COMPANIONS_OAUTH_CONFIG || '').trim(),
+  companionsPublicMcpUrl: (process.env.CWEB_COMPANIONS_PUBLIC_MCP_URL || '').trim(),
+  dotsStateDir: (process.env.CWEB_DOTS_STATE_DIR || '').trim(),
+  museStateDir: (process.env.CWEB_MUSE_STATE_DIR || '').trim(),
+  museDoorbellId: (process.env.CWEB_MUSE_DOORBELL_ID || '').trim(),
+  geminiLabel: (process.env.CWEB_GEMINI_LABEL || 'Gemini').trim() || 'Gemini',
+  geminiStateDir: (process.env.CWEB_GEMINI_STATE_DIR || '').trim(),
+  geminiResendApiKey: (process.env.CWEB_GEMINI_RESEND_API_KEY || '').trim(),
+  geminiResendKeyFile: (process.env.CWEB_GEMINI_RESEND_KEY_FILE || '').trim(),
+  geminiDoorbellFrom: (process.env.CWEB_GEMINI_DOORBELL_FROM || '').trim(),
+  geminiDoorbellTo: (process.env.CWEB_GEMINI_DOORBELL_TO || '').trim(),
+  geminiAgentMainDoorbellTag: (process.env.CWEB_GEMINI_AGENT_MAIN_DOORBELL_TAG || '').trim(),
+  cloudBrowserUrl: (process.env.CWEB_CLOUD_BROWSER_URL || '').trim(),
+  cloudBrowserCompanionPaths: {
+    dots: (process.env.CWEB_DOTS_CONVERSATION_PATH || '').trim(),
+    gemini: (process.env.CWEB_GEMINI_CONVERSATION_PATH || '').trim(),
+  },
+  cloudBrowserAdminUrl: (process.env.CWEB_CLOUD_BROWSER_ADMIN_URL || '').trim(),
+  cloudBrowserAdminToken: (process.env.CWEB_CLOUD_BROWSER_ADMIN_TOKEN || '').trim(),
+  flowMcpUrl: (process.env.CWEB_FLOW_MCP_URL || '').trim(),
 });

@@ -18,8 +18,11 @@ test('only explicit native success is displayed as task complete', () => {
   assert.equal(turnStatusForDisplay({ status: 'cancelled' }), 'stopped');
 });
 
-test('positive live activity repairs an older terminal snapshot without modifying write ownership', () => {
-  assert.equal(turnStatusForDisplay({ status: 'completed' }, true), 'inprogress');
+test('an active flag cannot override explicit terminal status', () => {
+  assert.equal(turnStatusForDisplay({ status: 'completed' }, true), 'completed');
+  assert.equal(turnStatusForDisplay({ status: 'failed' }, true), 'failed');
+  assert.equal(turnStatusForDisplay({ status: 'interrupted' }, true), 'interrupted');
+  assert.equal(turnStatusForDisplay({}, true), 'inprogress');
   assert.equal(turnStatusForDisplay({ status: { type: 'inProgress' } }), 'inprogress');
 });
 

@@ -12,10 +12,25 @@
   <link rel="apple-touch-icon" href="/favicon.png">
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/collections.css">
+  <link rel="stylesheet" href="/schedules.css">
   <link rel="stylesheet" href="/native.css">
   <link rel="stylesheet" href="/product.css">
+  <link rel="stylesheet" href="/conversation-header.css">
+  <link rel="stylesheet" href="/jarvis.css">
+  <link rel="stylesheet" href="/dots.css">
+  <link rel="stylesheet" href="/companion-topics.css">
+  <link rel="stylesheet" href="/companion-review.css">
+  <link rel="stylesheet" href="/usage-billing.css">
+  <link rel="stylesheet" href="/conversation-files.css">
 </head>
 <body>
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <defs>
+      <path id="topicCreate" d="M12 5v14M5 12h14"/>
+      <path id="topicRename" d="m4 16 12-12a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4"/>
+      <path id="topicDelete" d="M4 7h16M10 11v6M14 11v6M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v3"/>
+    </defs>
+  </svg>
   <div id="app" class="shell">
     <div id="sidebarScrim" class="sidebar-scrim hidden"></div>
 
@@ -33,19 +48,102 @@
         <button id="collapseSidebar" class="icon-button desktop-only" type="button" title="Collapse sidebar" aria-label="Collapse sidebar">‹</button>
       </div>
 
-      <button id="newThread" class="new-chat" type="button">
-        <span class="button-icon">＋</span>
-        <span data-i18n="newThread">新建会话</span>
-        <kbd>⌘ K</kbd>
-      </button>
+      <button id="newThread" type="button" hidden aria-hidden="true" tabindex="-1"></button>
 
-      <label class="search-box">
-        <span aria-hidden="true">⌕</span>
-        <input id="threadSearch" data-i18n-placeholder="searchThreads" placeholder="搜索会话" autocomplete="off">
-      </label>
+      <div class="sidebar-companions" aria-label="云端智能体">
+        <button id="openJarvis" class="nav-button jarvis-entry" type="button" hidden>
+          <span class="jarvis-avatar-shell" aria-hidden="true">
+            <img id="jarvisSidebarAvatar" class="jarvis-avatar-img" data-companion-avatar="muse" alt="">
+          </span>
+          <span class="jarvis-nav-copy">
+            <span class="jarvis-nav-row">
+              <span id="jarvisNavLabel" class="jarvis-nav-title">Muse</span>
+            </span>
+            <small id="jarvisNavSub" class="jarvis-nav-sub">Meta</small>
+          </span>
+          <span id="jarvisNavDot" class="jarvis-nav-dot" aria-hidden="true"></span>
+        </button>
+
+        <button id="openDots" class="nav-button dots-entry" type="button" hidden>
+          <span class="dots-avatar-shell" aria-hidden="true">
+            <img id="dotsSidebarAvatar" class="dots-avatar-img" data-companion-avatar="dots" alt="">
+          </span>
+          <span class="dots-nav-copy">
+            <span class="dots-nav-row">
+              <span id="dotsNavLabel" class="dots-nav-title">Dots</span>
+              <span class="dots-nav-tag">OpenAI</span>
+            </span>
+            <small id="dotsNavSub" class="dots-nav-sub">OpenAI</small>
+          </span>
+          <span id="dotsNavDot" class="dots-nav-dot" aria-hidden="true"></span>
+        </button>
+
+        <button id="openGemini" class="nav-button dots-entry gemini-entry" type="button" hidden>
+          <span class="dots-avatar-shell gemini-avatar-shell" aria-hidden="true">
+            <img id="geminiSidebarAvatar" class="dots-avatar-img" data-companion-avatar="gemini" alt="">
+          </span>
+          <span class="dots-nav-copy">
+            <span class="dots-nav-row">
+              <span id="geminiNavLabel" class="dots-nav-title">Gemini</span>
+              <span class="dots-nav-tag gemini-nav-tag">Google</span>
+            </span>
+            <small id="geminiNavSub" class="dots-nav-sub">Google</small>
+          </span>
+          <span id="geminiNavDot" class="dots-nav-dot" aria-hidden="true"></span>
+        </button>
+      </div>
 
       <div class="sidebar-content">
-        <section id="collectionsSection" class="collections-section" aria-label="项目集合"></section>
+        <section id="sidebarToolkit" class="sidebar-toolkit" data-toolkit-mode="popover" aria-label="工作台工具">
+          <div id="toolkitDock" class="toolkit-dock" role="toolbar" aria-label="工作台工具">
+            <button id="toolkitQuickSearch" class="toolkit-tile" type="button" aria-expanded="false" aria-controls="toolkitPopover" title="搜索会话" aria-label="搜索会话">
+              <span class="toolkit-tile-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+              </span>
+              <span class="toolkit-tile-label" data-ui-zh="搜索" data-ui-en="Search">搜索</span>
+              <span id="toolkitSearchDot" class="toolkit-tile-dot" hidden aria-hidden="true"></span>
+            </button>
+
+            <button id="openSchedules" class="toolkit-tile schedules-entry" type="button" aria-haspopup="dialog" aria-controls="schedulePanel" title="定时任务" aria-label="定时任务">
+              <span class="toolkit-tile-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="4.5" width="17" height="16" rx="3"/><path d="M8 2.8v3.4M16 2.8v3.4M3.5 9.8h17"/><path d="M12 13v2.6l1.8 1.2"/></svg>
+              </span>
+              <span class="toolkit-tile-label" data-ui-zh="定时任务" data-ui-en="Tasks">定时任务</span>
+            </button>
+
+            <button id="toolkitQuickCollections" class="toolkit-tile" type="button" aria-expanded="false" aria-controls="toolkitPopover" title="项目集合" aria-label="项目集合">
+              <span class="toolkit-tile-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6.8A2.3 2.3 0 0 1 5.3 4.5h3.7a2 2 0 0 1 1.56.75l1.15 1.45H18.7A2.3 2.3 0 0 1 21 9v8.7A2.3 2.3 0 0 1 18.7 20H5.3A2.3 2.3 0 0 1 3 17.7Z"/></svg>
+              </span>
+              <span class="toolkit-tile-label" data-ui-zh="项目集合" data-ui-en="Projects">项目集合</span>
+              <span id="toolkitColBadge" class="toolkit-tile-badge" hidden aria-hidden="true"></span>
+            </button>
+          </div>
+
+          <div id="toolkitPopover" class="toolkit-popover" role="region" aria-label="工作台菜单" hidden>
+            <div class="toolkit-popover-head">
+              <span id="toolkitPopoverTitle" class="toolkit-popover-title">搜索会话</span>
+              <span id="toolkitPopoverLive" class="toolkit-popover-live" hidden></span>
+              <div id="collectionTools" hidden></div>
+              <button id="toolkitPopoverClose" class="toolkit-popover-close" type="button" aria-label="关闭">×</button>
+            </div>
+            <div id="toolkitSearchPane" class="toolkit-popover-pane" hidden>
+              <label class="search-box toolkit-search">
+                <svg class="toolkit-row-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4.5 4.5"/></svg>
+                <input id="threadSearch" data-i18n-placeholder="searchThreads" placeholder="搜索会话" autocomplete="off">
+                <button id="threadSearchClear" class="toolkit-search-clear hidden" type="button" aria-label="清空搜索">×</button>
+              </label>
+            </div>
+            <div id="toolkitCollectionsPane" class="toolkit-popover-pane" hidden>
+              <details id="collectionNavigation" class="collection-navigation toolkit-collections">
+                <summary class="toolkit-collections-summary-hidden">
+                  <span data-ui-zh="项目集合" data-ui-en="Project collections">项目集合</span>
+                </summary>
+                <section id="collectionsSection" class="collections-section" aria-label="项目集合"></section>
+              </details>
+            </div>
+          </div>
+        </section>
         <div id="threadSectionHome">
         <section id="threadSection" aria-label="会话">
         <div class="section-label">
@@ -89,6 +187,7 @@
             <div class="thread-subline">
               <span id="connectionDot" class="connection-dot"></span>
               <span id="statusLine">—</span>
+              <span id="headerSandboxBadge" class="header-sandbox-badge hidden" role="status"></span>
               <span id="contextIndicator" class="context-indicator hidden" role="status"></span>
               <span class="sep">·</span>
               <span id="collectionContextBadge" class="collection-context-badge hidden" role="status"></span>
@@ -97,16 +196,144 @@
           </div>
         </div>
         <div class="top-actions">
-        <button id="fullHistoryButton" class="nav-button history-mode-button hidden" type="button" aria-pressed="false">
-          <span aria-hidden="true">◫</span><span id="fullHistoryLabel" data-i18n="fullHistory">历史完整会话</span>
-        </button>
+          <div class="conversation-navigation" role="group" aria-labelledby="conversationNavigationLabel">
+            <span id="conversationNavigationLabel" class="conversation-sr-only" data-ui-zh="会话导航" data-ui-en="Conversation navigation">会话导航</span>
+            <button id="jumpBottom" class="jump-bottom topbar-jump hidden" type="button" aria-controls="timeline" aria-labelledby="jumpBottomLabel" data-i18n-title="jumpBottom" title="回到底部 ↓">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4v12m-5-5 5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span id="jumpBottomLabel" data-ui-zh="回到底部" data-ui-en="Jump to latest">回到底部</span>
+            </button>
+            <button id="fullHistoryButton" class="nav-button history-mode-button hidden" type="button" aria-pressed="false" aria-controls="timeline" aria-labelledby="fullHistoryLabel" aria-describedby="quickHistoryStatus">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 11a9 9 0 1 1 2.7 7M3 5v6h6M12 7v5l3 2" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span id="fullHistoryLabel" data-i18n="fullHistory">历史完整会话</span>
+              <span id="quickHistoryStatus" class="quick-history-status hidden"></span>
+            </button>
+          </div>
+          <div class="topbar-utilities">
+            <button id="interrupt" class="stop-button hidden" type="button" data-i18n="stop">停止</button>
+            <div id="flowCreditsWrap" class="flow-credits-wrap" hidden>
+              <button id="flowCreditsPill" class="flow-credits-pill" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="flowCreditsPopover" title="Google Flow 剩余点数">
+                <span class="flow-credits-prism" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+                    <defs>
+                      <linearGradient id="flowCreditsGrad" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stop-color="#60a5fa"/>
+                        <stop offset="50%" stop-color="#34d399"/>
+                        <stop offset="100%" stop-color="#fbbf24"/>
+                      </linearGradient>
+                    </defs>
+                    <path d="M12 2.4c.55 4.25 1.85 6.85 6.8 8.35l2.8.85-2.8.85c-4.95 1.5-6.25 4.1-6.8 8.35-.55-4.25-1.85-6.85-6.8-8.35L2.4 11.6l2.8-.85c4.95-1.5 6.25-4.1 6.8-8.35Z" fill="url(#flowCreditsGrad)"/>
+                  </svg>
+                </span>
+                <span id="flowCreditsTier" class="flow-credits-tier" hidden>ULTRA</span>
+                <span id="flowCreditsValue" class="flow-credits-value">—</span>
+                <span id="flowCreditsUnit" class="flow-credits-unit" data-ui-zh="点" data-ui-en="cr">点</span>
+                <span id="flowCreditsDot" class="flow-credits-dot" aria-hidden="true"></span>
+              </button>
+              <div id="flowCreditsPopover" class="flow-credits-popover" role="dialog" aria-label="Google Flow 控制面板" hidden>
+                <div class="flow-credits-pop-head">
+                  <div class="flow-credits-pop-title-group">
+                    <span class="flow-credits-pop-title" data-ui-zh="Google Flow 工作台" data-ui-en="Google Flow Studio">Google Flow 工作台</span>
+                    <span id="flowCreditsPopTier" class="flow-credits-pop-tier" hidden>ULTRA</span>
+                  </div>
+                  <span id="flowCreditsPopState" class="flow-credits-pop-state">0 MB 休眠</span>
+                </div>
+                <div class="flow-credits-pop-hero">
+                  <div class="flow-credits-pop-num-row">
+                    <div class="flow-credits-pop-num-left">
+                      <strong id="flowCreditsPopNumber" class="flow-credits-pop-number">—</strong>
+                      <span class="flow-credits-pop-label" data-ui-zh="剩余点数" data-ui-en="credits left">剩余点数</span>
+                    </div>
+                    <span id="flowCreditsPopCost" class="flow-credits-pop-cost" hidden></span>
+                  </div>
+                  <div class="flow-credits-pop-bar" aria-hidden="true"><span id="flowCreditsPopBarFill" class="flow-credits-pop-bar-fill"></span></div>
+                  <div id="flowCreditsPopReset" class="flow-credits-pop-reset" hidden></div>
+                </div>
 
-          <button id="reloadThread" class="icon-button" type="button" data-i18n-title="reload" title="刷新">↻</button>
-          <button id="conversationActions" class="icon-button" type="button" title="会话操作 / Conversation actions" aria-label="会话操作 / Conversation actions">⑂</button>
-          <button id="compactThread" class="icon-button hidden" type="button" data-i18n-title="contextCompact" title="压缩上下文" aria-label="压缩上下文">≋</button>
-          <button id="interrupt" class="stop-button hidden" type="button" data-i18n="stop">停止</button>
-          <button id="homeButtonTop" class="icon-button" type="button" data-i18n-title="home" title="返回首页" aria-label="返回首页">⌂</button>
-          <button id="openProtocolTop" class="icon-button" type="button" data-i18n-title="protocol" title="工具与扩展" aria-label="工具与扩展">•••</button>
+                <div class="flow-ctrl-section" aria-label="Flow 实时参数">
+                  <div class="flow-ctrl-row">
+                    <label class="flow-ctrl-label" for="flowCtrlProject" data-ui-zh="项目" data-ui-en="Project">项目</label>
+                    <div class="flow-ctrl-field flow-ctrl-field-with-btn">
+                      <select id="flowCtrlProject" class="flow-ctrl-select" aria-label="Flow 项目"></select>
+                      <button id="flowSyncProjectsBtn" class="flow-ctrl-mini-btn" type="button" title="同步 Flow 项目列表" aria-label="同步 Flow 项目列表">
+                        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div class="flow-ctrl-row">
+                    <label class="flow-ctrl-label" for="flowCtrlModel" data-ui-zh="模型" data-ui-en="Model">模型</label>
+                    <div class="flow-ctrl-field">
+                      <select id="flowCtrlModel" class="flow-ctrl-select" aria-label="生图模型"></select>
+                    </div>
+                  </div>
+
+                  <div class="flow-ctrl-row">
+                    <label class="flow-ctrl-label" for="flowCtrlRatio" data-ui-zh="画幅" data-ui-en="Ratio">画幅</label>
+                    <div class="flow-ctrl-field">
+                      <select id="flowCtrlRatio" class="flow-ctrl-select" aria-label="画幅比例"></select>
+                    </div>
+                  </div>
+
+                  <div class="flow-ctrl-row">
+                    <span class="flow-ctrl-label" data-ui-zh="数量" data-ui-en="Count">数量</span>
+                    <div id="flowCtrlCountGroup" class="flow-ctrl-seg" role="radiogroup" aria-label="输出数量">
+                      <button type="button" class="flow-ctrl-seg-btn" data-flow-count="1" role="radio" aria-checked="false">x1</button>
+                      <button type="button" class="flow-ctrl-seg-btn" data-flow-count="2" role="radio" aria-checked="false">x2</button>
+                      <button type="button" class="flow-ctrl-seg-btn" data-flow-count="3" role="radio" aria-checked="false">x3</button>
+                      <button type="button" class="flow-ctrl-seg-btn" data-flow-count="4" role="radio" aria-checked="false">x4</button>
+                    </div>
+                  </div>
+
+                  <div id="flowCtrlAdvancedRow" class="flow-ctrl-dual-row">
+                    <div class="flow-ctrl-sub">
+                      <span class="flow-ctrl-sub-label" data-ui-zh="分辨率" data-ui-en="Res">分辨率</span>
+                      <div id="flowCtrlResGroup" class="flow-ctrl-seg flow-ctrl-seg-compact" role="radiogroup" aria-label="分辨率">
+                        <button type="button" class="flow-ctrl-seg-btn" data-flow-res="1K" role="radio" aria-checked="false">1K</button>
+                        <button type="button" class="flow-ctrl-seg-btn" data-flow-res="2K" role="radio" aria-checked="false">2K</button>
+                      </div>
+                    </div>
+                    <div class="flow-ctrl-sub">
+                      <span class="flow-ctrl-sub-label" data-ui-zh="思考" data-ui-en="Think">思考</span>
+                      <div id="flowCtrlThinkGroup" class="flow-ctrl-seg flow-ctrl-seg-compact" role="radiogroup" aria-label="思考等级">
+                        <button type="button" class="flow-ctrl-seg-btn" data-flow-think="低" role="radio" aria-checked="false" data-ui-zh="低" data-ui-en="L">低</button>
+                        <button type="button" class="flow-ctrl-seg-btn" data-flow-think="中" role="radio" aria-checked="false" data-ui-zh="中" data-ui-en="M">中</button>
+                        <button type="button" class="flow-ctrl-seg-btn" data-flow-think="高" role="radio" aria-checked="false" data-ui-zh="高" data-ui-en="H">高</button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="flowCreditsDirtyBar" class="flow-credits-dirty-bar" hidden>
+                  <span id="flowCreditsDirtyText" class="flow-credits-dirty-text"></span>
+                  <button id="flowCreditsResetDraftBtn" class="flow-credits-dirty-undo" type="button" data-ui-zh="还原" data-ui-en="Reset">还原</button>
+                </div>
+
+                <div id="flowCreditsPopNotice" class="flow-credits-pop-notice" hidden></div>
+
+                <div class="flow-credits-pop-actions">
+                  <button id="flowCreditsPrimaryBtn" class="flow-credits-pop-btn flow-credits-pop-btn-primary" type="button">
+                    <svg class="flow-credits-refresh-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+                    <span id="flowCreditsPrimaryLabel" data-ui-zh="刷新实时点数" data-ui-en="Refresh live">刷新实时点数</span>
+                  </button>
+                  <a id="flowCreditsOpenBrowser" class="flow-credits-pop-btn" target="_blank" rel="noopener noreferrer" hidden>
+                    <span data-ui-zh="打开 Flow" data-ui-en="Open Flow">打开 Flow</span>
+                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M9 7h8v8"/></svg>
+                  </a>
+                </div>
+
+                <div class="flow-credits-pop-foot">
+                  <span id="flowCreditsPopAccount" class="flow-credits-pop-foot-acct">—</span>
+                  <span class="flow-credits-pop-foot-sep" aria-hidden="true">·</span>
+                  <span id="flowCreditsPopSynced" class="flow-credits-pop-foot-sync">—</span>
+                </div>
+              </div>
+            </div>
+            <a id="openCloudBrowserTop" class="topbar-browser-button" target="_blank" rel="noopener noreferrer" hidden title="云端浏览器" aria-label="云端浏览器">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4.2" ry="9"/><path d="M3.4 12h17.2"/></svg>
+              <span id="cloudBrowserTopLabel" class="topbar-browser-label" data-ui-zh="云端浏览器" data-ui-en="Browser">云端浏览器</span>
+              <span id="cloudBrowserTopDot" class="topbar-browser-dot" aria-hidden="true"></span>
+            </a>
+            <button id="openProtocolTop" class="icon-button" type="button" data-i18n-title="protocol" title="工具与扩展" aria-label="工具与扩展"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg></button>
+          </div>
         </div>
       </header>
 
@@ -123,6 +350,10 @@
           <div class="home-actions">
             <button id="homeCreateCollection" class="primary-button" type="button"><span aria-hidden="true">＋</span><span data-ui-zh="新建项目集合" data-ui-en="Create a collection">新建项目集合</span></button>
             <button id="emptyNewThread" class="secondary-button" type="button" data-i18n="startCoding">开始新会话</button>
+            <button id="newSandboxThread" class="new-sandbox-chat" type="button" data-i18n-title="newSandboxTitle" title="闲置 24 小时后清理临时材料，保留对话文字、记忆与项目成果">
+              <svg class="sandbox-hourglass-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"><path d="M4.25 2.25h7.5M4.25 13.75h7.5M5 2.25v2.35c0 .95.52 1.82 1.36 2.28L8 7.8l1.64-.92A2.6 2.6 0 0 0 11 4.6V2.25M5 13.75V11.4c0-.95.52-1.82 1.36-2.28L8 8.2l1.64.92c.84.46 1.36 1.33 1.36 2.28v2.35"/></svg>
+              <span data-i18n="newSandbox">日清沙箱</span>
+            </button>
           </div>
           <div class="home-footnote" data-ui-zh="项目文件 · 专属记忆 · 连续对话" data-ui-en="Project files · Shared context · Connected conversations">项目文件 · 专属记忆 · 连续对话</div>
         </div>
@@ -138,11 +369,10 @@
         </div>
       </section>
 
-      <button id="jumpBottom" class="jump-bottom hidden" type="button" data-i18n="jumpBottom">回到底部 ↓</button>
-
       <section id="approvalTray" class="approval-tray" aria-live="assertive"></section>
 
       <footer class="composer-wrap">
+        <aside id="voiceDock" class="voice-dock hidden" aria-live="polite" aria-label="Codex 语音通话"></aside>
         <aside id="officialPlanDock" class="official-plan-dock hidden" aria-live="polite"></aside>
         <div id="composerCard" class="composer-card">
           <textarea id="prompt" rows="1" data-i18n-placeholder="prompt" placeholder="给 Codex 发送消息…" spellcheck="true"></textarea>
@@ -158,13 +388,27 @@
           <div id="deliveryStatus" class="delivery-status hidden" role="status" aria-live="polite" aria-hidden="true"></div>
           <div class="composer-toolbar">
             <div class="composer-left">
-              <button id="attachButton" class="pill-button attach-button" type="button" data-i18n-title="pasteFileHint" data-i18n="attachFile" title="点击添加或按 Ctrl+V 粘贴图片或文件">＋ 文件</button>
+              <div class="model-select-control">
+                <select id="modelSelect" class="pill-select" data-i18n-title="model" title="模型" aria-label="模型"></select>
+                <span class="model-select-display" aria-hidden="true">
+                  <img id="selectedModelIcon" class="model-platform-icon" src="/platform-icons/codex.svg" width="18" height="18" alt="">
+                  <span id="selectedModelLabel" class="model-select-label"></span>
+                </span>
+              </div>
+              <select id="effortSelect" class="pill-select" data-i18n-title="reasoning" title="推理强度" aria-label="推理强度"></select>
+              <label id="speedTierControl" class="speed-tier-control" hidden>
+                <select id="speedTierSelect" aria-label="生成速度" disabled></select>
+                <svg aria-hidden="true" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="m11.5 2.5-7.7 8.9h5.6l-.9 6.1 7.7-9h-5.6z"/></svg>
+                <span id="speedTierLabel" aria-hidden="true">速度</span>
+              </label>
+              <button id="attachButton" class="pill-button attach-button" type="button" data-i18n-title="pasteFileHint" title="点击添加或按 Ctrl+V 粘贴图片或文件">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 12 6-6a3 3 0 0 1 4.24 4.24l-8 8a5 5 0 0 1-7.07-7.07l8-8"/><path d="m6.6 13.4 7.7-7.7"/></svg>
+                <span class="attach-button-label" data-i18n="attachFile">添加文件</span>
+              </button>
               <button id="planModeToggle" class="pill-button plan-mode-toggle hidden" type="button" aria-pressed="false" aria-hidden="true" title="退出计划模式">
                 <span class="plan-mode-close" aria-hidden="true">×</span>
                 <span id="planModeLabel" data-i18n="planModeLabel">计划</span>
               </button>
-              <select id="modelSelect" class="pill-select" data-i18n-title="model" title="模型" aria-label="模型"></select>
-              <select id="effortSelect" class="pill-select" data-i18n-title="reasoning" title="推理强度" aria-label="推理强度"></select>
             </div>
             <div class="composer-right">
               <span id="composerMode" class="composer-mode hidden"></span>
@@ -183,14 +427,29 @@
                     <span><small data-i18n="contextUsageWindow">上限</small><strong id="contextUsageLimitValue">—</strong></span>
                   </div>
                   <div id="contextUsageTotal" class="context-usage-total"></div>
+                  <details id="harnessUsage" class="harness-usage" hidden>
+                    <summary id="harnessUsageSummary"></summary>
+                    <pre id="harnessUsageData"></pre>
+                  </details>
                   <small id="contextUsageNote" class="context-usage-note">官方 token usage · 当前模型</small>
                 </div>
               </details>
               <span id="configSyncStatus" class="composer-sync-status" data-i18n="configSynced">已与 Codex 同步</span>
               <button id="autoScrollToggle" class="composer-toggle" type="button" aria-pressed="true" title="自动滚动">
-                <span class="auto-scroll-icon" aria-hidden="true">↕</span>
+                <svg class="auto-scroll-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 3v18M7 8l5-5 5 5M7 16l5 5 5-5"/>
+                </svg>
                 <span id="autoScrollLabel" class="auto-scroll-label" data-i18n="autoScroll">自动滚动</span>
                 <span id="autoScrollState" aria-hidden="true">开</span>
+              </button>
+              <button id="voiceCallButton" class="voice-call-button hidden" type="button" aria-pressed="false" aria-label="开始 Codex 语音通话" title="开始 Codex 语音通话">
+                <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M5 10v4"/>
+                  <path d="M9 6v12"/>
+                  <path d="M13 3v18"/>
+                  <path d="M17 7v10"/>
+                  <path d="M21 10v4"/>
+                </svg>
               </button>
               <button id="send" class="send-button" type="button" aria-label="Send">↑</button>
             </div>
@@ -199,8 +458,467 @@
       </footer>
     </main>
 
-    <aside id="protocolPanel" class="drawer hidden" aria-label="Official APIs" aria-hidden="true">
-      <div id="protocolResize" class="drawer-resize" role="separator" aria-orientation="vertical" aria-label="调整官方接口面板宽度" tabindex="0"></div>
+    <section id="jarvisWorkspace" class="jarvis-workspace hidden" aria-label="Muse">
+      <header class="topbar jarvis-topbar">
+        <div class="topbar-left">
+          <button id="jarvisMobileMenu" class="icon-button mobile-only" type="button" aria-label="Open sidebar">☰</button>
+          <button id="jarvisExpandSidebar" class="icon-button sidebar-collapsed-only" type="button" aria-label="Open sidebar">›</button>
+          <span class="jarvis-header-avatar" aria-hidden="true">
+            <img id="jarvisHeaderAvatar" class="jarvis-avatar-img" data-companion-avatar="muse" alt="">
+          </span>
+          <div class="thread-heading">
+            <div class="thread-heading-line">
+              <h1 id="jarvisTitle">Muse</h1>
+              <span id="jarvisWorkingDot" class="working-dot hidden" aria-label="Working"></span>
+            </div>
+            <div class="thread-subline">
+              <span id="jarvisStatusDot" class="connection-dot"></span>
+              <span id="jarvisStatusLine" data-ui-zh="正在连接 Muse…" data-ui-en="Connecting to Muse…">正在连接 Muse…</span>
+            </div>
+          </div>
+        </div>
+        <div class="top-actions">
+          <div class="conversation-navigation">
+            <button id="jarvisJumpBottom" class="jump-bottom topbar-jump hidden" type="button" aria-controls="jarvisTimeline" title="回到底部 ↓">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4v12m-5-5 5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span id="jarvisJumpLabel" data-ui-zh="回到底部" data-ui-en="Jump to latest">回到底部</span>
+            </button>
+          </div>
+          <div class="topbar-utilities jarvis-utilities">
+            <div id="jarvisQuotaWrap" class="companion-quota-wrap muse-quota-wrap">
+              <button id="jarvisQuotaPill" class="companion-quota-pill muse-quota-pill" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="jarvisQuotaPopover" title="Meta Muse 每周剩余额度">
+                <span class="companion-quota-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+                    <defs>
+                      <linearGradient id="museQuotaGrad" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stop-color="#34d399"/>
+                        <stop offset="55%" stop-color="#2dd4bf"/>
+                        <stop offset="100%" stop-color="#60a5fa"/>
+                      </linearGradient>
+                    </defs>
+                    <circle cx="12" cy="12" r="8.2" stroke="url(#museQuotaGrad)" stroke-width="2.1"/>
+                    <path d="M12 7.2v4.8l3.2 2" stroke="url(#museQuotaGrad)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+                  </svg>
+                </span>
+                <span id="jarvisQuotaTier" class="companion-quota-tier" hidden>MUSE</span>
+                <span id="jarvisQuotaValue" class="companion-quota-value">—</span>
+                <span id="jarvisQuotaDot" class="companion-quota-dot" aria-hidden="true"></span>
+              </button>
+              <div id="jarvisQuotaPopover" class="companion-quota-popover" role="dialog" aria-label="Meta Muse 额度详情" hidden>
+                <div class="companion-quota-pop-head">
+                  <div class="companion-quota-pop-title-group">
+                    <span class="companion-quota-pop-title" data-ui-zh="Meta Muse 额度" data-ui-en="Meta Muse Quota">Meta Muse 额度</span>
+                    <span id="jarvisQuotaPopTier" class="companion-quota-pop-tier" hidden>MUSE</span>
+                  </div>
+                  <span id="jarvisQuotaPopState" class="companion-quota-pop-state">待机</span>
+                </div>
+                <div class="companion-quota-meters">
+                  <div class="companion-quota-meter-card">
+                    <div class="companion-quota-meter-top">
+                      <span class="companion-quota-meter-label" data-ui-zh="每周限额" data-ui-en="Weekly limit">每周限额</span>
+                      <div class="companion-quota-meter-nums">
+                        <strong id="jarvisQuotaWeeklyLeft" class="companion-quota-meter-strong">—</strong>
+                        <span id="jarvisQuotaWeeklyUsed" class="companion-quota-meter-sub"></span>
+                      </div>
+                    </div>
+                    <div class="companion-quota-bar" aria-hidden="true"><span id="jarvisQuotaWeeklyBar" class="companion-quota-bar-fill"></span></div>
+                    <div id="jarvisQuotaWeeklyReset" class="companion-quota-meter-reset">—</div>
+                  </div>
+                  <div id="jarvisQuotaExtraCard" class="companion-quota-meta-row" hidden>
+                    <span class="companion-quota-meta-label" data-ui-zh="额外额度包" data-ui-en="Extra tokens">额外额度包</span>
+                    <span id="jarvisQuotaExtraVal" class="companion-quota-meta-val">—</span>
+                  </div>
+                </div>
+                <div id="jarvisQuotaPopNotice" class="companion-quota-pop-notice" hidden></div>
+                <div class="companion-quota-pop-actions">
+                  <button id="jarvisQuotaRefreshBtn" class="companion-quota-pop-btn companion-quota-pop-btn-primary" type="button">
+                    <svg class="companion-quota-refresh-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+                    <span id="jarvisQuotaRefreshLabel" data-ui-zh="刷新额度" data-ui-en="Refresh">刷新额度</span>
+                  </button>
+                  <button id="jarvisQuotaOpenBillingBtn" class="companion-quota-pop-btn" type="button">
+                    <span data-ui-zh="用量详情" data-ui-en="Billing">用量详情</span>
+                  </button>
+                </div>
+                <div class="companion-quota-pop-foot">
+                  <span id="jarvisQuotaPopAccount" class="companion-quota-pop-foot-acct">—</span>
+                  <span class="companion-quota-pop-foot-sep" aria-hidden="true">·</span>
+                  <span id="jarvisQuotaPopSynced" class="companion-quota-pop-foot-sync">—</span>
+                </div>
+              </div>
+            </div>
+            <a class="topbar-browser-button" data-cloud-browser-top="1" target="_blank" rel="noopener noreferrer" hidden title="云端浏览器" aria-label="云端浏览器">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4.2" ry="9"/><path d="M3.4 12h17.2"/></svg>
+              <span class="topbar-browser-label" data-ui-zh="云端浏览器" data-ui-en="Browser">云端浏览器</span>
+              <span class="topbar-browser-dot" aria-hidden="true"></span>
+            </a>
+          </div>
+        </div>
+      </header>
+
+      <div id="jarvisOverflowMenu" class="companion-topic-menu" role="dialog" aria-labelledby="jarvisTopicHeading" hidden>
+        <div class="topic-section">
+          <div class="topic-heading">
+            <span id="jarvisTopicHeading" data-ui-zh="话题" data-ui-en="Topics">话题</span>
+            <button id="jarvisNewThread" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#topicCreate"/></svg><span data-ui-zh="新建话题" data-ui-en="New topic">新建话题</span></button>
+          </div>
+          <div id="jarvisMenuThreadList" role="list" aria-labelledby="jarvisTopicHeading"></div>
+        </div>
+        <form id="jarvisRenameForm" class="jarvis-rename-form" hidden>
+          <input id="jarvisRenameInput" type="text" maxlength="80" placeholder="输入新的话题名称…" autocomplete="off">
+          <div class="jarvis-rename-actions">
+            <button id="jarvisRenameCancel" class="jarvis-chip-btn" type="button" data-ui-zh="取消" data-ui-en="Cancel">取消</button>
+            <button id="jarvisRenameSave" class="jarvis-chip-btn primary" type="submit" data-ui-zh="保存" data-ui-en="Save">保存</button>
+          </div>
+        </form>
+        <button id="jarvisMenuRenameThread" class="topic-action" type="button">
+          <span data-ui-zh="重命名当前话题" data-ui-en="Rename current topic">重命名当前话题</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#topicRename"/></svg>
+        </button>
+        <button id="jarvisMenuRemoveThread" class="topic-action danger" type="button" hidden>
+          <span id="jarvisMenuRemoveLabel">删除当前话题</span>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><use href="#topicDelete"/></svg>
+        </button>
+      </div>
+
+      <section id="jarvisEmptyState" class="empty-state jarvis-empty-state hidden">
+        <div class="empty-inner">
+          <div class="jarvis-emblem" aria-hidden="true">
+            <img id="jarvisEmptyAvatar" class="jarvis-avatar-img" data-companion-avatar="muse" alt="">
+          </div>
+          <div class="home-eyebrow" data-ui-zh="META MUSE · 官方 MCP + HOOK" data-ui-en="META MUSE · OFFICIAL MCP + HOOK">META MUSE · 官方 MCP + HOOK</div>
+          <h2 id="jarvisEmptyHeading" data-ui-zh="随时唤醒你的云端 Muse。" data-ui-en="Wake your cloud Muse anytime.">随时唤醒你的云端 Muse。</h2>
+          <p data-ui-zh="官方合规双向 MCP 通道。发出消息即唤醒云端 Muse，实时进度、交互审批卡片、附件与 Markdown 回复多端同步直达。" data-ui-en="Official bidirectional MCP + Hook channel. Messages wake your cloud Muse in real time with progress, interactive cards, attachments, and Markdown replies synced across devices.">官方合规双向 MCP 通道。发出消息即唤醒云端 Muse，实时进度、交互审批卡片、附件与 Markdown 回复多端同步直达。</p>
+          <div class="home-actions">
+            <button id="jarvisEmptySyncBtn" class="primary-button" type="button">
+              <span aria-hidden="true">↻</span>
+              <span data-ui-zh="刷新状态" data-ui-en="Refresh Status">刷新状态</span>
+            </button>
+            <button id="jarvisEmptyBranchBtn" class="secondary-button" type="button" data-ui-zh="新建话题" data-ui-en="New Topic">新建话题</button>
+          </div>
+          <div class="home-footnote" data-ui-zh="官方 OAuth 2.0 MCP · 盲门铃秒唤醒 · 多端实时同步" data-ui-en="Official OAuth 2.0 MCP · Blind Doorbell · Multi-device live sync">官方 OAuth 2.0 MCP · 盲门铃秒唤醒 · 多端实时同步</div>
+        </div>
+      </section>
+
+      <section id="jarvisTimeline" class="timeline jarvis-timeline" role="log" aria-live="polite"></section>
+
+      <footer class="composer-wrap jarvis-composer-wrap">
+        <div id="jarvisInteractionTray" class="jarvis-interaction-tray hidden" aria-live="polite"></div>
+        <form id="jarvisComposerForm" class="composer-card jarvis-composer-card">
+          <textarea id="jarvisInput" rows="1" data-ui-placeholder-zh="给 Muse 发送消息…" data-ui-placeholder-en="Message Muse…" placeholder="给 Muse 发送消息…" spellcheck="true"></textarea>
+          <div id="jarvisAttachments" class="attachment-tray jarvis-attachment-tray hidden" aria-live="polite"></div>
+          <input id="jarvisFileInput" class="hidden" type="file" accept="*/*" multiple>
+          <div id="jarvisQueueTray" class="companion-queue-tray" hidden role="status" aria-live="polite"></div>
+          <div class="composer-toolbar">
+            <div class="composer-left">
+              <button id="jarvisAttachBtn" class="pill-button attach-button" type="button" title="点击添加或按 Ctrl+V 粘贴图片与文件" aria-label="添加文件">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 12 6-6a3 3 0 0 1 4.24 4.24l-8 8a5 5 0 0 1-7.07-7.07l8-8"/><path d="m6.6 13.4 7.7-7.7"/></svg>
+                <span class="attach-button-label" data-ui-zh="添加文件" data-ui-en="Attach">添加文件</span>
+              </button>
+              <button id="jarvisScopePill" class="pill-button companion-topic-trigger" type="button" aria-controls="jarvisOverflowMenu" aria-expanded="false" aria-haspopup="dialog">
+                <span id="jarvisScopeLabel">主对话</span>
+              </button>
+            </div>
+            <div class="composer-right">
+              <span id="jarvisComposerMode" class="composer-mode hidden"></span>
+              <button id="jarvisAutoScrollToggle" class="composer-toggle active" type="button" aria-pressed="true" title="自动滚动：开 · 新内容会跟随到底部">
+                <span class="auto-scroll-icon" aria-hidden="true">↕</span>
+                <span id="jarvisAutoScrollLabel" class="auto-scroll-label">自动滚动</span>
+                <span id="jarvisAutoScrollState" class="auto-scroll-state" aria-hidden="true">开</span>
+              </button>
+              <button id="jarvisSendBtn" class="send-button" type="submit" aria-label="发送">↑</button>
+            </div>
+          </div>
+        </form>
+      </footer>
+    </section>
+
+    <section id="dotsWorkspace" class="dots-workspace hidden" aria-label="Dots">
+      <header class="topbar dots-topbar">
+        <div class="topbar-left">
+          <button id="dotsMobileMenu" class="icon-button mobile-only" type="button" aria-label="Open sidebar">☰</button>
+          <button id="dotsExpandSidebar" class="icon-button sidebar-collapsed-only" type="button" aria-label="Open sidebar">›</button>
+          <span class="dots-header-avatar" aria-hidden="true">
+            <img class="dots-avatar-img" data-companion-avatar="dots" alt="">
+          </span>
+          <div class="thread-heading">
+            <div class="thread-heading-line">
+              <h1 id="dotsTitle">Dots</h1>
+              <span id="dotsWorkingDot" class="working-dot hidden" aria-label="Working"></span>
+            </div>
+            <div class="thread-subline">
+              <span id="dotsStatusDot" class="connection-dot"></span>
+              <button id="dotsConnPill" class="dots-conn-link" type="button" title="点击查看或隐藏 MCP Events 绑定指引">待绑定 Dots 订阅</button>
+            </div>
+          </div>
+        </div>
+        <div class="top-actions">
+          <div class="conversation-navigation">
+            <button id="dotsJumpBottom" class="jump-bottom topbar-jump hidden" type="button" aria-controls="dotsTimeline" title="回到底部 ↓">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4v12m-5-5 5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span id="dotsJumpLabel" data-ui-zh="回到底部" data-ui-en="Jump to latest">回到底部</span>
+            </button>
+          </div>
+          <div class="topbar-utilities dots-utilities">
+            <a class="topbar-browser-button" data-cloud-browser-top="1" target="_blank" rel="noopener noreferrer" hidden title="云端浏览器" aria-label="云端浏览器">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4.2" ry="9"/><path d="M3.4 12h17.2"/></svg>
+              <span class="topbar-browser-label" data-ui-zh="云端浏览器" data-ui-en="Browser">云端浏览器</span>
+              <span class="topbar-browser-dot" aria-hidden="true"></span>
+            </a>
+          </div>
+        </div>
+      </header>
+
+      <div id="dotsOverflowMenu" class="companion-topic-menu" role="dialog" aria-labelledby="dotsTopicHeading" hidden>
+        <div class="topic-section">
+          <div class="topic-heading">
+            <span id="dotsTopicHeading" data-ui-zh="话题" data-ui-en="Topics">话题</span>
+            <button id="dotsMenuNewThread" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#topicCreate"/></svg><span data-ui-zh="新建话题" data-ui-en="New topic">新建话题</span></button>
+          </div>
+          <div id="dotsMenuThreadList" role="list" aria-labelledby="dotsTopicHeading"></div>
+        </div>
+        <form id="dotsRenameForm" class="dots-rename-form" hidden>
+          <input id="dotsRenameInput" type="text" maxlength="80" placeholder="输入新的话题名称…" autocomplete="off">
+          <div class="dots-rename-actions">
+            <button id="dotsRenameCancel" class="dots-chip-btn" type="button" data-ui-zh="取消" data-ui-en="Cancel">取消</button>
+            <button id="dotsRenameSave" class="dots-chip-btn primary" type="submit" data-ui-zh="保存" data-ui-en="Save">保存</button>
+          </div>
+        </form>
+        <button id="dotsMenuRenameThread" class="topic-action" type="button"><span data-ui-zh="重命名当前话题" data-ui-en="Rename current topic">重命名当前话题</span><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#topicRename"/></svg></button>
+        <button id="dotsMenuDeleteThread" class="topic-action danger" type="button" hidden><span id="dotsMenuDeleteLabel">删除当前话题</span><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#topicDelete"/></svg></button>
+      </div>
+
+      <section id="dotsSetupCard" class="dots-setup-card" hidden aria-label="OpenAI Dots MCP Events 绑定指引">
+        <div class="dots-setup-head">
+          <span class="dots-setup-title">⚡ 只需 2 步完成 OpenAI Dots 官方 MCP Events 双向连接</span>
+          <button id="dotsDismissSetup" class="icon-button" type="button" aria-label="暂时收起">×</button>
+        </div>
+        <ol class="dots-setup-steps">
+          <li>在 ChatGPT 设置 → Apps / Connectors 中添加自定义 MCP 服务器（OAuth 自动走你的 Keycloak）：<code id="dotsSetupMcpUrl">…</code></li>
+          <li>打开你的 OpenAI Dot，把下方标准订阅指令粘贴发给它一次，它调用 <code>events/subscribe</code> 后本提示将自动切换为绿色在线状态。</li>
+        </ol>
+        <div class="dots-setup-actions">
+          <button id="dotsCopyMcpUrl" class="dots-chip-btn" type="button">📋 复制 MCP 地址</button>
+          <button id="dotsCopyPrompt" class="dots-chip-btn primary" type="button">✨ 一键复制 Dots 唤醒订阅指令</button>
+        </div>
+      </section>
+
+      <section id="dotsTimeline" class="timeline dots-timeline" role="log" aria-live="polite">
+        <div id="dotsStream" class="dots-stream"></div>
+      </section>
+
+      <footer class="composer-wrap dots-composer-wrap">
+        <div id="dotsInteractionsTray" class="dots-interactions-tray" hidden aria-label="Dots 待处理交互卡片"></div>
+        <div class="composer-card dots-composer-card">
+          <textarea id="dotsInput" rows="1" placeholder="给 Dots 发送消息…" spellcheck="true"></textarea>
+          <div id="dotsAttachments" class="dots-attachments" hidden></div>
+          <input id="dotsFileInput" class="hidden" type="file" accept="*/*" multiple>
+          <div id="dotsQueueTray" class="companion-queue-tray" hidden role="status" aria-live="polite"></div>
+          <div class="composer-toolbar">
+            <div class="composer-left">
+              <button id="dotsAttachBtn" class="pill-button attach-button" type="button" title="点击添加或按 Ctrl+V 粘贴图片与文件" aria-label="添加文件">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 12 6-6a3 3 0 0 1 4.24 4.24l-8 8a5 5 0 0 1-7.07-7.07l8-8"/><path d="m6.6 13.4 7.7-7.7"/></svg>
+                <span class="attach-button-label" data-ui-zh="添加文件" data-ui-en="Attach">添加文件</span>
+              </button>
+              <button id="dotsScopePill" class="pill-button companion-topic-trigger" type="button" aria-controls="dotsOverflowMenu" aria-expanded="false" aria-haspopup="dialog">
+                <span id="dotsScopeLabel">主对话</span>
+              </button>
+            </div>
+            <div class="composer-right">
+              <span id="dotsComposerMode" class="composer-mode hidden"></span>
+              <button id="dotsAutoScrollToggle" class="composer-toggle active" type="button" aria-pressed="true" title="自动滚动：开 · 新内容会跟随到底部">
+                <span class="auto-scroll-icon" aria-hidden="true">↕</span>
+                <span id="dotsAutoScrollLabel" class="auto-scroll-label">自动滚动</span>
+                <span id="dotsAutoScrollState" class="auto-scroll-state" aria-hidden="true">开</span>
+              </button>
+              <button id="dotsSendBtn" class="send-button" type="button" aria-label="发送给 Dots">↑</button>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </section>
+
+    <section id="geminiWorkspace" class="dots-workspace gemini-workspace hidden" aria-label="Gemini">
+      <header class="topbar dots-topbar">
+        <div class="topbar-left">
+          <button id="geminiMobileMenu" class="icon-button mobile-only" type="button" aria-label="Open sidebar">☰</button>
+          <button id="geminiExpandSidebar" class="icon-button sidebar-collapsed-only" type="button" aria-label="Open sidebar">›</button>
+          <span class="dots-header-avatar gemini-header-avatar" aria-hidden="true">
+            <img class="dots-avatar-img" data-companion-avatar="gemini" alt="">
+          </span>
+          <div class="thread-heading">
+            <div class="thread-heading-line">
+              <h1 id="geminiTitle">Gemini</h1>
+              <span id="geminiWorkingDot" class="working-dot hidden" aria-label="Working"></span>
+            </div>
+            <div class="thread-subline">
+              <span id="geminiStatusDot" class="connection-dot"></span>
+              <button id="geminiConnPill" class="dots-conn-link" type="button" title="点击查看或隐藏 Gemini 唤醒规则指引">Google 网页版通道就绪</button>
+            </div>
+          </div>
+        </div>
+        <div class="top-actions">
+          <div class="conversation-navigation">
+            <button id="geminiJumpBottom" class="jump-bottom topbar-jump hidden" type="button" aria-controls="geminiTimeline" title="回到底部 ↓">
+              <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4v12m-5-5 5 5 5-5M5 20h14" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+              <span id="geminiJumpLabel" data-ui-zh="回到底部" data-ui-en="Jump to latest">回到底部</span>
+            </button>
+          </div>
+          <div class="topbar-utilities dots-utilities">
+            <div id="geminiUsageWrap" class="companion-quota-wrap gemini-usage-wrap">
+              <button id="geminiUsagePill" class="companion-quota-pill gemini-usage-pill" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="geminiUsagePopover" title="Gemini 网页版剩余额度">
+                <span class="companion-quota-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">
+                    <defs>
+                      <linearGradient id="geminiUsageGrad" x1="3" y1="3" x2="21" y2="21" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stop-color="#60a5fa"/>
+                        <stop offset="52%" stop-color="#a78bfa"/>
+                        <stop offset="100%" stop-color="#34d399"/>
+                      </linearGradient>
+                    </defs>
+                    <path d="M12 2.4c.6 4.3 1.9 6.9 6.8 8.4l2.8.8-2.8.8c-4.9 1.5-6.2 4.1-6.8 8.4-.6-4.3-1.9-6.9-6.8-8.4L2.4 11.6l2.8-.8c4.9-1.5 6.2-4.1 6.8-8.4Z" fill="url(#geminiUsageGrad)"/>
+                  </svg>
+                </span>
+                <span id="geminiUsageTier" class="companion-quota-tier" hidden>ULTRA</span>
+                <span id="geminiUsageValue" class="companion-quota-value">—</span>
+                <span id="geminiUsageDot" class="companion-quota-dot" aria-hidden="true"></span>
+              </button>
+              <div id="geminiUsagePopover" class="companion-quota-popover" role="dialog" aria-label="Gemini 网页版额度" hidden>
+                <div class="companion-quota-pop-head">
+                  <div class="companion-quota-pop-title-group">
+                    <span class="companion-quota-pop-title" data-ui-zh="Gemini 网页版额度" data-ui-en="Gemini Web Quota">Gemini 网页版额度</span>
+                    <span id="geminiUsagePopTier" class="companion-quota-pop-tier" hidden>ULTRA</span>
+                  </div>
+                  <span id="geminiUsagePopState" class="companion-quota-pop-state">0 MB 休眠</span>
+                </div>
+                <div class="companion-quota-meters">
+                  <div class="companion-quota-meter-card">
+                    <div class="companion-quota-meter-top">
+                      <span class="companion-quota-meter-label" data-ui-zh="当前用量（5h 窗口）" data-ui-en="Current window">当前用量（5h 窗口）</span>
+                      <div class="companion-quota-meter-nums">
+                        <strong id="geminiUsageCurLeft" class="companion-quota-meter-strong">—</strong>
+                        <span id="geminiUsageCurUsed" class="companion-quota-meter-sub"></span>
+                      </div>
+                    </div>
+                    <div class="companion-quota-bar" aria-hidden="true"><span id="geminiUsageCurBar" class="companion-quota-bar-fill"></span></div>
+                    <div id="geminiUsageCurReset" class="companion-quota-meter-reset">—</div>
+                  </div>
+                  <div class="companion-quota-meter-card">
+                    <div class="companion-quota-meter-top">
+                      <span class="companion-quota-meter-label" data-ui-zh="每周限额" data-ui-en="Weekly limit">每周限额</span>
+                      <div class="companion-quota-meter-nums">
+                        <strong id="geminiUsageWeekLeft" class="companion-quota-meter-strong">—</strong>
+                        <span id="geminiUsageWeekUsed" class="companion-quota-meter-sub"></span>
+                      </div>
+                    </div>
+                    <div class="companion-quota-bar" aria-hidden="true"><span id="geminiUsageWeekBar" class="companion-quota-bar-fill is-weekly"></span></div>
+                    <div id="geminiUsageWeekReset" class="companion-quota-meter-reset">—</div>
+                  </div>
+                  <div class="companion-quota-meta-row">
+                    <span class="companion-quota-meta-label" data-ui-zh="额外用量" data-ui-en="Extra usage">额外用量</span>
+                    <span id="geminiUsageExtraVal" class="companion-quota-meta-val">—</span>
+                  </div>
+                </div>
+                <div id="geminiUsagePopNotice" class="companion-quota-pop-notice" hidden></div>
+                <div class="companion-quota-pop-actions">
+                  <button id="geminiUsageRefreshBtn" class="companion-quota-pop-btn companion-quota-pop-btn-primary" type="button">
+                    <svg class="companion-quota-refresh-icon" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+                    <span id="geminiUsageRefreshLabel" data-ui-zh="刷新实时额度" data-ui-en="Refresh live">刷新实时额度</span>
+                  </button>
+                  <a id="geminiUsageOpenBtn" class="companion-quota-pop-btn" href="https://gemini.google.com/usage" target="_blank" rel="noopener noreferrer">
+                    <span data-ui-zh="打开 Gemini 用量页" data-ui-en="Usage page">打开 Gemini 用量页</span>
+                    <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M9 7h8v8"/></svg>
+                  </a>
+                </div>
+                <div class="companion-quota-pop-foot">
+                  <span id="geminiUsagePopAccount" class="companion-quota-pop-foot-acct">—</span>
+                  <span class="companion-quota-pop-foot-sep" aria-hidden="true">·</span>
+                  <span id="geminiUsagePopSynced" class="companion-quota-pop-foot-sync">—</span>
+                </div>
+              </div>
+            </div>
+            <a class="topbar-browser-button" data-cloud-browser-top="1" target="_blank" rel="noopener noreferrer" hidden title="云端浏览器" aria-label="云端浏览器">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4.2" ry="9"/><path d="M3.4 12h17.2"/></svg>
+              <span class="topbar-browser-label" data-ui-zh="云端浏览器" data-ui-en="Browser">云端浏览器</span>
+              <span class="topbar-browser-dot" aria-hidden="true"></span>
+            </a>
+          </div>
+        </div>
+      </header>
+
+      <div id="geminiOverflowMenu" class="companion-topic-menu" role="dialog" aria-labelledby="geminiTopicHeading" hidden>
+        <div class="topic-section">
+          <div class="topic-heading">
+            <span id="geminiTopicHeading" data-ui-zh="话题" data-ui-en="Topics">话题</span>
+            <button id="geminiNewIndependent" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#topicCreate"/></svg><span data-ui-zh="新建独立会话" data-ui-en="New independent chat">新建独立会话</span></button>
+          </div>
+          <div id="geminiMenuThreadList" role="list" aria-labelledby="geminiTopicHeading"></div>
+        </div>
+        <button id="geminiMenuNewThread" class="topic-action" type="button"><span data-ui-zh="新建共享话题" data-ui-en="New shared topic">新建共享话题</span><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#topicCreate"/></svg></button>
+        <button id="geminiChannels" class="topic-action" type="button"><span data-ui-zh="定时会话" data-ui-en="Scheduled chats">定时会话</span><span class="topic-chevron" aria-hidden="true">›</span></button>
+        <form id="geminiRenameForm" class="dots-rename-form" hidden>
+          <input id="geminiRenameInput" type="text" maxlength="80" placeholder="输入新的话题名称…" autocomplete="off">
+          <div class="dots-rename-actions">
+            <button id="geminiRenameCancel" class="dots-chip-btn" type="button" data-ui-zh="取消" data-ui-en="Cancel">取消</button>
+            <button id="geminiRenameSave" class="dots-chip-btn primary" type="submit" data-ui-zh="保存" data-ui-en="Save">保存</button>
+          </div>
+        </form>
+        <button id="geminiMenuRenameThread" class="topic-action" type="button"><span data-ui-zh="重命名当前话题" data-ui-en="Rename current topic">重命名当前话题</span><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#topicRename"/></svg></button>
+        <button id="geminiMenuDeleteThread" class="topic-action danger" type="button" hidden><span id="geminiMenuDeleteLabel">删除当前话题</span><svg viewBox="0 0 24 24" aria-hidden="true"><use href="#topicDelete"/></svg></button>
+      </div>
+
+      <section id="geminiSetupCard" class="dots-setup-card" hidden aria-label="Google Gemini 无痕暗信标指引">
+        <div class="dots-setup-head">
+          <span class="dots-setup-title">✨ Google Gemini 网页版无痕暗信标双向通道</span>
+          <button id="geminiDismissSetup" class="icon-button" type="button" aria-label="暂时收起">×</button>
+        </div>
+        <ol class="dots-setup-steps">
+          <li>消息与附件由统一网关（<code id="geminiSetupMcpUrl">…</code>）提供给 Gemini，<span id="geminiSetupProvider">邮件通道（SMTP / Resend）</span> 只发送唤醒信标。</li>
+          <li>每个独立会话需要一条单独的 Gemini 邮件规则。将下方指令粘贴到新的网页对话中，首次拉取后即可接通。共享话题使用同一条规则。</li>
+        </ol>
+        <div class="dots-setup-actions">
+          <button id="geminiCopyMcpUrl" class="dots-chip-btn" type="button">📋 复制 MCP 地址</button>
+          <button id="geminiTestDoorbell" class="dots-chip-btn" type="button">🔔 发送测试信标</button>
+          <button id="geminiCopyPrompt" class="dots-chip-btn primary" type="button">✨ 复制 Gemini 唤醒规则指令</button>
+        </div>
+      </section>
+
+      <section id="geminiTimeline" class="timeline dots-timeline" role="log" aria-live="polite">
+        <div id="geminiStream" class="dots-stream"></div>
+      </section>
+
+      <footer class="composer-wrap dots-composer-wrap">
+        <div id="geminiInteractionsTray" class="dots-interactions-tray" hidden aria-label="Gemini 待处理交互卡片"></div>
+        <div class="composer-card dots-composer-card">
+          <textarea id="geminiInput" rows="1" placeholder="给 Gemini 发送消息…" spellcheck="true"></textarea>
+          <div id="geminiAttachments" class="dots-attachments" hidden></div>
+          <input id="geminiFileInput" class="hidden" type="file" accept="*/*" multiple>
+          <div id="geminiQueueTray" class="companion-queue-tray" hidden role="status" aria-live="polite"></div>
+          <div class="composer-toolbar">
+            <div class="composer-left">
+              <button id="geminiAttachBtn" class="pill-button attach-button" type="button" title="点击添加或按 Ctrl+V 粘贴图片与文件" aria-label="添加文件">
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m8 12 6-6a3 3 0 0 1 4.24 4.24l-8 8a5 5 0 0 1-7.07-7.07l8-8"/><path d="m6.6 13.4 7.7-7.7"/></svg>
+                <span class="attach-button-label" data-ui-zh="添加文件" data-ui-en="Attach">添加文件</span>
+              </button>
+              <button id="geminiScopePill" class="pill-button companion-topic-trigger" type="button" aria-controls="geminiOverflowMenu" aria-expanded="false" aria-haspopup="dialog">
+                <span id="geminiScopeLabel">主对话</span>
+              </button>
+            </div>
+            <div class="composer-right">
+              <span id="geminiComposerMode" class="composer-mode hidden"></span>
+              <button id="geminiAutoScrollToggle" class="composer-toggle active" type="button" aria-pressed="true" title="自动滚动：开 · 新内容会跟随到底部">
+                <span class="auto-scroll-icon" aria-hidden="true">↕</span>
+                <span id="geminiAutoScrollLabel" class="auto-scroll-label">自动滚动</span>
+                <span id="geminiAutoScrollState" class="auto-scroll-state" aria-hidden="true">开</span>
+              </button>
+              <button id="geminiSendBtn" class="send-button" type="button" aria-label="发送给 Gemini">↑</button>
+            </div>
+          </div>
+        </div>
+      </footer>
+    </section>
+
+    <aside id="protocolPanel" class="drawer hidden" aria-label="工具与扩展" aria-hidden="true">
+      <div id="protocolResize" class="drawer-resize" role="separator" aria-orientation="vertical" aria-label="调整工具与扩展面板宽度" tabindex="0"></div>
       <div class="drawer-head">
         <div>
           <h2 data-i18n="protocol">工具与扩展</h2>
@@ -208,80 +926,32 @@
         </div>
         <button id="closeProtocol" class="icon-button" type="button">×</button>
       </div>
-      <div class="tools-tabs" role="tablist" aria-label="工具视图">
-        <button id="extensionsTab" role="tab" type="button" aria-selected="true" aria-controls="extensionsView" data-ui-zh="工具与扩展" data-ui-en="Tools & extensions">工具与扩展</button>
-        <button id="developerTab" role="tab" type="button" aria-selected="false" aria-controls="developerView" tabindex="-1" data-ui-zh="开发者控制台" data-ui-en="Developer console">开发者控制台</button>
-      </div>
-      <div id="extensionsView" class="extensions-view" role="tabpanel" aria-labelledby="extensionsTab">
+      <div id="extensionsView" class="extensions-view">
       <section id="capabilitySummary" class="capability-summary" aria-label="当前能力">
         <div class="capability-summary-head">
-          <div>
+          <div class="capability-summary-copy">
             <strong data-i18n="capabilityTitle">当前能力</strong>
             <small id="capabilityStatus" data-i18n="capabilityLoading">读取官方能力…</small>
           </div>
-          <button id="refreshCapabilities" class="tiny-button" type="button" data-i18n-title="capabilityRefresh" title="刷新能力">↻</button>
+          <button id="refreshCapabilities" class="capability-refresh-btn" type="button" data-i18n-title="capabilityRefresh" title="刷新能力" aria-label="刷新能力">
+            <svg class="capability-refresh-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+          </button>
+        </div>
+        <div id="capabilityOverview" class="capability-overview" hidden aria-label="能力实时概览"></div>
+        <div id="capabilityAlerts" class="capability-alerts" hidden role="status" aria-live="polite"></div>
+        <div id="capabilityPlatformTabs" class="capability-platform-tabs" role="tablist" aria-label="按模型平台筛选能力">
+          <button type="button" class="capability-platform-tab active" data-platform-filter="all" role="tab" aria-selected="true" data-ui-zh="全部平台" data-ui-en="All platforms">全部平台</button>
+        </div>
+        <div class="capability-toolbar">
+          <label class="search-box capability-search-box">
+            <svg class="capability-search-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="11" cy="11" r="7"/><line x1="20" y1="20" x2="16.65" y2="16.65"/></svg>
+            <input id="capabilitySearch" type="search" autocomplete="off" spellcheck="false" placeholder="搜索 MCP、工具、技能、插件或模型…" aria-label="搜索能力">
+            <button id="capabilitySearchClear" class="capability-search-clear" type="button" hidden aria-label="清除搜索">×</button>
+          </label>
+          <button id="capabilityExpandToggle" class="capability-expand-btn" type="button" data-expanded="false">展开全部</button>
         </div>
         <div id="capabilityCards" class="capability-cards"></div>
       </section>
-      </div>
-      <div id="developerView" class="developer-view hidden" role="tabpanel" aria-labelledby="developerTab">
-      <small id="schemaSummary" class="developer-summary"></small>
-      <details id="officialEventLog" class="official-event-log">
-        <summary>
-          <span data-i18n="officialEvents">官方事件</span>
-          <span id="officialEventCount" class="official-event-count">0</span>
-        </summary>
-        <div class="official-event-head">
-          <small data-i18n="officialEventsHelp">所有官方服务端通知都会先进入有界事件日志。</small>
-          <button id="clearOfficialEvents" class="tiny-button" type="button" data-i18n="clearOfficialEvents">清空</button>
-        </div>
-        <div id="officialEventRows" class="official-event-rows"></div>
-      </details>
-      <div class="protocol-toolbar">
-        <label class="search-box">
-          <span>⌕</span>
-          <input id="methodSearch" data-i18n-placeholder="searchMethods" placeholder="搜索 method" autocomplete="off">
-        </label>
-        <select id="methodKind">
-          <option value="requests" data-ui-zh="客户端请求" data-ui-en="Client requests">客户端请求</option>
-          <option value="notifications" data-ui-zh="客户端通知" data-ui-en="Client notifications">客户端通知</option>
-          <option value="serverRequests" data-ui-zh="服务端请求" data-ui-en="Server requests">服务端请求</option>
-          <option value="serverNotifications" data-ui-zh="服务端通知" data-ui-en="Server notifications">服务端通知</option>
-        </select>
-      </div>
-      <div class="protocol-grid">
-        <div id="methodList" class="method-list"></div>
-        <div class="method-detail">
-          <div class="method-title-row">
-            <div class="method-heading-copy">
-              <span id="methodGroup" class="method-group">—</span>
-              <h3 id="methodHumanTitle">—</h3>
-              <span id="methodSupport" class="method-support"></span>
-            </div>
-            <span id="methodRisk" class="risk-badge"></span>
-          </div>
-          <p id="methodDescription" class="muted"></p>
-          <details id="methodTechnicalDetails" class="technical-details">
-            <summary data-i18n="technicalIdentity">技术标识</summary>
-            <code id="methodName" class="method-technical-code">—</code>
-          </details>
-          <details id="methodSchemaDetails" class="technical-details">
-            <summary data-i18n="schema">参数 Schema</summary>
-            <pre id="methodSchema"></pre>
-          </details>
-          <details id="methodParamsDetails" class="technical-details">
-            <summary data-i18n="parameters">查看/编辑参数 JSON</summary>
-            <textarea id="methodParams" rows="12">{}</textarea>
-          </details>
-          <div class="method-actions">
-            <button id="invokeMethod" class="primary-button" type="button" data-i18n="invoke">调用</button>
-          </div>
-          <details id="methodResultDetails" class="technical-details">
-            <summary data-i18n="result">查看返回结果</summary>
-            <pre id="methodResult" class="result"></pre>
-          </details>
-        </div>
-      </div>
       </div>
     </aside>
 
@@ -330,98 +1000,498 @@
     </form>
   </div>
 
-  <div id="accountUsageModal" class="modal hidden" role="dialog" aria-modal="true" aria-hidden="true">
-    <section class="modal-card account-usage-card" aria-labelledby="accountUsageTitle">
-      <div class="modal-head">
-        <div>
-          <h2 id="accountUsageTitle" data-i18n="accountUsageTitle">使用情况和计费</h2>
-          <p class="muted" data-i18n="accountUsageSubtitle">读取官方账户、Codex 额度和令牌用量</p>
+  <div id="accountUsageModal" class="modal hidden ub-modal" role="dialog" aria-modal="true" aria-hidden="true">
+    <section class="modal-card account-usage-card ub-shell" aria-labelledby="accountUsageTitle">
+      <header class="ub-header">
+        <div class="ub-header-copy">
+          <div class="ub-title-row">
+            <h2 id="accountUsageTitle" data-i18n="accountUsageTitle">使用情况和计费</h2>
+            <span id="accountUsageStatus" class="account-usage-status ub-sync-pill" role="status" aria-live="polite"></span>
+          </div>
+          <p class="ub-subtitle" data-i18n="accountUsageSubtitle">全渠道实时额度、Colab 显卡算力与账户计费中心</p>
         </div>
-        <button id="closeAccountUsage" class="icon-button" type="button" aria-label="关闭">×</button>
+        <div class="ub-header-actions">
+          <button id="refreshAccountUsage" class="ub-refresh-btn" type="button" title="刷新全渠道数据" aria-label="刷新全渠道数据">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+            <span class="ub-refresh-label" data-i18n="accountUsageRefresh">刷新</span>
+          </button>
+          <button id="closeAccountUsage" class="icon-button ub-close-btn" type="button" aria-label="关闭">×</button>
+        </div>
+      </header>
+      <div class="ub-tabs-wrap">
+        <nav class="ub-tabs" role="tablist" aria-label="使用情况和计费子栏">
+          <button id="ubTabOverview" class="ub-tab is-active" type="button" role="tab" aria-selected="true" aria-controls="ubPanelOverview" data-ub-tab="overview">
+            <span class="ub-tab-label">全渠道总览</span>
+            <span id="ubTabOverviewBadge" class="ub-tab-badge"></span>
+          </button>
+          <button id="ubTabCodex" class="ub-tab" type="button" role="tab" aria-selected="false" aria-controls="ubPanelCodex" data-ub-tab="codex">
+            <span class="ub-tab-label">Codex 账户与用量</span>
+          </button>
+        </nav>
       </div>
-      <div id="accountUsageStatus" class="account-usage-status" role="status" aria-live="polite"></div>
-      <div id="accountUsageBody" class="account-usage-body"></div>
-      <div class="account-usage-actions">
-        <button id="refreshAccountUsage" class="secondary-button" type="button" data-i18n="accountUsageRefresh">刷新官方数据</button>
-        <a id="officialBillingLink" class="secondary-button account-billing-link" href="https://chatgpt.com/#settings/Account" target="_blank" rel="noopener noreferrer" data-i18n="accountBillingSettings">打开官方用量和账单设置</a>
+      <div id="accountUsageBody" class="account-usage-body ub-body">
+        <div id="ubPanelOverview" class="ub-panel is-active" role="tabpanel" aria-labelledby="ubTabOverview"></div>
+        <div id="ubPanelCodex" class="ub-panel hidden" role="tabpanel" aria-labelledby="ubTabCodex"></div>
       </div>
+      <footer class="account-usage-actions ub-footer">
+        <span id="ubFooterNote" class="ub-footer-note">直连各平台官方接口与本地监控网关 · 自动同步</span>
+        <a id="officialBillingLink" class="secondary-button account-billing-link ub-billing-link" href="https://chatgpt.com/#settings/Account" target="_blank" rel="noopener noreferrer" data-i18n="accountBillingSettings">打开官方用量和账单设置</a>
+      </footer>
     </section>
   </div>
 
   <div id="appSettingsModal" class="modal hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="appSettingsTitle">
     <section class="modal-card app-settings-card">
-      <div class="modal-head">
-        <div><h2 id="appSettingsTitle" data-ui-zh="工作台设置" data-ui-en="Workspace settings">工作台设置</h2><p class="muted" data-ui-zh="按你的习惯，安排开发方式。" data-ui-en="Make this workspace work for you.">按你的习惯，安排开发方式。</p></div>
-        <button id="closeAppSettings" class="icon-button" type="button" aria-label="关闭设置">×</button>
-      </div>
-      <div class="appearance-setting">
-        <label for="themeSelect" data-ui-zh="外观" data-ui-en="Appearance">外观</label>
-        <select id="themeSelect" aria-describedby="themeHint">
-          <option value="system" data-ui-zh="跟随系统" data-ui-en="System">跟随系统</option>
-          <option value="light" data-ui-zh="浅色" data-ui-en="Light">浅色</option>
-          <option value="dark" data-ui-zh="深色" data-ui-en="Dark">深色</option>
-        </select>
-        <small id="themeHint" data-ui-zh="此浏览器会记住你的选择。" data-ui-en="Your choice is remembered in this browser.">此浏览器会记住你的选择。</small>
-      </div>
-      <section class="settings-preference">
-        <div class="settings-preference-row">
-          <label for="showReasoning" data-ui-zh="显示推理摘要" data-ui-en="Show reasoning summaries">显示推理摘要</label>
-          <label class="settings-switch"><input id="showReasoning" type="checkbox" role="switch" aria-describedby="reasoningHint" checked><span class="settings-switch-track" aria-hidden="true"></span></label>
+      <header class="modal-head st-header">
+        <div class="st-header-copy">
+          <h2 id="appSettingsTitle" data-ui-zh="工作台设置" data-ui-en="Workspace settings">工作台设置</h2>
+          <p id="appSettingsSubtitle" class="muted" data-ui-zh="按你的习惯，管理外观、账号、模型与工作区。" data-ui-en="Manage appearance, accounts, models, and workspace.">按你的习惯，管理外观、账号、模型与工作区。</p>
         </div>
-        <p id="reasoningHint" data-ui-zh="新任务在官方支持时请求并显示摘要，隐藏无内容的条目。不改变推理强度。" data-ui-en="Request and show official summaries for new turns when supported; omit empty items. This does not change reasoning effort.">新任务在官方支持时请求并显示摘要，隐藏无内容的条目。不改变推理强度。</p>
-      </section>
-      <form id="contextSettingsForm" class="settings-preference">
-        <div class="settings-preference-row">
-          <label for="earlyCompactionEnabled" data-ui-zh="提前自动压缩" data-ui-en="Early automatic compaction">提前自动压缩</label>
-          <label class="settings-switch"><input id="earlyCompactionEnabled" type="checkbox" role="switch" aria-describedby="earlyCompactionHint"><span class="settings-switch-track" aria-hidden="true"></span></label>
-        </div>
-        <p id="earlyCompactionHint" data-ui-zh="加载会话时设置官方自动压缩阈值；引擎可在长任务中途压缩。已加载的会话在下次原生加载时生效，不中断当前任务。当前主机共享；关闭恢复默认或已有配置。" data-ui-en="Set the native auto-compaction threshold when loading a thread, allowing compaction within long turns. Already loaded threads adopt changes on their next native load; running work is not interrupted. Shared on this host; disabling restores defaults or inherited settings.">加载会话时设置官方自动压缩阈值；引擎可在长任务中途压缩。已加载的会话在下次原生加载时生效，不中断当前任务。当前主机共享；关闭恢复默认或已有配置。</p>
-        <label for="earlyCompactionThreshold" data-ui-zh="上下文阈值（token）" data-ui-en="Context threshold (tokens)">上下文阈值（token）</label>
-        <div class="conversation-root-input-row"><input id="earlyCompactionThreshold" type="number" min="1000" max="100000000" step="1" value="200000" required><button id="saveContextSettings" class="secondary-button" type="submit" data-ui-zh="保存" data-ui-en="Save">保存</button></div>
-        <div id="contextSettingsStatus" class="conversation-root-status" role="status" aria-live="polite"></div>
-      </form>
-      <form id="conversationRootForm" class="conversation-root-setting">
-        <label for="conversationRootInput" data-ui-zh="普通会话根目录" data-ui-en="Conversation root">普通会话根目录</label>
-        <p id="conversationRootHint" data-ui-zh="每个新会话自动建立独立文件夹。修改只影响之后的新会话，删除会话保留文件。" data-ui-en="Each new conversation gets its own folder. Changes apply to future conversations; deleting a conversation keeps its files.">每个新会话自动建立独立文件夹。修改只影响之后的新会话，删除会话保留文件。</p>
-        <div class="conversation-root-input-row">
-          <input id="conversationRootInput" type="text" required autocomplete="off" spellcheck="false" aria-describedby="conversationRootHint conversationRootStatus" placeholder="/home/user/CodexConversations">
-          <button id="saveConversationRoot" class="secondary-button" type="submit" data-ui-zh="保存" data-ui-en="Save">保存</button>
-        </div>
-        <div id="conversationRootStatus" class="conversation-root-status" role="status" aria-live="polite"></div>
-        <button id="retryConversationRoot" type="button" class="tiny-button" hidden data-ui-zh="重新读取" data-ui-en="Reload">重新读取</button>
-        <button id="existingDirectoryConversation" type="button" class="conversation-existing-directory" data-ui-zh="在已有目录中新建会话…" data-ui-en="Start in an existing folder…">在已有目录中新建会话…</button>
-      </form>
-        <section id="writeControls" class="sidebar-control-panel" aria-label="写入控制">
-          <div class="sidebar-control-heading">
-            <span data-i18n="writeControls">写入控制</span>
-            <small id="controlPolicyState"></small>
+        <button id="closeAppSettings" class="icon-button st-close-btn" type="button" aria-label="关闭设置">×</button>
+      </header>
+
+      <div class="st-shell">
+        <aside class="st-nav-rail" aria-label="设置分类">
+          <nav id="appSettingsNav" class="st-nav-list" role="tablist" aria-label="设置分类">
+            <button id="settingsNavGeneral" class="st-nav-btn is-active" type="button" role="tab" aria-selected="true" aria-controls="stPaneGeneral" data-st-tab="general">
+              <svg class="st-nav-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="3"/><path d="M10 2.75v1.5M10 15.75v1.5M4.87 4.87l1.06 1.06M14.07 14.07l1.06 1.06M2.75 10h1.5M15.75 10h1.5M4.87 15.13l1.06-1.06M14.07 5.93l1.06-1.06"/></svg>
+              <span class="st-nav-label" data-ui-zh="通用" data-ui-en="General">通用</span>
+            </button>
+            <button id="settingsNavAccounts" class="st-nav-btn" type="button" role="tab" aria-selected="false" aria-controls="stPaneAccounts" data-st-tab="accounts">
+              <svg class="st-nav-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="6.8" r="3.1"/><path d="M4.2 16.5a5.8 5.8 0 0 1 11.6 0"/></svg>
+              <span class="st-nav-label" data-ui-zh="平台账号" data-ui-en="Accounts">平台账号</span>
+            </button>
+            <button id="settingsNavCompanions" class="st-nav-btn" type="button" role="tab" aria-selected="false" aria-controls="stPaneCompanions" data-st-tab="companions" hidden>
+              <svg class="st-nav-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2.8L3.5 6.4v7.2L10 17.2l6.5-3.6V6.4L10 2.8z"/><path d="M10 10.2V17.2M10 10.2L16.5 6.4M10 10.2L3.5 6.4"/></svg>
+              <span class="st-nav-label" data-ui-zh="云端通道" data-ui-en="Companions">云端通道</span>
+              <span id="settingsNavCompanionsDot" class="st-nav-dot" aria-hidden="true"></span>
+            </button>
+            <button id="settingsNavModels" class="st-nav-btn" type="button" role="tab" aria-selected="false" aria-controls="stPaneModels" data-st-tab="models">
+              <svg class="st-nav-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="6" height="6" rx="1.6"/><rect x="11" y="3" width="6" height="6" rx="1.6"/><rect x="3" y="11" width="6" height="6" rx="1.6"/><rect x="11" y="11" width="6" height="6" rx="1.6"/></svg>
+              <span class="st-nav-label" data-ui-zh="模型与压缩" data-ui-en="Models">模型与压缩</span>
+            </button>
+            <button id="settingsNavWorkspace" class="st-nav-btn" type="button" role="tab" aria-selected="false" aria-controls="stPaneWorkspace" data-st-tab="workspace">
+              <svg class="st-nav-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6.2A1.7 1.7 0 0 1 4.7 4.5h3.5l1.5 1.7h5.6A1.7 1.7 0 0 1 17 7.9v6.4A1.7 1.7 0 0 1 15.3 16H4.7A1.7 1.7 0 0 1 3 14.3V6.2z"/></svg>
+              <span class="st-nav-label" data-ui-zh="工作区与安全" data-ui-en="Workspace">工作区与安全</span>
+            </button>
+          </nav>
+
+          <div class="sidebar-footer-row st-rail-footer">
+            <button id="langToggle" class="nav-button compact st-footer-btn" type="button">中 / EN</button>
+            <button id="logout" class="nav-button compact st-footer-btn is-danger" type="button" data-i18n="logout">退出</button>
           </div>
-          <button id="webWriteToggle" class="sidebar-switch" type="button" role="switch" aria-checked="true">
-            <span><span class="sidebar-switch-dot" aria-hidden="true"></span><span data-i18n="webWriteToggle">网页写入</span></span>
-            <strong id="webWriteState">开</strong>
-          </button>
-          <button id="autonomousToggle" class="sidebar-switch" type="button" role="switch" aria-checked="false">
-            <span><span class="sidebar-switch-dot" aria-hidden="true"></span><span data-i18n="autonomousMode">无人值守</span></span>
-            <strong id="autonomousState">按需确认</strong>
-          </button>
-          <small id="autonomousNote" class="sidebar-control-note">开启后使用官方 Full access；关闭则恢复官方默认审批。</small>
-        </section>
-      <details class="settings-details"><summary data-ui-zh="运行环境" data-ui-en="Runtime details">运行环境</summary>
-        <dl><dt data-ui-zh="Codex 版本" data-ui-en="Codex version">Codex 版本</dt><dd id="settingsRuntime">—</dd><dt data-ui-zh="工作目录" data-ui-en="Workspace path">工作目录</dt><dd id="settingsWorkspace">—</dd></dl>
-      </details>
-        <div class="sidebar-footer-row">
-          <button id="langToggle" class="nav-button compact" type="button">中 / EN</button>
-          <button id="logout" class="nav-button compact" type="button" data-i18n="logout">退出</button>
+        </aside>
+
+        <div id="appSettingsContent" class="st-content">
+          <!-- Tab 1: General -->
+          <div id="stPaneGeneral" class="st-pane is-active" role="tabpanel" aria-labelledby="settingsNavGeneral" data-st-pane="general">
+            <div class="st-pane-head">
+              <h3 data-ui-zh="通用与通知" data-ui-en="General &amp; Notifications">通用与通知</h3>
+              <p data-ui-zh="调整界面外观、推理摘要展示及跨设备推送提醒。" data-ui-en="Configure interface appearance, reasoning summaries, and push alerts.">调整界面外观、推理摘要展示及跨设备推送提醒。</p>
+            </div>
+
+            <div class="st-card st-group-card">
+              <div class="appearance-setting st-setting-row">
+                <div class="st-row-copy">
+                  <label for="themeSelect" data-ui-zh="外观主题" data-ui-en="Appearance">外观主题</label>
+                  <small id="themeHint" data-ui-zh="此浏览器会记住你的选择。" data-ui-en="Your choice is remembered in this browser.">此浏览器会记住你的选择。</small>
+                </div>
+                <select id="themeSelect" class="st-compact-select" aria-describedby="themeHint">
+                  <option value="system" data-ui-zh="跟随系统" data-ui-en="System">跟随系统</option>
+                  <option value="light" data-ui-zh="浅色" data-ui-en="Light">浅色</option>
+                  <option value="dark" data-ui-zh="深色" data-ui-en="Dark">深色</option>
+                </select>
+              </div>
+
+              <div class="st-divider"></div>
+
+              <section class="settings-preference st-inline-pref">
+                <div class="settings-preference-row">
+                  <div class="st-row-copy">
+                    <label for="showReasoning" data-ui-zh="显示推理摘要" data-ui-en="Show reasoning summaries">显示推理摘要</label>
+                    <p id="reasoningHint" data-ui-zh="新任务在官方支持时请求并显示摘要，隐藏无内容的条目，不改变推理强度。" data-ui-en="Request and show official summaries for new turns when supported; omit empty items without changing reasoning effort.">新任务在官方支持时请求并显示摘要，隐藏无内容的条目，不改变推理强度。</p>
+                  </div>
+                  <label class="settings-switch"><input id="showReasoning" type="checkbox" role="switch" aria-describedby="reasoningHint" checked><span class="settings-switch-track" aria-hidden="true"></span></label>
+                </div>
+              </section>
+            </div>
+
+            <section id="taskNotifications" class="st-card settings-preference task-notifications">
+              <div class="task-notification-heading">
+                <div class="st-row-copy">
+                  <label data-ui-zh="任务通知" data-ui-en="Task notifications">任务通知</label>
+                  <small data-ui-zh="本轮完成、执行失败或等待审核确认时，通知你的电脑和手机。" data-ui-en="Get notified on your devices when a turn finishes, fails, or needs approval.">本轮完成、执行失败或等待审核确认时，通知你的电脑和手机。</small>
+                </div>
+                <span id="taskNotificationState" class="task-notification-state" role="status">此设备未开启</span>
+              </div>
+              <div class="task-notification-actions">
+                <button id="taskNotificationToggle" type="button" class="platform-auth-btn primary">开启通知</button>
+                <button id="taskNotificationTest" type="button" class="platform-auth-btn subtle" disabled>测试通知</button>
+              </div>
+              <small id="taskNotificationHelp" class="task-notification-help" role="status"></small>
+              <small id="taskNotificationDelivery" class="task-notification-help" role="status"></small>
+              <details class="task-notification-diagnostics">
+                <summary data-ui-zh="收不到通知？" data-ui-en="Not receiving notifications?">收不到通知？</summary>
+                <small data-ui-zh="先检查系统通知：若本机测试也看不到，请检查 Chrome 和此 Web 应用的系统通知权限；若本机测试可见、推送仍无回执，请检查手机的 Google 推送连接及后台限制。浏览网页正常不代表推送连接正常。" data-ui-en="First check system notifications. If the local test is missing, check OS permissions for Chrome and this web app. If it appears but push has no receipt, check Google push connectivity and background restrictions. Browsing can work while push is disconnected.">先检查系统通知：若本机测试也看不到，请检查 Chrome 和此 Web 应用的系统通知权限；若本机测试可见、推送仍无回执，请检查手机的 Google 推送连接及后台限制。浏览网页正常不代表推送连接正常。</small>
+                <button id="taskNotificationLocalTest" type="button" class="platform-auth-btn subtle" data-ui-zh="检查系统通知" data-ui-en="Check system notifications">检查系统通知</button>
+                <small id="taskNotificationLocalResult" role="status"></small>
+              </details>
+            </section>
+          </div>
+
+          <!-- Tab 2: Accounts -->
+          <div id="stPaneAccounts" class="st-pane" role="tabpanel" aria-labelledby="settingsNavAccounts" data-st-pane="accounts" hidden>
+            <section id="platformAuthSection" class="settings-preference platform-auth-section st-plain-section">
+              <div class="platform-auth-header st-pane-head-row">
+                <div class="platform-auth-header-copy">
+                  <h3 data-ui-zh="官方平台认证 (OAuth)" data-ui-en="Official Platform Auth (OAuth)">官方平台认证 (OAuth)</h3>
+                  <small class="platform-auth-subtitle" data-ui-zh="统一管理 OpenAI Codex 与 Google Antigravity 官方账号登录状态。" data-ui-en="Manage official account sign-in across OpenAI Codex and Google Antigravity.">统一管理 OpenAI Codex 与 Google Antigravity 官方账号登录状态。</small>
+                </div>
+                <button id="refreshPlatformAuth" class="platform-auth-btn ghost" type="button" data-ui-zh="↻ 刷新状态" data-ui-en="↻ Refresh">↻ 刷新状态</button>
+              </div>
+
+              <div class="platform-auth-list st-stack-list">
+                <div id="platformAuthCodex" class="platform-auth-card st-item-card" data-platform="codex">
+                  <div class="platform-auth-row">
+                    <div class="platform-auth-meta">
+                      <div class="platform-auth-title-line">
+                        <strong class="platform-auth-name">OpenAI Codex</strong>
+                        <span class="platform-auth-tag">Official CLI</span>
+                      </div>
+                      <span id="codexAuthBadge" class="platform-auth-status">检测中…</span>
+                    </div>
+                    <div class="platform-auth-actions">
+                      <button id="codexOAuthLoginBtn" class="platform-auth-btn primary" type="button" data-ui-zh="OAuth 登录" data-ui-en="OAuth Sign in">OAuth 登录</button>
+                      <a id="codexOAuthUrlLink" class="platform-auth-btn link" href="#" target="_blank" rel="noopener noreferrer" hidden data-ui-zh="打开授权页" data-ui-en="Open auth">打开授权页</a>
+                      <button id="codexOAuthLogoutBtn" class="platform-auth-btn subtle" type="button" hidden data-ui-zh="退出登录" data-ui-en="Sign out">退出登录</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="platformAuthAgy" class="platform-auth-card st-item-card" data-platform="agy">
+                  <div class="platform-auth-row">
+                    <div class="platform-auth-meta">
+                      <div class="platform-auth-title-line">
+                        <strong class="platform-auth-name">Google Antigravity</strong>
+                        <span class="platform-auth-tag">Official ACP</span>
+                      </div>
+                      <span id="agyAuthBadge" class="platform-auth-status">检测中…</span>
+                    </div>
+                    <div class="platform-auth-actions">
+                      <button id="agyOAuthLoginBtn" class="platform-auth-btn primary" type="button" data-ui-zh="OAuth 登录" data-ui-en="OAuth Sign in">OAuth 登录</button>
+                      <button id="agyOAuthLogoutBtn" class="platform-auth-btn subtle" type="button" hidden data-ui-zh="退出登录" data-ui-en="Sign out">退出登录</button>
+                    </div>
+                  </div>
+                  <div id="agyOAuthFlowBox" class="platform-auth-flow" hidden>
+                    <a id="agyOAuthUrlLink" class="platform-auth-flow-link" href="#" target="_blank" rel="noopener noreferrer" data-ui-zh="第 1 步：点击打开 Google 官方 OAuth 授权页面 ↗" data-ui-en="Step 1: Open Google official OAuth sign-in page ↗">第 1 步：点击打开 Google 官方 OAuth 授权页面 ↗</a>
+                    <div class="platform-auth-flow-input-row">
+                      <input id="agyOAuthCodeInput" type="text" autocomplete="off" spellcheck="false" placeholder="第 2 步：粘贴回调 URL 或授权码">
+                      <button id="agyOAuthSubmitBtn" class="platform-auth-btn primary" type="button" data-ui-zh="确认提交" data-ui-en="Submit">确认提交</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div id="platformAuthFeedback" class="conversation-root-status platform-auth-feedback" role="status" aria-live="polite"></div>
+            </section>
+          </div>
+
+          <!-- Tab 3: Cloud Companions -->
+          <div id="stPaneCompanions" class="st-pane" role="tabpanel" aria-labelledby="settingsNavCompanions" data-st-pane="companions" hidden>
+            <section id="companionsChannelsSection" class="settings-preference platform-auth-section st-plain-section" hidden>
+              <div class="platform-auth-header st-pane-head-row">
+                <div class="platform-auth-header-copy">
+                  <h3 data-ui-zh="云端智能体通道 (Unified MCP)" data-ui-en="Cloud Companions (Unified MCP)">云端智能体通道 (Unified MCP)</h3>
+                  <small id="companionsSubtitle" class="platform-auth-subtitle"></small>
+                </div>
+                <button id="refreshCompanionsBtn" class="platform-auth-btn ghost" type="button" data-ui-zh="↻ 刷新" data-ui-en="↻ Refresh">↻ 刷新</button>
+              </div>
+
+              <div class="st-item-card companion-review-setting">
+                <button id="companionAutoAllowToggle" class="sidebar-switch" type="button" role="switch"
+                  aria-checked="false" aria-describedby="companionAutoAllowNote" disabled>
+                  <span><span class="sidebar-switch-dot" aria-hidden="true"></span><span data-ui-zh="审核框自动允许" data-ui-en="Auto-allow tool requests">审核框自动允许</span></span>
+                  <strong id="companionAutoAllowState" aria-live="polite">关</strong>
+                </button>
+                <small id="companionAutoAllowNote" class="sidebar-control-note"></small>
+              </div>
+
+              <div class="st-endpoint-bar">
+                <div class="st-endpoint-meta">
+                  <span class="st-endpoint-badge">MCP</span>
+                  <code id="companionsMcpUrlText" class="st-endpoint-url">—</code>
+                </div>
+                <button id="copyCompanionsMcpUrlBtn" class="platform-auth-btn st-copy-btn" type="button" data-ui-zh="复制地址" data-ui-en="Copy URL">复制地址</button>
+              </div>
+
+              <div class="platform-auth-list st-stack-list">
+                <div id="companionCardDots" class="platform-auth-card st-companion-card" data-companion="dots">
+                  <div class="st-companion-top">
+                    <div class="st-companion-identity">
+                      <img class="st-companion-avatar" data-companion-avatar="dots" alt="" width="34" height="34">
+                      <div class="platform-auth-meta">
+                        <div class="platform-auth-title-line">
+                          <strong class="platform-auth-name">OpenAI Dots</strong>
+                          <span class="platform-auth-tag">MCP Events</span>
+                        </div>
+                        <span id="companionDotsBadge" class="platform-auth-status">检测中…</span>
+                      </div>
+                    </div>
+                    <button id="companionDotsOpenBtn" class="platform-auth-btn st-open-btn" type="button">进入对话</button>
+                  </div>
+                  <div class="st-companion-utils">
+                    <button id="companionDotsPromptBtn" class="st-util-btn" type="button" data-ui-zh="复制引导词" data-ui-en="Copy prompt">复制引导词</button>
+                    <a class="st-util-btn" href="https://chatgpt.com/#settings/Connectors" target="_blank" rel="noopener noreferrer" data-ui-zh="ChatGPT 绑定 ↗" data-ui-en="ChatGPT Setup ↗">ChatGPT 绑定 ↗</a>
+                    <button id="companionDotsUnbindBtn" class="st-util-btn st-disconnect" type="button" aria-controls="dotsDisconnectConfirm" aria-expanded="false" hidden>取消绑定</button>
+                  </div>
+                  <div id="dotsDisconnectConfirm" class="st-companion-utils st-disconnect-confirm" role="group" aria-labelledby="dotsDisconnectNote" hidden>
+                    <p id="dotsDisconnectNote"></p>
+                    <button id="dotsDisconnectCancel" class="st-util-btn" type="button">返回</button>
+                    <button id="dotsDisconnectApply" class="st-util-btn st-disconnect" type="button" aria-describedby="dotsDisconnectNote">确认解绑</button>
+                  </div>
+                  <div id="dotsDisconnectFeedback" role="status" hidden></div>
+                </div>
+
+                <div id="companionCardMuse" class="platform-auth-card st-companion-card" data-companion="muse">
+                  <div class="st-companion-top">
+                    <div class="st-companion-identity">
+                      <img class="st-companion-avatar" data-companion-avatar="muse" alt="" width="34" height="34">
+                      <div class="platform-auth-meta">
+                        <div class="platform-auth-title-line">
+                          <strong class="platform-auth-name">Meta Muse</strong>
+                          <span class="platform-auth-tag">OAuth + Hook</span>
+                        </div>
+                        <span id="companionMuseBadge" class="platform-auth-status">检测中…</span>
+                      </div>
+                    </div>
+                    <button id="companionMuseOpenBtn" class="platform-auth-btn st-open-btn" type="button" data-ui-zh="进入对话" data-ui-en="Open">进入对话</button>
+                  </div>
+                  <div class="st-companion-utils">
+                    <button id="companionMusePromptBtn" class="st-util-btn" type="button" data-ui-zh="复制引导词" data-ui-en="Copy prompt">复制引导词</button>
+                    <button id="companionMuseRingBtn" class="st-util-btn" type="button" data-ui-zh="测试门铃" data-ui-en="Ping hook">测试门铃</button>
+                    <a class="st-util-btn" href="https://muse.ai/" target="_blank" rel="noopener noreferrer" data-ui-zh="Muse 绑定 ↗" data-ui-en="Muse Setup ↗">Muse 绑定 ↗</a>
+                  </div>
+                </div>
+              
+                <div id="companionCardGemini" class="platform-auth-card st-companion-card" data-companion="gemini">
+                  <div class="st-companion-top">
+                    <div class="st-companion-identity">
+                      <img class="st-companion-avatar" data-companion-avatar="gemini" alt="" width="34" height="34">
+                      <div class="platform-auth-meta">
+                        <div class="platform-auth-title-line">
+                          <strong class="platform-auth-name">Google Gemini</strong>
+                          <span class="platform-auth-tag">Zero-Inbox Beacon</span>
+                        </div>
+                        <span id="companionGeminiBadge" class="platform-auth-status">检测中…</span>
+                      </div>
+                    </div>
+                    <button id="companionGeminiOpenBtn" class="platform-auth-btn st-open-btn" type="button" data-ui-zh="进入对话" data-ui-en="Open">进入对话</button>
+                  </div>
+                  <div class="st-companion-utils">
+                    <button id="companionGeminiPromptBtn" class="st-util-btn" type="button" data-ui-zh="复制引导词" data-ui-en="Copy prompt">复制引导词</button>
+                    <button id="companionGeminiRingBtn" class="st-util-btn" type="button" data-ui-zh="测试信标" data-ui-en="Test beacon">测试信标</button>
+                    <a class="st-util-btn" href="https://gemini.google.com/scheduled" target="_blank" rel="noopener noreferrer" data-ui-zh="Gemini 定时页 ↗" data-ui-en="Gemini Schedules ↗">Gemini 定时页 ↗</a>
+                  </div>
+                </div>
+              </div>
+              <div id="companionsFeedback" class="conversation-root-status platform-auth-feedback" role="status" aria-live="polite"></div>
+            </section>
+          </div>
+
+          <!-- Tab 4: Models & Compaction -->
+          <div id="stPaneModels" class="st-pane" role="tabpanel" aria-labelledby="settingsNavModels" data-st-pane="models" hidden>
+            <section id="customProvidersSection" class="settings-preference platform-auth-section custom-providers-section st-plain-section">
+              <div class="platform-auth-header st-pane-head-row cp-section-head">
+                <div class="platform-auth-header-copy">
+                  <h3 data-ui-zh="DeepSeek Harness · 模型直连" data-ui-en="DeepSeek Harness · Direct connections">DeepSeek Harness · 模型直连</h3>
+                  <small class="platform-auth-subtitle" data-ui-zh="选择提供商并填入 Key 即可直连，也支持自定义接口。" data-ui-en="Pick a provider and paste an API key for direct routing, or add a custom endpoint.">选择提供商并填入 Key 即可直连，也支持自定义接口。</small>
+                </div>
+                <button id="customProviderAddBtn" class="platform-auth-btn primary cp-add-btn" type="button" data-ui-zh="＋ 添加" data-ui-en="＋ Add">＋ 添加</button>
+              </div>
+              <div id="customProviderRunnerHint" class="platform-auth-flow-code cp-runner-hint" hidden></div>
+              <div id="customProviderFeedback" class="conversation-root-status platform-auth-feedback cp-feedback" role="status" aria-live="polite"></div>
+              <form id="customProviderForm" class="platform-auth-card custom-provider-form" hidden autocomplete="off">
+                <div class="cp-form-head">
+                  <div class="cp-form-title-wrap">
+                    <strong id="customProviderFormTitle" class="cp-form-title">添加直连提供商</strong>
+                    <small id="customProviderFormSub" class="cp-form-sub" data-ui-zh="密钥仅保存在本机，不会回传到前端页面。" data-ui-en="Keys stay on the host and are never sent back to the browser.">密钥仅保存在本机，不会回传到前端页面。</small>
+                  </div>
+                  <button id="customProviderFormClose" class="icon-button cp-form-close" type="button" aria-label="Close">×</button>
+                </div>
+                <div class="custom-provider-grid">
+                  <label><span data-ui-zh="提供商" data-ui-en="Provider">提供商</span><select id="customProviderPreset" class="platform-auth-select"></select></label>
+                  <label><span data-ui-zh="名称（可选）" data-ui-en="Name (optional)">名称（可选）</span><input id="customProviderName" maxlength="60" spellcheck="false"></label>
+                  <div id="customProviderRoute" class="cp-route-bar wide" hidden></div>
+                  <label data-custom><span data-ui-zh="标识" data-ui-en="ID">标识</span><input id="customProviderId" required pattern="[a-z0-9][a-z0-9_]{0,31}" maxlength="32" placeholder="local" spellcheck="false"></label>
+                  <label data-custom><span data-ui-zh="接口协议" data-ui-en="Protocol">接口协议</span>
+                    <select id="customProviderFormat" class="platform-auth-select">
+                      <option value="openai-completions">OpenAI Chat Completions</option>
+                      <option value="openai-responses">OpenAI Responses</option>
+                      <option value="anthropic-messages">Anthropic Messages</option>
+                    </select>
+                  </label>
+                  <label class="wide" data-custom><span>Base URL</span><input id="customProviderBaseUrl" required placeholder="https://api.example.com/v1" spellcheck="false" inputmode="url"></label>
+                  <label data-custom><span data-ui-zh="默认思考强度（可选）" data-ui-en="Fallback reasoning levels">默认思考强度（可选）</span><input id="customProviderEfforts" placeholder="low,medium,high" spellcheck="false"></label>
+                  <label data-custom><span data-ui-zh="手动模型 ID（可选，逗号分隔）" data-ui-en="Manual model IDs (comma-separated)">手动模型 ID（可选，逗号分隔）</span><input id="customProviderManual" placeholder="model-a, model-b" spellcheck="false"></label>
+                  <label class="wide"><span>API Key</span><input id="customProviderKey" type="password" autocomplete="new-password" spellcheck="false"></label>
+                </div>
+                <div class="platform-auth-actions cp-form-footer">
+                  <button id="customProviderCancelBtn" class="platform-auth-btn subtle" type="button" data-ui-zh="取消" data-ui-en="Cancel">取消</button>
+                  <button id="customProviderSaveBtn" class="platform-auth-btn primary" type="submit" data-ui-zh="保存并读取模型" data-ui-en="Save &amp; discover">保存并读取模型</button>
+                </div>
+              </form>
+              <div id="customProviderList" class="platform-auth-list st-stack-list cp-list"></div>
+            </section>
+
+            <section hidden id="memoryBridgeRoutingSection" class="st-card settings-preference mb-routing-card" aria-label="MemoryBridge 记忆路由">
+              <div class="mb-routing-head">
+                <div class="mb-routing-title-wrap">
+                  <strong class="mb-routing-title" data-ui-zh="MemoryBridge · 记忆模型路由" data-ui-en="MemoryBridge · Memory model routing">MemoryBridge · 记忆模型路由</strong>
+                  <span id="mbRoutingStatusSummary" class="cp-compaction-pill mb-status-pill">读取中…</span>
+                </div>
+                <small class="mb-routing-sub" data-ui-zh="直接复用上方已启用的提供商与密钥，换 Key 时自动同步。" data-ui-en="Reuses enabled providers and keys above; key updates sync automatically.">直接复用上方已启用的提供商与密钥，换 Key 时自动同步。</small>
+              </div>
+              <form id="memoryBridgeRoutingForm" class="mb-routing-form" autocomplete="off">
+                <div class="mb-routing-grid">
+                  <label class="mb-routing-field">
+                    <span data-ui-zh="每日记忆写入" data-ui-en="Daily memory write">每日记忆写入</span>
+                    <select id="mbDailyPrimary" class="platform-auth-select"></select>
+                  </label>
+                  <label class="mb-routing-field">
+                    <span data-ui-zh="自动降级兜底" data-ui-en="Automatic fallback">自动降级兜底</span>
+                    <select id="mbFallbackModel" class="platform-auth-select"></select>
+                  </label>
+                  <div class="mb-routing-field">
+                    <span data-ui-zh="向量检索（只读）" data-ui-en="Vector search (read-only)">向量检索（只读）</span>
+                    <div id="mbEmbeddingModel" class="mb-readonly-pill">qwen3-embedding:0.6b · 本地 0 token</div>
+                  </div>
+                </div>
+                <div class="mb-routing-footer">
+                  <div id="mbRoutingFeedback" class="conversation-root-status platform-auth-feedback mb-routing-feedback" role="status" aria-live="polite"></div>
+                  <div class="mb-routing-actions">
+                    <button id="mbRoutingTestBtn" class="platform-auth-btn subtle" type="button" data-ui-zh="测试连通性" data-ui-en="Test connectivity">测试连通性</button>
+                    <button id="mbRoutingSaveBtn" class="platform-auth-btn primary" type="submit" data-ui-zh="保存" data-ui-en="Save">保存</button>
+                  </div>
+                </div>
+              </form>
+            </section>
+
+            <form id="contextSettingsForm" class="st-card settings-preference cp-compaction-card">
+              <div class="cp-compaction-head">
+                <button id="earlyCompactionToggleBtn" class="cp-compaction-trigger" type="button" aria-expanded="false" aria-controls="earlyCompactionBody">
+                  <span class="cp-compaction-heading">
+                    <span class="cp-compaction-title" data-ui-zh="提前自动压缩" data-ui-en="Early automatic compaction">提前自动压缩</span>
+                    <span id="earlyCompactionSummary" class="cp-compaction-pill">读取中…</span>
+                  </span>
+                  <svg class="cp-compaction-chevron" viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+                </button>
+                <label class="settings-switch"><input id="earlyCompactionEnabled" type="checkbox" role="switch" aria-label="提前自动压缩" aria-describedby="earlyCompactionHint"><span class="settings-switch-track" aria-hidden="true"></span></label>
+              </div>
+              <div id="earlyCompactionBody" class="cp-compaction-body" hidden>
+                <p id="earlyCompactionHint" data-ui-zh="为当前主机设置更早压缩上限，保存不打断当前任务；关闭后恢复引擎原生自动压缩。" data-ui-en="Set an earlier compaction ceiling on this host without interrupting running work; disabling restores native auto-compaction.">为当前主机设置更早压缩上限，保存不打断当前任务；关闭后恢复引擎原生自动压缩。</p>
+                <dl id="compactionPlatforms" class="compaction-platforms"></dl>
+                <label for="earlyCompactionThreshold" data-ui-zh="上下文阈值（token）" data-ui-en="Context threshold (tokens)">上下文阈值（token）</label>
+                <div class="conversation-root-input-row"><input id="earlyCompactionThreshold" type="number" min="1000" max="100000000" step="1" placeholder="—" required><button id="saveContextSettings" class="secondary-button" type="submit" data-ui-zh="保存" data-ui-en="Save">保存</button></div>
+                <div id="contextSettingsStatus" class="conversation-root-status" role="status" aria-live="polite"></div>
+              </div>
+            </form>
+          </div>
+
+          <!-- Tab 5: Workspace & Security -->
+          <div id="stPaneWorkspace" class="st-pane" role="tabpanel" aria-labelledby="settingsNavWorkspace" data-st-pane="workspace" hidden>
+            <div class="st-pane-head">
+              <h3 data-ui-zh="工作区与安全" data-ui-en="Workspace &amp; Security">工作区与安全</h3>
+              <p data-ui-zh="管理网页写入权限、默认会话目录以及当前主机的运行环境。" data-ui-en="Manage web write permissions, default conversation root, and host runtime details.">管理网页写入权限、默认会话目录以及当前主机的运行环境。</p>
+            </div>
+
+            <section id="writeControls" class="st-card sidebar-control-panel" aria-label="写入控制">
+              <div class="sidebar-control-heading">
+                <span data-i18n="writeControls">写入控制</span>
+                <small id="controlPolicyState"></small>
+              </div>
+              <button id="webWriteToggle" class="sidebar-switch" type="button" role="switch" aria-checked="true">
+                <span><span class="sidebar-switch-dot" aria-hidden="true"></span><span data-i18n="webWriteToggle">网页写入</span></span>
+                <strong id="webWriteState">开</strong>
+              </button>
+              <button id="autonomousToggle" class="sidebar-switch" type="button" role="switch" aria-checked="false">
+                <span><span class="sidebar-switch-dot" aria-hidden="true"></span><span data-i18n="autonomousMode">无人值守</span></span>
+                <strong id="autonomousState">按需确认</strong>
+              </button>
+              <small id="autonomousNote" class="sidebar-control-note">开启后使用官方 Full access；关闭则恢复官方默认审批。</small>
+            </section>
+
+            <form id="conversationRootForm" class="st-card conversation-root-setting">
+              <label for="conversationRootInput" data-ui-zh="普通会话根目录" data-ui-en="Conversation root">普通会话根目录</label>
+              <p id="conversationRootHint" data-ui-zh="每个新会话自动建立独立文件夹。修改只影响之后的新会话，删除会话保留文件。" data-ui-en="Each new conversation gets its own folder. Changes apply to future conversations; deleting a conversation keeps its files.">每个新会话自动建立独立文件夹。修改只影响之后的新会话，删除会话保留文件。</p>
+              <div class="conversation-root-input-row">
+                <input id="conversationRootInput" type="text" required autocomplete="off" spellcheck="false" aria-describedby="conversationRootHint conversationRootStatus" placeholder="—">
+                <button id="saveConversationRoot" class="secondary-button" type="submit" data-ui-zh="保存" data-ui-en="Save">保存</button>
+              </div>
+              <div id="conversationRootStatus" class="conversation-root-status" role="status" aria-live="polite"></div>
+              <div class="st-root-actions">
+                <button id="retryConversationRoot" type="button" class="tiny-button" hidden data-ui-zh="重新读取" data-ui-en="Reload">重新读取</button>
+                <button id="existingDirectoryConversation" type="button" class="conversation-existing-directory" data-ui-zh="在已有目录中新建会话…" data-ui-en="Start in an existing folder…">在已有目录中新建会话…</button>
+              </div>
+            </form>
+
+            <details id="settingsEnvironment" class="st-card settings-details">
+              <summary><span data-ui-zh="运行环境" data-ui-en="Runtime details">运行环境</span><span id="runtimeHostSummary" class="runtime-summary-note"></span></summary>
+              <ul id="settingsRuntime" class="runtime-engines" aria-label="CLI versions" aria-busy="false"></ul>
+              <dl class="runtime-workspace"><dt data-ui-zh="工作目录" data-ui-en="Workspace path">工作目录</dt><dd id="settingsWorkspace">—</dd></dl>
+              <div class="runtime-details-footer"><small id="runtimeDetailsStatus" role="status" aria-live="polite"></small><button id="retryRuntimeDetails" type="button" class="tiny-button" hidden data-ui-zh="重新读取" data-ui-en="Retry">重新读取</button></div>
+            </details>
+          </div>
         </div>
+      </div>
     </section>
+  </div>
+
+  <div id="jarvisMediaModal" class="modal hidden" role="dialog" aria-modal="true" aria-hidden="true" aria-label="Media preview">
+    <div class="modal-card jarvis-media-modal-card">
+      <div class="modal-head">
+        <div><h2 id="jarvisMediaTitle" data-ui-zh="媒体预览" data-ui-en="Media preview">媒体预览</h2></div>
+        <button id="jarvisMediaClose" class="icon-button" type="button" aria-label="Close">×</button>
+      </div>
+      <div class="jarvis-media-modal-body">
+        <img id="jarvisMediaPreviewImg" alt="">
+      </div>
+      <div class="modal-actions">
+        <a id="jarvisMediaDownload" class="secondary-button jarvis-download-link" download data-ui-zh="下载原图" data-ui-en="Download">下载原图</a>
+      </div>
+    </div>
   </div>
 
   <div id="toastRegion" class="toast-region" aria-live="polite"></div>
 
   <script type="module" src="/app.js"></script>
+  <dialog id="schedulePanel" class="schedule-panel" aria-labelledby="scheduleTitle">
+    <header class="schedule-header">
+      <div class="schedule-heading">
+        <h2 id="scheduleTitle" tabindex="-1"></h2>
+        <div id="scheduleSummary" class="schedule-summary"></div>
+      </div>
+      <button id="newSchedule" type="button" class="primary-button" hidden></button>
+      <button id="closeSchedules" type="button" class="icon-button">
+        <svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true"><path d="M5 5l10 10M15 5 5 15" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="1.6"/></svg>
+      </button>
+    </header>
+    <div id="scheduleContent" class="schedule-content"></div>
+    <div id="scheduleError" class="schedule-error" role="alert" hidden></div>
+  </dialog>
   <script type="module" src="/collections.js"></script>
+  <script type="module" src="/schedules.js"></script>
+  <script type="module" src="/jarvis.js"></script>
+  <script type="module" src="/dots.js"></script>
+  <script type="module" src="/gemini.js"></script>
   <script type="module" src="/product.js"></script>
   <script type="module" src="/context-preferences.js"></script>
+  <script type="module" src="/settings-nav.js"></script>
+  <script type="module" src="/companions-settings.js"></script>
+  <script type="module" src="/custom-providers.js"></script>
+  <script type="module" src="/memorybridge-routing.js"></script>
   <script type="module" src="/usage-meter.js"></script>
+  <script type="module" src="/usage-billing.js"></script>
+  <script type="module" src="/task-notifications.js"></script>
+  <audio id="realtimeRemoteAudio" class="hidden" autoplay playsinline></audio>
+  <script type="module" src="/realtime-voice.js"></script>
 </body>
 </html>

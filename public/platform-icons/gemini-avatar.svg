@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <radialGradient id="gmBg" cx="30%" cy="22%" r="82%">
+      <stop offset="0%" stop-color="#1E293B"/>
+      <stop offset="100%" stop-color="#0B1120"/>
+    </radialGradient>
+    <linearGradient id="gmStar" x1="12" y1="12" x2="52" y2="52" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4FA0FF"/>
+      <stop offset="52%" stop-color="#9B72CB"/>
+      <stop offset="100%" stop-color="#E86B79"/>
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="32" fill="url(#gmBg)"/>
+  <path d="M32 10C32 22.15 41.85 32 54 32C41.85 32 32 41.85 32 54C32 41.85 22.15 32 10 32C22.15 32 32 22.15 32 10Z" fill="url(#gmStar)"/>
+</svg>

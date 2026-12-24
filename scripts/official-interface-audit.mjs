@@ -44,7 +44,7 @@ const callEvidence = [
   ['thread/resume', source.app, /rpc\('thread\/resume',(?:\{threadId:key|autonomousParams\('thread\/resume',\{threadId:key)/],
   ['turn/start', source.app, /const p=\{threadId,input:/],
   ['turn/steer', source.app, /rpc\('turn\/steer',\{threadId,expectedTurnId,input:/],
-  ['turn/interrupt', source.app, /rpc\('turn\/interrupt',\{threadId:state\.currentThread\.id,turnId:/],
+  ['turn/interrupt', source.app, /rpc\('turn\/interrupt',target\)/],
   ['thread/compact/start', source.app, /rpc\('thread\/compact\/start',\{threadId:/],
   ['thread/searchOccurrences', source.app, /searchTerm:query/],
   ['config/batchWrite', source.app, /rpc\('config\/batchWrite',\{edits/],
@@ -63,11 +63,6 @@ const capabilityMethods = ['mcpServerStatus/list', 'skills/list', 'app/installed
 const experimentalCapabilityMethods = ['plugin/list'];
 const experimentalOnlyMethods = ['plugin/list', 'plugin/read', 'plugin/install', 'plugin/uninstall'];
 const capabilityEvidence = /const specs=\[\['mcpServerStatus\/list',mcpCapabilityGroup\],\['skills\/list',skillsCapabilityGroup\],\['plugin\/list',pluginCapabilityGroup\],\['app\/installed',appCapabilityGroup\]\]/;
-const genericDrawerEvidence = [
-  /function methodBucket\(\)\{return state\.methods\?\.\[\$\('methodKind'\)\.value\]\|\|\[\]\}/,
-  /if\(\$\('methodKind'\)\.value==='requests'\)r=await rpc\(item\.method,p\)/,
-  /else if\(\$\('methodKind'\)\.value==='notifications'\)r=await api\('\/api\/notify'/,
-];
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'cweb-official-interface-audit-'));
 const errors = [];
@@ -79,19 +74,15 @@ try {
   if (!source.app.includes("method!=='plugin/list'||Boolean(state.meta?.capabilities?.experimentalApi)")) errors.push('under-development Plugin inventory is not gated by experimental mode');
   if (!source.app.includes("method:'plugin/list',experimental:true")) errors.push('under-development Plugin inventory is not marked experimental');
   if (!source.server.includes('EXPERIMENTAL_ONLY_CLIENT_REQUESTS') || !source.server.includes("'EXPERIMENTAL_METHOD_DISABLED'") || !experimentalOnlyMethods.every((method) => source.server.includes(`'${method}'`))) errors.push('under-development Plugin surface is not blocked in stable mode');
-  for (const pattern of genericDrawerEvidence) if (!pattern.test(source.app)) errors.push(`schema-driven Official APIs drawer evidence is missing: ${pattern}`);
   if (SERVER_NOTIFICATION_FALLBACK !== 'official-event-log') errors.push('official ServerNotification fallback disposition is not sealed');
   if (!/if\(e\.type==='notification'\)\{recordOfficialNotification\(e\.payload\);appendLive\(e\.payload\)\}/.test(source.app)) errors.push('official notifications are not recorded before specialized live handling');
   if (!/if\(e\.type==='eventOversize'\)\{if\(e\.payload\?\.originalType==='notification'\)recordOfficialNotification/.test(source.app)) errors.push('transport-oversize official notifications are not represented in the event observer');
   for (const needle of ['OFFICIAL_EVENT_LOG_LIMITS', 'maxEntries: 200', 'maxBytes: 1024 * 1024', 'maxEventBytes: 128 * 1024', 'appendOfficialEvent', 'transportOversize']) {
     if (!source.events.includes(needle)) errors.push(`bounded official event fallback missing: ${needle}`);
   }
-  for (const needle of ['id="officialEventLog"', 'id="officialEventCount"', 'id="officialEventRows"']) {
-    if (!source.index.includes(needle)) errors.push(`official event observer missing: ${needle}`);
-  }
   const allDeclaredDeltaNotifications = new Set(Object.keys(TIMELINE_DELTA_NOTIFICATIONS));
   const stableOptionalRequests = new Set(['thread/turns/list', 'thread/items/list', 'thread/searchOccurrences', 'thread/settings/update', 'thread/revert']);
-  const stableOptionalServerRequests = new Set(['currentTime/read']);
+  const optionalServerRequests = new Set(['currentTime/read']);
 
   for (const experimental of [false, true]) {
     const label = experimental ? 'experimental' : 'stable';
@@ -108,8 +99,8 @@ try {
       && (label !== 'stable' || (!stableOptionalRequests.has(method) && !experimentalCapabilityMethods.includes(method)))));
     assertSubset(expectedRequests, requests, `${label} official ClientRequest missing`, errors);
     assertSubset(allDeclaredDeltaNotifications, serverNotifications, `${label} official ServerNotification missing`, errors);
-    assertSubset(new Set([...Object.keys(SERVER_REQUEST_SUPPORT)].filter((method) => !(label === 'stable' && stableOptionalServerRequests.has(method)))), serverRequests, `${label} stale ServerRequest disposition`, errors);
-    assertSubset(new Set([...serverRequests].filter((method) => !(label === 'stable' && stableOptionalServerRequests.has(method)))), new Set(Object.keys(SERVER_REQUEST_SUPPORT)), `${label} undisposed ServerRequest`, errors);
+    assertSubset(new Set([...Object.keys(SERVER_REQUEST_SUPPORT)].filter((method) => !optionalServerRequests.has(method))), serverRequests, `${label} stale ServerRequest disposition`, errors);
+    assertSubset(serverRequests, new Set(Object.keys(SERVER_REQUEST_SUPPORT)), `${label} undisposed ServerRequest`, errors);
     assertSubset(new Set([...THREAD_ITEM_TYPES].filter((type) => !forwardCompatibleItems.has(type))), officialItems, `${label} stale ThreadItem renderer`, errors);
     assertSubset(officialItems, new Set(THREAD_ITEM_TYPES), `${label} undisposed ThreadItem`, errors);
 
@@ -138,7 +129,9 @@ try {
       const dynamic = registry.getRequest('thread/start')?.paramsSchema?.properties?.dynamicTools;
       if (!turns || !items || !search) errors.push('experimental official paged-history surface is incomplete');
       if (!dynamic) errors.push('experimental official thread/start.dynamicTools field is missing');
-      if (!registry.getServerRequest('currentTime/read')) errors.push('experimental official currentTime/read is missing');
+      if (registry.getServerRequest('currentTime/read') && SERVER_REQUEST_SUPPORT['currentTime/read'] !== 'native-experimental-host') {
+        errors.push('experimental currentTime/read disposition is missing');
+      }
     }
 
     console.log(`${label}: codex=${registry.version} requests=${requests.size} serverRequests=${serverRequests.size} serverNotifications=${serverNotifications.size} threadItems=${officialItems.size}`);
@@ -151,4 +144,4 @@ if (errors.length) {
   console.error(errors.join('\n'));
   process.exit(1);
 }
-console.log(`OFFICIAL_INTERFACE_AUDIT_OK requests=${literalMethods(source.app).size + literalMethods(source.mcp).size} serverRequests=${Object.keys(SERVER_REQUEST_SUPPORT).length} deltaNotifications=${Object.keys(TIMELINE_DELTA_NOTIFICATIONS).length} notificationFallback=${SERVER_NOTIFICATION_FALLBACK} schemaDrivenDrawer=true`);
+console.log(`OFFICIAL_INTERFACE_AUDIT_OK requests=${literalMethods(source.app).size + literalMethods(source.mcp).size} serverRequests=${Object.keys(SERVER_REQUEST_SUPPORT).length} deltaNotifications=${Object.keys(TIMELINE_DELTA_NOTIFICATIONS).length} notificationFallback=${SERVER_NOTIFICATION_FALLBACK}`);

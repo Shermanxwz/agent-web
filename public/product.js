@@ -1,11 +1,16 @@
 import { createOverlayFocus } from './overlay-focus.js';
 import { installViewportSizing } from './viewport.js';
+import { installRuntimeDetails } from './runtime-details.js';
 
 installViewportSizing();
 
 // Workspace settings and presentation; Codex operations retain their official handlers.
 const byId = id => document.getElementById(id);
 const settings = byId('appSettingsModal');
+const runtimeDetails = installRuntimeDetails({ document,
+  api: (...args) => window.__cwebAppBridge.api(...args),
+  getScope: () => window.__cwebAppBridge?.getScope?.() || {},
+});
 const themeSelect = byId('themeSelect');
 function syncThemeSelection() { themeSelect.value = window.cwebTheme?.getPreference() || 'system'; }
 themeSelect.addEventListener('change', () => window.cwebTheme?.setPreference(themeSelect.value));
@@ -17,6 +22,9 @@ const settingsFocus = createOverlayFocus({
 });
 
 function closeSettings() {
+  const credential = byId('customProviderKey');
+  if (credential) credential.value = '';
+  runtimeDetails.close();
   conversationRootRequest+=1;
   settings.classList.add('hidden');
   settings.setAttribute('aria-hidden', 'true');
@@ -27,6 +35,7 @@ byId('openAppSettings').addEventListener('click', () => {
   settings.setAttribute('aria-hidden', 'false');
   settingsFocus.open();
   void loadConversationRoot();
+  void runtimeDetails.open();
 });
 byId('closeAppSettings').addEventListener('click', closeSettings);
 settings.addEventListener('click', event => { if (event.target === settings) closeSettings(); });
@@ -72,27 +81,6 @@ rootRetry.addEventListener('click',()=>void loadConversationRoot());
 byId('conversationRootShortcut').addEventListener('click',()=>{byId('openAppSettings').click();rootInput.scrollIntoView({block:'nearest'});});
 byId('existingDirectoryConversation').addEventListener('click',()=>{closeSettings();window.__cwebAppBridge?.openExistingDirectoryConversation?.();});
 
-const tabs = [byId('extensionsTab'), byId('developerTab')];
-function selectTab(tab, focus = false) {
-  for (const item of tabs) {
-    const selected = item === tab;
-    item.setAttribute('aria-selected', String(selected));
-    item.tabIndex = selected ? 0 : -1;
-    byId(item.getAttribute('aria-controls')).classList.toggle('hidden', !selected);
-  }
-  if (focus) tab.focus();
-}
-tabs.forEach((tab, index) => {
-  tab.addEventListener('click', () => selectTab(tab));
-  tab.addEventListener('keydown', event => {
-    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-    event.preventDefault();
-    const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
-      : (index + (event.key === 'ArrowLeft' ? -1 : 1) + tabs.length) % tabs.length;
-    selectTab(tabs[next], true);
-  });
-});
-
 byId('homeCreateCollection').addEventListener('click', () => window.dispatchEvent(new CustomEvent('cweb:create-collection')));
 
 function translatePresentation() {
@@ -104,7 +92,6 @@ function translatePresentation() {
     closeAppSettings: ['关闭设置', 'Close settings'], closeProtocol: ['关闭工具面板', 'Close tools'],
     collapseSidebar: ['收起侧栏', 'Collapse sidebar'], expandSidebar: ['展开侧栏', 'Expand sidebar'],
     menuToggle: ['展开侧栏', 'Open sidebar'], threadSearch: ['搜索会话', 'Search conversations'],
-    methodSearch: ['搜索官方接口', 'Search official methods'], methodKind: ['接口类型', 'Method type'],
     closeNewThread: ['关闭', 'Close'],
     homeButton: ['返回首页', 'Back to home'], homeButtonTop: ['返回首页', 'Back to home'],
     openProtocolTop: ['工具与扩展', 'Tools & extensions'], refreshThreads: ['刷新会话', 'Reload conversations'],
@@ -117,9 +104,9 @@ function translatePresentation() {
   byId('threadList').setAttribute('aria-label', english ? 'Conversations' : '会话');
   byId('collectionsSection').setAttribute('aria-label', english ? 'Project collections' : '项目集合');
   byId('writeControls').setAttribute('aria-label', english ? 'Write controls' : '写入控制');
-  document.querySelector('.tools-tabs').setAttribute('aria-label', english ? 'Tool views' : '工具视图');
   const shortcut = document.querySelector('#newThread kbd');
   if (shortcut) shortcut.textContent = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘ K' : 'Ctrl K';
+  runtimeDetails.render();
 }
 translatePresentation();
 new MutationObserver(translatePresentation).observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] });
@@ -130,6 +117,5 @@ new MutationObserver(syncAccessSummary).observe(policy, { childList: true, chara
 syncAccessSummary();
 window.addEventListener('cweb:app-ready', event => {
   const meta = event.detail?.meta;
-  byId('settingsRuntime').textContent = meta?.schema?.codexVersion || '—';
-  byId('settingsWorkspace').textContent = meta?.project?.path || meta?.workspace || '—';
+  runtimeDetails.setContext(meta);
 });

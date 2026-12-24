@@ -133,3 +133,30 @@ test('exiting Plan mode also accepts a slow empty reply without a duplicate upda
   assert.equal(h.notices.at(-1).text, 'composerPlanDisabled');
   clean(h);
 });
+
+test('reopening or switching threads with omitted mode preserves confirmed Plan; explicit default clears it', () => {
+  const h=harness({enabled:true});
+  const begin=app.indexOf('const renderThreadBeforePlanModeState=renderThread;');
+  const end=app.indexOf('\n',app.indexOf('renderThread=thread=>',begin));
+  h.context.renderThread=thread=>{h.state.currentThread=thread;};
+  vm.runInContext(app.slice(begin,end),h.context);
+  h.context.renderThread({id:'one',turns:[]});
+  assert.equal(h.state.planModeByThread.one,true,'absence is not an exit event');
+  h.observe({threadId:'one',collaborationMode:{mode:'plan'}});
+  h.context.renderThread({id:'another',turns:[]});
+  h.context.renderThread({id:'one',turns:[],cwebHistoryPending:true});
+  h.context.renderThread({id:'one',turns:[]});
+  assert.equal(h.context.planModeEnabledForThread('one'),true);
+  h.context.renderThread({id:'one',collaborationMode:null});
+  assert.equal(h.context.planModeEnabledForThread('one'),false);
+});
+
+test('first send after a full reload preserves saved Plan before official mode fields arrive', async () => {
+  const h=harness({enabled:true});
+  const begin=app.indexOf('const cwebSealedPreviousRpc=rpc;');
+  const end=app.indexOf('\n};',begin)+3;
+  vm.runInContext(app.slice(begin,end),h.context);
+  const pending=h.context.rpc('turn/start',{threadId:'one',model:'fixture-model'});
+  assert.equal(h.calls[0].params.collaborationMode.mode,'plan');
+  h.reply.resolve({});await pending;
+});

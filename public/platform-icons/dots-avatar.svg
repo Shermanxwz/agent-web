@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" fill="none">
+  <defs>
+    <radialGradient id="dotBody" cx="34%" cy="28%" r="72%">
+      <stop offset="0%" stop-color="#a5f3fc"/>
+      <stop offset="46%" stop-color="#60a5fa"/>
+      <stop offset="100%" stop-color="#6366f1"/>
+    </radialGradient>
+    <radialGradient id="dotShine" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="dotBg" x1="0" y1="0" x2="96" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#172554"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+  </defs>
+  <rect width="96" height="96" rx="28" fill="url(#dotBg)"/>
+  <!-- Friendly bouncy OpenAI Dot mascot silhouette -->
+  <path d="M48 16C66.5 16 79 29.2 79 49.5C79 68.5 66.2 79 48 79C29.8 79 17 68.5 17 49.5C17 29.2 29.5 16 48 16Z" fill="url(#dotBody)"/>
+  <ellipse cx="36" cy="31" rx="15" ry="10" transform="rotate(-18 36 31)" fill="url(#dotShine)"/>
+  <!-- Expressive eyes -->
+  <ellipse cx="38.5" cy="48" rx="4.4" ry="5.6" fill="#0f172a"/>
+  <ellipse cx="57.5" cy="48" rx="4.4" ry="5.6" fill="#0f172a"/>
+  <circle cx="40" cy="45.8" r="1.6" fill="#ffffff"/>
+  <circle cx="59" cy="45.8" r="1.6" fill="#ffffff"/>
+  <!-- Soft happy blush & micro-smile -->
+  <ellipse cx="30" cy="54.5" rx="4.2" ry="2.2" fill="#f472b6" opacity="0.45"/>
+  <ellipse cx="66" cy="54.5" rx="4.2" ry="2.2" fill="#f472b6" opacity="0.45"/>
+  <path d="M43.5 56.2C45.3 58.6 50.7 58.6 52.5 56.2" stroke="#0f172a" stroke-width="2.6" stroke-linecap="round"/>
+</svg>

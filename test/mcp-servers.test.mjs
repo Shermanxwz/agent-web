@@ -62,13 +62,13 @@ test('disabled MCP arguments cover every unchosen server, quote unusual names an
   assert.deepEqual(mcpDisabledConfigArgs(['alpha'], ['alpha', 'stale-name']), []);
 });
 
-test('the runtime reads every configured name, while the display list may drop long names and cap the count', async (t) => {
+test('the runtime reads every configured name and the display list keeps every selectable name', async (t) => {
   const longName = 'L'.repeat(150);
   const names = [longName, ...Array.from({ length: 299 }, (_, index) => `srv-${index}`)];
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cweb-mcp-full-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const listing = path.join(dir, 'listing.json');
-  fs.writeFileSync(listing, JSON.stringify(names.map((name) => ({ name, transport: { type: 'stdio' } }))));
+  fs.writeFileSync(listing, JSON.stringify(names.map((name) => ({ name, transport: { type: 'stdio', args: ['x'.repeat(4096)] } }))));
   const codexBin = fakeCli(t, `cat ${JSON.stringify(listing)}`);
   const all = await readCodexMcpServers({ codexBin, codexHome: os.tmpdir() });
   assert.equal(all.length, 300);
@@ -79,10 +79,22 @@ test('the runtime reads every configured name, while the display list may drop l
   assert.equal(disabled.length, 299);
   const display = await listCodexMcpServers({ codexBin, codexHome: os.tmpdir() });
   assert.equal(display.some((server) => server.name === longName), false);
-  assert.equal(display.length, 256);
+  assert.deepEqual(display.map(s => s.name), names.slice(1));
 });
 
 test('an entry without a usable name fails the whole listing instead of being skipped', async (t) => {
   const codexBin = fakeCli(t, 'echo \'[{"name":"ok"},{"transport":{"type":"stdio"}}]\'');
   await assert.rejects(readCodexMcpServers({ codexBin, codexHome: os.tmpdir() }), { code: 'MCP_SERVERS_UNAVAILABLE' });
+});
+
+test('allocation editor can distinguish process, loopback and network addresses without exposing endpoints', async t => {
+  const servers = [{name:'process',transport:{type:'stdio'}},
+    {name:'local',transport:{type:'streamable_http',url:'http://127.0.0.1:7777/private'}},
+    {name:'network',transport:{type:'streamable_http',url:Object.assign(new URL('https://example.org/path'), { username: 'user', password: 'secret' }).href}},
+    {name:'legacy',enabled:false,transport:{type:'http'}}];
+  const codexBin = fakeCli(t, "cat <<'JSON'\n" + JSON.stringify(servers) + '\nJSON');
+  const result = await listCodexMcpServers({ codexBin, codexHome: os.tmpdir(), describeConnection:true });
+  assert.deepEqual(result.map(row=>row.connection), ['process','loopback','network','unknown']);
+  assert.equal(result[3].enabled, false);
+  assert.doesNotMatch(JSON.stringify(result), /7777|private|secret|example.org/);
 });

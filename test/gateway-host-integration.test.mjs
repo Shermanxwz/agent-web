@@ -59,9 +59,9 @@ test('gateway closes capability, experimental Dynamic Tool and currentTime host 
  const origin=url,login=await fetch(`${url}/api/login`,{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({token})});assert.equal(login.status,200,output);const cookie=login.headers.get('set-cookie').split(';',1)[0];
  const meta=await (await fetch(`${url}/api/meta`,{headers:{cookie}})).json();assert.equal(meta.capabilities.experimentalApi,true);assert.deepEqual(meta.capabilities.extensions['io.modelcontextprotocol/ui'].mimeTypes,['text/html;profile=mcp-app']);assert.equal(meta.capabilities.dynamicToolHost.tools,1);
  const start=await fetch(`${url}/api/rpc`,{method:'POST',headers:{origin,cookie,'content-type':'application/json'},body:JSON.stringify({method:'thread/start',params:{cwd:dir}})});assert.equal(start.status,200,output);
- const seen=await waitFor(logFile,r=>r.some(x=>x.method==='thread/start')&&r.some(x=>x.id===100&&x.result)&&r.some(x=>x.id===101&&x.result));
+ const seen=await waitFor(logFile,r=>r.some(x=>x.method==='thread/start'&&!x.params?.ephemeral)&&r.some(x=>x.id===100&&x.result)&&r.some(x=>x.id===101&&x.result));
  const init=seen.find(x=>x.method==='initialize');assert.equal(init.params.capabilities.experimentalApi,true);assert.deepEqual(init.params.capabilities.extensions['io.modelcontextprotocol/ui'].mimeTypes,['text/html;profile=mcp-app']);
- const threadStart=seen.find(x=>x.method==='thread/start');assert.equal(Array.isArray(threadStart.params.dynamicTools),true);assert.equal(threadStart.params.dynamicTools[0].name,'echo');
+ const threadStart=seen.find(x=>x.method==='thread/start'&&!x.params?.ephemeral);assert.equal(Array.isArray(threadStart.params.dynamicTools),true);assert.equal(threadStart.params.dynamicTools[0].name,'echo');
  const clock=seen.find(x=>x.id===100&&x.result);assert.equal(Number.isInteger(clock.result.currentTimeAt),true);
  const tool=seen.find(x=>x.id===101&&x.result);assert.equal(tool.result.success,true);assert.equal(tool.result.contentItems[0].text,'hosted:world');
 });

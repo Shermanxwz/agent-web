@@ -43,10 +43,11 @@ test('tones start at 70 % used for warning and 90 % used for danger', () => {
   assert.equal(usageToneOf(100), 'danger');
 });
 
-test('a window whose reset time has passed reads unused, and an empty or malformed snapshot gives no rows', () => {
+test('an expired window keeps its last known value and is marked for refresh', () => {
   const rows = usageMeterRows(snapshot([window('primary', 95, 300, NOW - 1)]), { now: NOW });
-  assert.equal(rows[0].used, 0);
-  assert.equal(rows[0].left, 100);
+  assert.equal(rows[0].used, 95);
+  assert.equal(rows[0].left, 5);
+  assert.match(usageMeterTitle(rows[0], snapshot([]), { now: NOW }), /待更新/);
   assert.deepEqual(usageMeterRows(snapshot([]), { now: NOW }), []);
   assert.deepEqual(usageMeterRows(null, { now: NOW }), []);
   assert.deepEqual(usageMeterRows(snapshot([{ key: 'primary', usedPercent: 'x' }]), { now: NOW }), []);
@@ -60,7 +61,7 @@ test('the tooltip gives the window, the share used and left, the reset, and the 
   const stale = usageMeterTitle(row, { at: NOW - 60_000, stale: true }, { now: NOW, lang: 'zh' });
   assert.match(stale, /上次更新 /);
   const [englishRow] = usageMeterRows(snapshot([window('primary', 25, 300)]), { now: NOW, lang: 'en' });
-  assert.match(usageMeterTitle(englishRow, { at: NOW, stale: true }, { now: NOW, lang: 'en' }), /^5 h: 25% used, 75% left\. Resets .+\. Last updated /);
+  assert.match(usageMeterTitle(englishRow, { at: NOW, stale: true }, { now: NOW, lang: 'en' }), /^5 h: 25% used, 75% left\. Resets .+\. Quota needs refresh\. Last updated /);
 });
 
 test('the meter has one accessible name listing every row', () => {
@@ -79,4 +80,50 @@ test('the sidebar carries the meter and the app wires its events and the usage d
   assert.match(app, /window\.addEventListener\('cweb:open-usage',\(\)=>openAccountUsage\(\)\)/);
   const css = readFileSync(new URL('../public/product.css', import.meta.url), 'utf8');
   assert.match(css, /@media \(max-width: 760px\) \{ \.usage-meter \{ min-height: 44px; \} \}/);
+});
+
+test('model-family groups pass through to rows, tooltips and the accessible summary', () => {
+  const snap = snapshot([
+    window('primary', 1, 300),
+    { ...window('claude-primary', 90, 300), group: 'claude', groupLabel: 'Claude', groupDescription: 'Claude Opus, Claude Sonnet, GPT-OSS' },
+  ]);
+  const rows = usageMeterRows(snap, { now: NOW, lang: 'zh' });
+  assert.equal(rows[0].group, undefined);
+  assert.equal(rows[1].group, 'claude');
+  assert.equal(rows[1].groupLabel, 'Claude');
+  assert.equal(rows[1].tone, 'danger');
+  assert.match(usageMeterTitle(rows[1], snap, { now: NOW, lang: 'zh' }), /^Claude 5 小时：已用 90%，剩余 10%；共享额度：Claude Opus/);
+  assert.match(usageMeterTitle(usageMeterRows(snap, { now: NOW, lang: 'en' })[1], snap, { now: NOW, lang: 'en' }), /^Claude 5 h: 90% used, 10% left\. Shared by Claude Opus/);
+  assert.equal(usageMeterSummary(rows, 'zh'), '用量：5 小时剩余 99%，Claude 5 小时剩余 10%');
+});
+
+test('disabled quota buckets render as paused rather than misleading remaining percentages', () => {
+  const snap = snapshot([
+    {
+      ...window('claude-primary', 50, 300),
+      group: 'claude',
+      groupLabel: 'Claude',
+      disabled: true,
+      disabledReason: 'You have hit your weekly limit, the 5-hour limit does not currently apply.',
+    },
+    { ...window('claude-secondary', 100, 10080), group: 'claude', groupLabel: 'Claude' },
+  ]);
+  const zhRows = usageMeterRows(snap, { now: NOW, lang: 'zh' });
+  assert.equal(zhRows[0].disabled, true);
+  assert.equal(zhRows[0].tone, 'disabled');
+  assert.equal(usageValueText(zhRows[0], 'zh'), '已暂停');
+  assert.match(usageMeterTitle(zhRows[0], snap, { now: NOW, lang: 'zh' }), /已暂停/);
+  assert.equal(usageMeterSummary(zhRows, 'zh'), '用量：Claude 5 小时已暂停，Claude 每周剩余 0%');
+
+  const enRows = usageMeterRows(snap, { now: NOW, lang: 'en' });
+  assert.equal(usageValueText(enRows[0], 'en'), 'Paused');
+  assert.match(usageMeterTitle(enRows[0], snap, { now: NOW, lang: 'en' }), /Paused.*weekly limit/i);
+  assert.equal(usageMeterSummary(enRows, 'en'), 'Usage: Claude 5 h paused, Claude Weekly 0% left');
+});
+
+test('a paused bucket without a fraction does not present a fictitious 0% in its tooltip', () => {
+  const snap = snapshot([{ disabled: true, usedPercent: null, windowDurationMins: 300 }]);
+  const [row] = usageMeterRows(snap);
+  assert.equal(row.left, null);
+  for (const lang of ['zh', 'en']) assert.doesNotMatch(usageMeterTitle(row, snap, { lang }), /%|NaN/);
 });

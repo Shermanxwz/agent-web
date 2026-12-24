@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const manifestPath=path.join(root,'SOURCE_MANIFEST.sha256');
-const ignored=new Set(['.git','node_modules','.state','SOURCE_MANIFEST.sha256']);
+const ignored=new Set(['.git','node_modules','.state','SOURCE_MANIFEST.sha256','services']);
 
 function filesUnder(dir){
   const output=[];

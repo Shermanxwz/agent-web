@@ -1,0 +1,91 @@
+:root {
+  color-scheme: light dark;
+  --ca-bg: light-dark(#fcfcfa, #141613);
+  --ca-card: light-dark(#ffffff, #1b1d19);
+  --ca-soft: light-dark(#f2f2ee, #242722);
+  --ca-hover: light-dark(#e8e9e4, #2d312a);
+  --ca-line: light-dark(#e2e4dd, rgba(238, 239, 233, .1));
+  --ca-text: light-dark(#242622, #eeefe9);
+  --ca-muted: light-dark(#65695f, #9ea497);
+  --ca-ok: light-dark(#20855d, #63bd91);
+  font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", "Noto Sans CJK SC", sans-serif;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background: var(--ca-bg);
+  color: var(--ca-text);
+  -webkit-font-smoothing: antialiased;
+}
+main {
+  width: min(440px, 100%);
+  padding: 26px 24px 22px;
+  border-radius: 18px;
+  background: var(--ca-card);
+  border: 1px solid var(--ca-line);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, .08);
+}
+@media (prefers-color-scheme: dark) {
+  main { box-shadow: 0 24px 72px rgba(0, 0, 0, .42); }
+}
+small {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .12em;
+  color: var(--ca-ok);
+}
+h1 {
+  font-size: 19px;
+  font-weight: 620;
+  letter-spacing: -.02em;
+  margin: 8px 0 6px;
+}
+p {
+  margin: 0 0 16px;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--ca-muted);
+}
+section { display: grid; gap: 8px; }
+button {
+  width: 100%;
+  min-height: 44px;
+  padding: 11px 14px;
+  text-align: left;
+  background: var(--ca-soft);
+  border: 1px solid var(--ca-line);
+  border-radius: 11px;
+  color: var(--ca-text);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 520;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+  transition: background-color .14s ease, border-color .14s ease;
+}
+button:hover, button:focus-visible { background: var(--ca-hover); }
+nav {
+  margin-top: 18px;
+  padding-top: 14px;
+  border-top: 1px solid var(--ca-line);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px;
+  font-size: 13px;
+}
+a {
+  color: var(--ca-muted);
+  text-decoration: none;
+  transition: color .14s ease;
+}
+a:hover, a:focus-visible {
+  color: var(--ca-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+:is(button, a):focus-visible { outline: 2px solid var(--ca-ok); outline-offset: 2px; }

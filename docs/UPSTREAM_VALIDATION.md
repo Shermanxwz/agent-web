@@ -1,6 +1,6 @@
 # Upstream Validation — v0.4.0
 
-The runtime probe must cover both official history contracts: a Web-created thread should request and report `historyMode:'paginated'` when supported, while an existing `historyMode:'legacy'` thread must load through `thread/read(includeTurns:true)` without a paginated item call. A schema-only pass is not closure evidence.
+Exercise both history contracts. A Web-created thread should request and report `historyMode:'paginated'` when supported. When a legacy thread rejects item paging, verify that previews retain the summary, explicit details preserve native item order, and a concurrent live request succeeds even when the isolated reader hits its byte cap.
 
 ## Rolling compatibility
 
@@ -14,7 +14,7 @@ For the 2026-08-28 archive, that authenticated model-Turn probe passed independe
 
 The installed 0.150.1 package SRI (`sha512-knrbhpJH3mEULAVStcZW4F5WEt9MQhBj6KFOonBSIUGTLcHlu9CE7FRmr95E33y94+sWNZSeVBBV/kYvlfgxkQ==`) exactly matched the current npm registry artifact. On this sealed Linux x64 host, the native executable SHA-256 is `abf1bb1643a79f73aa78ee627e111e02d4f8c98f25813a0cf6ce277709664386`. The regenerated Stable and Experimental schema digests are respectively `a1e1c28dc8e1b3220e086d17cde62b457f96c323a6ff5577bd79a726d3c86c99` and `6b822bc5f098e374f23117184b15e3c41aa1e746f5e273b3f0f9d9db44990aad`.
 
-The same real model-Turn proof also passed through `https://codex.example.com`: Cloudflare, HTTPS login, Secure/HttpOnly/SameSite cookie, exact-origin rejection, SSE `connected` plus 15-second heartbeat, persistent official WebSocket transport, `thread/turns/list`, `thread/items/list`, unique assistant sentinel, thread deletion, and logout. This is the closure proof for the original Web-created paginated-history failure.
+A separate reverse-proxy test covered Cloudflare, HTTPS login, Secure/HttpOnly/SameSite cookie, exact-origin rejection, SSE `connected` plus 15-second heartbeat, persistent official WebSocket transport, `thread/turns/list`, `thread/items/list`, unique assistant sentinel, thread deletion, and logout. This is the closure proof for the original Web-created paginated-history failure.
 
 ## Current-runtime validation
 

@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <radialGradient id="gaBg" cx="35%" cy="25%" r="80%">
+      <stop offset="0%" stop-color="#1B1E26"/>
+      <stop offset="100%" stop-color="#0E1015"/>
+    </radialGradient>
+    <clipPath id="gaStarClip">
+      <path d="M32 9.5C33.6 9.5 34.4 13.5 36.6 18.8C39.2 25.1 44.3 28.4 51.2 30.1C53.6 30.7 54.5 31.3 54.5 32C54.5 32.7 53.6 33.3 51.2 33.9C44.3 35.6 39.2 38.9 36.6 45.2C34.4 50.5 33.6 54.5 32 54.5C30.4 54.5 29.6 50.5 27.4 45.2C24.8 38.9 19.7 35.6 12.8 33.9C10.4 33.3 9.5 32.7 9.5 32C9.5 31.3 10.4 30.7 12.8 30.1C19.7 28.4 24.8 25.1 27.4 18.8C29.6 13.5 30.4 9.5 32 9.5Z"/>
+    </clipPath>
+    <radialGradient id="gaBlue" cx="62%" cy="54%" r="54%">
+      <stop offset="0%" stop-color="#3B82F6"/>
+      <stop offset="55%" stop-color="#2563EB"/>
+      <stop offset="100%" stop-color="#1D4ED8"/>
+    </radialGradient>
+    <radialGradient id="gaRed" cx="50%" cy="14%" r="44%">
+      <stop offset="0%" stop-color="#FF3B4E"/>
+      <stop offset="55%" stop-color="#FF5E6C" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#FF5E6C" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="gaYellow" cx="15%" cy="50%" r="42%">
+      <stop offset="0%" stop-color="#FFD000"/>
+      <stop offset="52%" stop-color="#FFAA00" stop-opacity="0.92"/>
+      <stop offset="100%" stop-color="#FFAA00" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="gaGreen" cx="44%" cy="84%" r="44%">
+      <stop offset="0%" stop-color="#22C55E"/>
+      <stop offset="52%" stop-color="#10B981" stop-opacity="0.86"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="gaCore" cx="55%" cy="52%" r="36%">
+      <stop offset="0%" stop-color="#38BDF8" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#2563EB" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="64" height="64" rx="32" fill="url(#gaBg)"/>
+  <g clip-path="url(#gaStarClip)">
+    <rect x="8" y="8" width="48" height="48" fill="url(#gaBlue)"/>
+    <rect x="8" y="8" width="48" height="48" fill="url(#gaRed)"/>
+    <rect x="8" y="8" width="48" height="48" fill="url(#gaGreen)"/>
+    <rect x="8" y="8" width="48" height="48" fill="url(#gaYellow)"/>
+    <rect x="8" y="8" width="48" height="48" fill="url(#gaCore)"/>
+    <path d="M32.4 11.4C34.2 18.8 39.2 26.8 49.4 30.8" stroke="#FFFFFF" stroke-opacity="0.72" stroke-width="1.9" stroke-linecap="round"/>
+    <path d="M13.6 33.4C22.4 36.2 28.4 42.4 31.3 51.8" stroke="#FFFFFF" stroke-opacity="0.62" stroke-width="1.7" stroke-linecap="round"/>
+  </g>
+</svg>

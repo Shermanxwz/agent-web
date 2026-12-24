@@ -1,5 +1,7 @@
 # Native remote project collections / 原生远端项目集合
 
+> Historical reference only. The remote collection backend has been retired. Use [local project collections](PROJECT_COLLECTIONS.md) for the active architecture.
+
 Optional administrator automation: [code and managed MCP synchronization / 代码与托管 MCP 自动同步](NATIVE_WEB_SYNC.md).
 
 Project collections can run on a separate Linux development host. Deploy the

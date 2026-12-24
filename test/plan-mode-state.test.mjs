@@ -62,4 +62,5 @@ test('builds a complete official collaboration mode for both turn and settings u
     },
   });
   assert.throws(() => buildCollaborationMode('legacy'), /Unsupported collaboration mode/);
+  assert.throws(() => buildCollaborationMode('plan'), /select a model/);
 });

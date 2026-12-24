@@ -232,3 +232,218 @@ export class OfficialSchemaRegistry {
     };
   }
 }
+
+const NEUTRAL_ROOT_SCHEMA = Object.freeze({
+  $schema: 'http://json-schema.org/draft-07/schema#',
+  definitions: {
+    UserInput: {
+      oneOf: [
+        { type: 'object', properties: { type: { enum: ['text'] }, text: { type: 'string' } }, required: ['type', 'text'] },
+        { type: 'object', properties: { type: { enum: ['image'] }, url: { type: 'string' } }, required: ['type', 'url'] },
+        { type: 'object', properties: { type: { enum: ['localImage'] }, path: { type: 'string' } }, required: ['type', 'path'] },
+      ],
+    },
+    SandboxPolicy: {
+      oneOf: [
+        { type: 'object', properties: { type: { enum: ['dangerFullAccess'] } } },
+        { type: 'object', properties: { type: { enum: ['readOnly'] } } },
+        { type: 'object', properties: { type: { enum: ['externalSandbox'] } } },
+      ],
+    },
+  },
+});
+
+function neutralDescriptor(method, title, properties = {}) {
+  return {
+    method,
+    title,
+    description: `${title} (neutral platform runtime)`,
+    paramsRef: null,
+    paramsSchema: { type: 'object', properties },
+    rootSchema: NEUTRAL_ROOT_SCHEMA,
+  };
+}
+
+const NEUTRAL_CLIENT_REQUESTS = Object.freeze([
+  neutralDescriptor('model/list', 'List models', { cursor: { type: 'string' }, limit: { type: 'integer' } }),
+  neutralDescriptor('thread/start', 'Start thread', {
+    cwd: { type: 'string' },
+    model: { type: 'string' },
+    effort: { type: 'string' },
+    name: { type: 'string' },
+    historyMode: { type: 'string' },
+    approvalPolicy: { type: 'string' },
+    sandbox: { type: 'string' },
+    permissions: { type: 'object' },
+    config: { type: 'object' },
+  }),
+  neutralDescriptor('thread/list', 'List threads', {
+    limit: { type: 'integer' },
+    cursor: { type: 'string' },
+    archived: { type: 'boolean' },
+    cwd: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }] },
+    searchTerm: { type: 'string' },
+    sortKey: { type: 'string' },
+    sortDirection: { type: 'string' },
+    includedThreadIds: { type: 'array', items: { type: 'string' } },
+    useStateDbOnly: { type: 'boolean' },
+  }),
+  neutralDescriptor('thread/loaded/list', 'List loaded threads', {}),
+  neutralDescriptor('thread/read', 'Read thread', { threadId: { type: 'string' }, includeTurns: { type: 'boolean' } }),
+  neutralDescriptor('thread/resume', 'Resume thread', {
+    threadId: { type: 'string' },
+    model: { type: 'string' },
+    effort: { type: 'string' },
+    excludeTurns: { type: 'boolean' },
+    approvalPolicy: { type: 'string' },
+    sandbox: { type: 'string' },
+    permissions: { type: 'object' },
+    config: { type: 'object' },
+  }),
+  neutralDescriptor('thread/unsubscribe', 'Unsubscribe thread', { threadId: { type: 'string' } }),
+  neutralDescriptor('thread/name/set', 'Rename thread', { threadId: { type: 'string' }, name: { type: 'string' } }),
+  neutralDescriptor('thread/archive', 'Archive thread', { threadId: { type: 'string' } }),
+  neutralDescriptor('thread/unarchive', 'Unarchive thread', { threadId: { type: 'string' } }),
+  neutralDescriptor('thread/delete', 'Delete thread', { threadId: { type: 'string' } }),
+  neutralDescriptor('thread/fork', 'Fork thread', {
+    threadId: { type: 'string' },
+    cwd: { type: 'string' },
+    name: { type: 'string' },
+    lastTurnId: { type: 'string' },
+    approvalPolicy: { type: 'string' },
+    sandbox: { type: 'string' },
+    permissions: { type: 'object' },
+  }),
+  neutralDescriptor('thread/turns/list', 'List thread turns', {
+    threadId: { type: 'string' },
+    limit: { type: 'integer' },
+    cursor: { type: 'string' },
+    sortDirection: { type: 'string' },
+    itemsView: { type: 'string' },
+  }),
+  neutralDescriptor('thread/items/list', 'List turn items', {
+    threadId: { type: 'string' },
+    turnId: { type: 'string' },
+    limit: { type: 'integer' },
+    cursor: { type: 'string' },
+    sortDirection: { type: 'string' },
+  }),
+  neutralDescriptor('thread/searchOccurrences', 'Search thread occurrences', {
+    threadId: { type: 'string' },
+    searchTerm: { type: 'string' },
+    limit: { type: 'integer' },
+    cursor: { type: 'string' },
+  }),
+  neutralDescriptor('thread/settings/update', 'Update thread settings', {
+    threadId: { type: 'string' },
+    model: { type: 'string' },
+    effort: { type: 'string' },
+    collaborationMode: { type: ['object', 'null'] },
+    cwd: { type: 'string' },
+    approvalPolicy: { type: 'string' },
+    sandboxPolicy: { type: 'object' },
+    permissions: { type: ['object', 'null'] },
+  }),
+  neutralDescriptor('thread/compact/start', 'Compact thread context', { threadId: { type: 'string' } }),
+  neutralDescriptor('turn/start', 'Start turn', {
+    threadId: { type: 'string' },
+    model: { type: 'string' },
+    effort: { type: 'string' },
+    input: { type: 'array' },
+    cwd: { type: 'string' },
+    approvalPolicy: { type: 'string' },
+    sandboxPolicy: { type: 'object' },
+    permissions: { type: ['object', 'null'] },
+    clientUserMessageId: { type: 'string' },
+    turnTrigger: { type: 'string' },
+    collaborationMode: { type: ['object', 'null'] },
+    outputSchema: { type: 'object' },
+    developerInstructions: { type: 'string' },
+  }),
+  neutralDescriptor('turn/interrupt', 'Interrupt turn', { threadId: { type: 'string' }, turnId: { type: 'string' } }),
+  neutralDescriptor('turn/steer', 'Steer turn', {
+    threadId: { type: 'string' },
+    expectedTurnId: { type: 'string' },
+    input: { type: 'array' },
+    clientUserMessageId: { type: 'string' },
+  }),
+  neutralDescriptor('account/read', 'Read account status', { refreshToken: { type: 'boolean' } }),
+  neutralDescriptor('account/rateLimits/read', 'Read rate limits', {}),
+  neutralDescriptor('account/usage/read', 'Read account usage', {}),
+  neutralDescriptor('mcpServerStatus/list', 'List MCP server status', { detail: { type: 'string' }, threadId: { type: 'string' } }),
+  neutralDescriptor('skills/list', 'List skills', {}),
+  neutralDescriptor('app/installed', 'List installed apps', {}),
+  neutralDescriptor('fs/createDirectory', 'Create attachment directory', { path: { type: 'string' }, recursive: { type: 'boolean' } }),
+  neutralDescriptor('fs/writeFile', 'Write attachment file', { path: { type: 'string' }, dataBase64: { type: 'string' } }),
+]);
+
+const NEUTRAL_SERVER_REQUESTS = Object.freeze([
+  neutralDescriptor('item/commandExecution/requestApproval', 'Command approval', {}),
+  neutralDescriptor('item/fileChange/requestApproval', 'File change approval', {}),
+  neutralDescriptor('item/tool/requestUserInput', 'Tool user input', {}),
+  neutralDescriptor('mcpServer/elicitation/request', 'MCP elicitation', {}),
+]);
+
+const NEUTRAL_SERVER_NOTIFICATIONS = Object.freeze([
+  neutralDescriptor('turn/started', 'Turn started', {}),
+  neutralDescriptor('turn/completed', 'Turn completed', {}),
+  neutralDescriptor('turn/plan/updated', 'Turn plan updated', {}),
+  neutralDescriptor('item/started', 'Item started', {}),
+  neutralDescriptor('item/completed', 'Item completed', {}),
+  neutralDescriptor('item/agentMessage/delta', 'Agent message delta', {}),
+  neutralDescriptor('item/reasoning/summaryTextDelta', 'Reasoning delta', {}),
+  neutralDescriptor('item/commandExecution/outputDelta', 'Command output delta', {}),
+  neutralDescriptor('item/plan/delta', 'Plan delta', {}),
+  neutralDescriptor('thread/settings/updated', 'Thread settings updated', {}),
+  neutralDescriptor('thread/tokenUsage/updated', 'Thread token usage updated', {}),
+  neutralDescriptor('thread/compacted', 'Thread compacted', {}),
+]);
+
+export class NeutralSchemaRegistry {
+  constructor({ experimental = true, reason = null } = {}) {
+    this.isNeutral = true;
+    this.experimental = Boolean(experimental);
+    this.version = 'neutral-platform';
+    this.reason = reason ? String(reason) : null;
+    this.requests = [...NEUTRAL_CLIENT_REQUESTS];
+    this.notifications = [];
+    this.serverRequests = [...NEUTRAL_SERVER_REQUESTS];
+    this.serverNotifications = [...NEUTRAL_SERVER_NOTIFICATIONS];
+    this.requestMap = new Map(this.requests.map((x) => [x.method, x]));
+    this.notificationMap = new Map();
+    this.serverRequestMap = new Map(this.serverRequests.map((x) => [x.method, x]));
+    this.serverNotificationMap = new Map(this.serverNotifications.map((x) => [x.method, x]));
+    this.digest = crypto.createHash('sha256')
+      .update(JSON.stringify(this.requests.map((x) => x.method)))
+      .digest('hex');
+  }
+
+  getRequest(method) { return this.requestMap.get(method) || null; }
+  getNotification(method) { return this.notificationMap.get(method) || null; }
+  getServerRequest(method) { return this.serverRequestMap.get(method) || null; }
+  getServerNotification(method) { return this.serverNotificationMap.get(method) || null; }
+  getSchemaBundle(kind, method) {
+    const maps = {
+      requests: this.requestMap,
+      notifications: this.notificationMap,
+      serverRequests: this.serverRequestMap,
+      serverNotifications: this.serverNotificationMap,
+    };
+    return bundleForDescriptor(maps[kind]?.get(method) || null);
+  }
+
+  summary() {
+    return {
+      codexVersion: this.version,
+      neutralFallback: true,
+      ...(this.reason ? { fallbackReason: this.reason } : {}),
+      schemaDigest: this.digest,
+      experimental: this.experimental,
+      clientRequests: this.requests.length,
+      clientNotifications: this.notifications.length,
+      serverRequests: this.serverRequests.length,
+      serverNotifications: this.serverNotifications.length,
+      typeScriptOnlyExports: {},
+    };
+  }
+}

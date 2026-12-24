@@ -32,30 +32,46 @@ if (args[0] === '--version') { console.log('codex-cli 9.9.9-conversation-test');
 if (args[0] === 'app-server' && args[1] === 'generate-json-schema') {
   const out = args[args.indexOf('--out') + 1]; fs.mkdirSync(out, { recursive: true });
   const request = (method, ref) => ({ title: method, properties: { id: {}, method: { enum: [method] }, params: { $ref: '#/definitions/' + ref } }, required: ['id', 'method', 'params'] });
-  const req = { definitions: { InitializeParams: { type: 'object' }, ThreadStartParams: { type: 'object', properties: { cwd: { type: 'string' }, mode: { type: 'string' }, model: { type: 'string' } } } }, oneOf: [request('initialize', 'InitializeParams'), request('thread/start', 'ThreadStartParams')] };
+  const req = { definitions: { InitializeParams: { type: 'object' }, ThreadStartParams: { type: 'object', properties: { cwd: { type: 'string' }, mode: { type: 'string' }, model: { type: 'string' } } } }, oneOf: [request('initialize', 'InitializeParams'), request('thread/start', 'ThreadStartParams'), request('turn/start','InitializeParams')] };
   const empty = { definitions: {}, oneOf: [] };
   for (const [name, data] of [['ClientRequest.json', req], ['ClientNotification.json', empty], ['ServerRequest.json', empty], ['ServerNotification.json', empty]]) fs.writeFileSync(require('node:path').join(out, name), JSON.stringify(data));
   process.exit(0);
 }
 if (args[0] === 'app-server' && args[1] === 'generate-ts') {
   const out = args[args.indexOf('--out') + 1]; fs.mkdirSync(out, { recursive: true });
-  fs.writeFileSync(require('node:path').join(out, 'ClientRequest.ts'), 'export type ClientRequest = { "method": "initialize" } | { "method": "thread/start" };');
+  fs.writeFileSync(require('node:path').join(out, 'ClientRequest.ts'), 'export type ClientRequest = { "method": "initialize" } | { "method": "thread/start" } | { "method": "turn/start" };');
   for (const name of ['ClientNotification.ts', 'ServerRequest.ts', 'ServerNotification.ts']) fs.writeFileSync(require('node:path').join(out, name), 'export type Empty = never;');
   process.exit(0);
 }
 if (args[0] === 'app-server') {
+  const threads = new Map();
   const rl = readline.createInterface({ input: process.stdin });
   rl.on('line', (line) => {
     const message = JSON.parse(line);
     if (message.method === 'initialize') return console.log(JSON.stringify({ id: message.id, result: { codexHome: '/fake', platformFamily: 'unix', platformOs: 'linux' } }));
     if (message.method === 'initialized') return;
+    if (message.method === 'model/list') {
+      return console.log(JSON.stringify({ id: message.id, result: { data: [{ id: 'gpt-fixture', model: 'gpt-fixture' }], nextCursor: null } }));
+    }
+    if (message.method === 'thread/read') {
+      const thread = threads.get(message.params.threadId);
+      return console.log(JSON.stringify(thread
+        ? { id: message.id, result: { thread } }
+        : { id: message.id, error: { code: -32602, message: 'thread not found' } }));
+    }
+    if (message.method === 'turn/start') {
+      fs.writeFileSync(require('node:path').join(__dirname,'turn.json'),JSON.stringify(message.params));
+      return console.log(JSON.stringify({id:message.id,result:{turn:{id:'scheduled-turn',status:'completed'}}}));
+    }
     if (message.method !== 'thread/start') return;
     const mode = message.params?.mode;
     if (mode === 'timeout') return;
     if (mode === 'reject') return console.log(JSON.stringify({ id: message.id, error: { code: -32602, message: 'invalid thread/start parameters' } }));
     if (mode === 'missing') return console.log(JSON.stringify({ id: message.id, result: { thread: { id: 'missing-cwd' } } }));
     if (mode === 'mismatch') return console.log(JSON.stringify({ id: message.id, result: { thread: { id: 'mismatch-cwd', cwd: '/tmp/not-the-allocated-directory' } } }));
-    return console.log(JSON.stringify({ id: message.id, result: { thread: { id: 'ordinary-' + mode, cwd: message.params.cwd } } }));
+    const thread = { id: 'ordinary-' + mode, cwd: message.params.cwd };
+    threads.set(thread.id, thread);
+    return console.log(JSON.stringify({ id: message.id, result: { thread } }));
   });
   return;
 }
@@ -201,4 +217,38 @@ test('ordinary conversation settings and directory lifecycle stay fail-closed', 
   assert.equal(blockedCreate.status, 403, output);
   assert.equal((await fs.promises.readdir(configuredRoot)).length, beforeWriteOff);
   await stop(child);
+});
+
+test('schedule HTTP lifecycle dispatches a due task into a regular managed conversation without a browser', {timeout:20000}, async t => {
+  const directory=fs.mkdtempSync(path.join(os.tmpdir(),'cweb-schedule-http-'));
+  const binary=fakeConversationCodex(directory),base='http://127.0.0.1:'+await freePort();
+  const child=spawn(nodeBin,['src/server.mjs'],{cwd:root,env:{...process.env,
+    HOME:directory,CWEB_CODEX_BIN:binary,CWEB_STATE_DIR:path.join(directory,'state'),
+    CWEB_WORKSPACE:directory,CWEB_COLLECTION_ROOT:path.join(directory,'collections'),
+    CWEB_CONVERSATION_ROOT:path.join(directory,'chats'),CWEB_PORT:new URL(base).port,
+    CWEB_HOST:'127.0.0.1',CWEB_REQUIRE_AUTH:'1',CWEB_TOKEN:'test-schedules',
+    CWEB_EXPERIMENTAL:'0',CWEB_MCP_APPS:'0'},stdio:['ignore','pipe','pipe']});
+  t.after(async()=>{await stop(child);fs.rmSync(directory,{recursive:true,force:true});});
+  await waitReady(base,child);
+  assert.equal((await fetch(base+'/api/schedules')).status,401);
+  const login=await fetch(base+'/api/login',{method:'POST',headers:{origin:base,'content-type':'application/json'},body:JSON.stringify({token:'test-schedules'})});
+  const cookie=login.headers.get('set-cookie').split(';')[0];
+  const write=(route,method,data,origin=base)=>fetch(base+route,{method,headers:{cookie,origin,'content-type':'application/json'},body:JSON.stringify(data)});
+  const read=async route=>(await fetch(base+route,{headers:{cookie}})).json();
+  const spec={name:'Integration check',model:'gpt-fixture',prompt:'Check the deployment',kind:'once',at:Date.now()+1500,zone:'Asia/Hong_Kong'};
+  assert.equal((await write('/api/schedules','POST',spec,'https://wrong.invalid')).status,403);
+  const response=await write('/api/schedules','POST',spec);assert.equal(response.status,201);
+  const {job}=await response.json(),route='/api/schedules/'+job.id;
+  assert.equal((await read('/api/schedules')).jobs[0].id,job.id);
+  let runs;for(let i=0;i<80;i++){
+    ({runs}=await read(route+'/history'));if(runs[0]?.finished)break;
+    await new Promise(r=>setTimeout(r,100));
+  }
+  assert.equal(runs[0]?.status,'completed',JSON.stringify(runs));assert.equal(runs[0].turn,'scheduled-turn');
+  assert.equal(runs[0].threadExists,true);
+  const params=JSON.parse(fs.readFileSync(path.join(directory,'turn.json'),'utf8'));
+  assert.equal(params.model,spec.model);assert.equal(params.input[0].text,spec.prompt);assert.equal(params.threadId,runs[0].thread);
+  const current=(await read('/api/schedules')).jobs[0];assert.equal(current.enabled,0);
+  assert.equal((await write(route,'DELETE',{rev:current.rev})).status,200);
+  assert.equal((await read('/api/schedules')).jobs.length,0);
 });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {atomic,claudeSessionBusy,digest,manifest,mergeCodexConfig,mergeManaged,parseToml,supportProcess,systemdTimestampNs} from './lib.mjs';
+import {atomic,claudeSessionBusy,digest,manifest,mergeCodexConfig,mergeCustomProviders,mergeManaged,parseToml,snapshotDependencyArgs,supportProcess,systemdTimestampNs} from './lib.mjs';
 
 test('Claude idle attestation includes background tools, approvals, queue/terminal ownership and unknown states',()=>{
   const idle={state:'idle',busy:false,backgroundTasks:0,pendingCount:0,turn:null,lockedBy:null,tasks:{}};
@@ -66,4 +66,29 @@ test('source manifests reject drift, path traversal and links',()=>{
 test('native support workers do not look like jobs, while background commands defer upgrades',()=>{
   for(const args of [['node','/usr/local/bin/codex','app-server'],['/usr/bin/node','/opt/app/src/collection-sdk-call.mjs'],['codex-code-mode-host']])assert.equal(supportProcess(args),true);
   for(const args of [['/bin/bash','-lc','sleep 300'],['node','/srv/project/server.js'],['python3','worker.py'],['sleep','100']])assert.equal(supportProcess(args),false);
+});
+
+test('custom providers sync adds, updates and retires managed providers while preserving remote-only entries',()=>{
+  const remoteOnly={id:'local_lab',name:'Local Lab',baseUrl:'http://127.0.0.1:9000/v1',apiKey:'sk-local',models:[{id:'m1'}]};
+  const oldManaged={id:'old_api',name:'Old API',baseUrl:'http://127.0.0.1:8100/v1',apiKey:'sk-old',models:[{id:'m0'}]};
+  const exampleProvider={id:'example',name:'Example',baseUrl:'http://127.0.0.1:18812/v1',apiKey:'sk-new',models:[{id:'gpt-6.1-sol'}]};
+  const initial=JSON.stringify({version:1,providers:[remoteOnly,oldManaged]},null,2)+'\n';
+  const mergedText=mergeCustomProviders(initial,[exampleProvider],['old_api']);
+  const parsed=JSON.parse(mergedText);
+  assert.equal(parsed.version,1);
+  assert.deepEqual(parsed.providers.map(p=>p.id),['local_lab','example']);
+  assert.equal(mergeCustomProviders(mergedText,[exampleProvider],['example']),mergedText,'idempotent output');
+  assert.equal(JSON.parse(mergeCustomProviders('',[exampleProvider],[])).providers[0].baseUrl,'http://127.0.0.1:18812/v1');
+  assert.throws(()=>mergeCustomProviders('not-json',[exampleProvider],[]),{code:'CUSTOM_PROVIDERS_INVALID'});
+  assert.throws(()=>mergeCustomProviders('',[{id:'../bad'}],[]),{code:'UNSAFE_PROVIDER_ID'});
+});
+
+test('isolated Codex validation installs only locked runtime packages without scripts', t=>{
+  const root=fs.mkdtempSync(path.join(os.tmpdir(),'native-sync-deps-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
+  fs.writeFileSync(path.join(root,'package.json'),JSON.stringify({dependencies:{'web-push':'4.0.0'}}));
+  assert.throws(()=>snapshotDependencyArgs(root),{code:'RUNTIME_LOCKFILE_REQUIRED'});
+  fs.writeFileSync(path.join(root,'package-lock.json'),'{}');
+  assert.deepEqual(snapshotDependencyArgs(root),['ci','--omit=dev','--ignore-scripts','--no-audit','--no-fund']);
+  fs.writeFileSync(path.join(root,'package.json'),JSON.stringify({devDependencies:{'playwright-core':'1.56.1'}}));
+  assert.equal(snapshotDependencyArgs(root),null,'dev-only tooling does not become a production install');
 });

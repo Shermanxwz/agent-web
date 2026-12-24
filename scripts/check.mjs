@@ -4,16 +4,16 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const skip = new Set(['.git', 'node_modules', '.state']);
+const skip = new Set(['.git', 'node_modules', '.state', 'browsers']);
 const textExt = new Set(['.mjs','.js','.json','.md','.html','.css','.sh','.service','.yml','.yaml','.txt']);
 const files=[];
 function walk(dir){for(const ent of fs.readdirSync(dir,{withFileTypes:true})){if(skip.has(ent.name))continue;const full=path.join(dir,ent.name);if(ent.isDirectory())walk(full);else if(textExt.has(path.extname(ent.name))||['LICENSE','.gitignore'].includes(ent.name))files.push(full);}}
 walk(root);
 const docAllow=['README.md','README.zh-CN.md','SECURITY.md','ARCHITECTURE.md','PRODUCTION_SEAL.md','ARCHIVE_CONTRACT.md','PROTOCOL_PARITY.md','UPSTREAM_VALIDATION.md','HOSTS.md','PROJECT_COLLECTIONS.md','check.mjs'];
 const rules=[
- {name:'no direct auth.json access',re:/\bauth\.json\b/i,allow:[...docAllow,'src/collection-runtime.mjs','src/owner-auth.mjs','test/owner-auth.test.mjs','test/collection-runtime.test.mjs','scripts/collections-smoke.mjs']},
+ {name:'no direct auth.json access',re:/\bauth\.json\b/i,allow:[...docAllow,'src/owner-auth.mjs','test/owner-auth.test.mjs','scripts/collections-smoke.mjs']},
  // Optional privileged deployment tools are never imported by the gateway.
- {name:'no direct config.toml mutation',re:/\bconfig\.toml\b/i,allow:[...docAllow,'src/collection-runtime.mjs','test/collection-runtime.test.mjs','scripts/collections-smoke.mjs','deploy/native-web-sync/sync.mjs','deploy/native-web-sync/receiver.mjs']},
+ {name:'no direct config.toml mutation',re:/\bconfig\.toml\b/i,allow:[...docAllow,'src/local-collections.mjs','scripts/collections-smoke.mjs','deploy/native-web-sync/sync.mjs','deploy/native-web-sync/receiver.mjs']},
  {name:'no Codex install/upgrade in product',re:/(npm\s+install\s+-g\s+@openai\/codex|codex\s+(upgrade|update)|installCodex|upgradeCodex)/i,allow:[...docAllow,'ci.yml']},
  {name:'no process-wide Codex kill',re:/(pkill|killall)[^\n]*codex/i,allow:[...docAllow,'non-interference.test.mjs']},
  {name:'no private ChatGPT backend',re:/chatgpt\.com\/backend-api/i,allow:['check.mjs']},
@@ -31,7 +31,7 @@ for(const file of files.filter(file=>file.startsWith(path.join(root,'public')+pa
 }
 for(const file of files){const rel=path.relative(root,file),text=fs.readFileSync(file,'utf8');for(const rule of rules){if(rule.allow.some(x=>rel.endsWith(x)))continue;if(rule.re.test(text))failures.push(`${rule.name}: ${rel}`);}}
 const required=[
- 'src/collection-store.mjs','src/collection-runtime.mjs','src/collection-host.mjs','public/collections.js','public/collections.css','docs/PROJECT_COLLECTIONS.md','scripts/collections-smoke.mjs',
+ 'src/local-collections.mjs','public/collections.js','public/collections.css','docs/PROJECT_COLLECTIONS.md','scripts/collections-smoke.mjs',
  'src/schema-registry.mjs','src/codex-client.mjs','src/server.mjs','src/attachment-maintenance.mjs','src/dynamic-tool-host.mjs','scripts/official-interface-audit.mjs','scripts/runtime-smoke.mjs','scripts/gateway-smoke.mjs','scripts/proxy-env.mjs',
  'public/index.html','public/app.js','public/native-agents.js','public/plan-mode-state.js','public/history-compat.js','public/official-events.js','public/protocol-support.js','public/mcp-app-core.js','public/mcp-app-host.js','public/mcp-sandbox-proxy.js','public/mcp-app.css',
  'README.md','README.zh-CN.md','SECURITY.md','ARCHITECTURE.md','docs/PRODUCTION_SEAL.md','docs/ARCHIVE_CONTRACT.md','docs/PROTOCOL_PARITY.md','docs/UPSTREAM_VALIDATION.md','docs/HOSTS.md','scripts/plan-mode-smoke.mjs',
@@ -40,7 +40,9 @@ const required=[
 for(const rel of required)if(!fs.existsSync(path.join(root,rel)))failures.push(`missing required file: ${rel}`);
 const pkg=JSON.parse(fs.readFileSync(path.join(root,'package.json'),'utf8'));
 if(pkg.version!=='0.4.0')failures.push('package version must be 0.4.0');
-if(Object.keys(pkg.dependencies||{}).length)failures.push('runtime dependencies must remain empty');
+// The legacy history worker alone uses ws to set its own frame ceiling.
+const runtimePins={'cron-parser':'5.10.6','web-push':'4.0.0','ws':'8.23.4'};
+if(JSON.stringify(pkg.dependencies)!==JSON.stringify(runtimePins))failures.push('runtime dependencies must match the exact pinned versions of cron-parser, web-push and ws');
 if(!String(pkg.engines?.node||'').includes('22.12'))failures.push('Node >=22.12 contract missing');
 const index=fs.readFileSync(path.join(root,'public/index.html'),'utf8');
 if(!fs.existsSync(path.join(root,'public/favicon.png')))failures.push('current brand icon is missing: public/favicon.png');
@@ -52,11 +54,10 @@ if(fs.existsSync(path.join(root,'test','local-browser-mcp.test.mjs')))failures.p
 for(const script of ['test','check','audit:official','smoke:runtime','smoke:gateway','smoke:plan-mode','seal','seal:core','seal:protocol','manifest:verify'])if(!pkg.scripts?.[script])failures.push(`package script missing: ${script}`);
 const server=fs.readFileSync(path.join(root,'src/server.mjs'),'utf8');
 for(const needle of ["'METHOD_NOT_IN_OFFICIAL_SCHEMA'","'NOTIFICATION_NOT_IN_OFFICIAL_SCHEMA'","'INVALID_PARAMS_OBJECT'","'INVALID_JSON_OBJECT'","'INVALID_METHOD'","'INVALID_RESPONSE_ERROR'",'jsonObjectBody','methodEnvelope','registry.getServerRequest','registry.getServerNotification','INITIALIZE_IS_MANAGED_BY_GATEWAY','scheduleCodexRestart','CWEB_PUBLIC_ORIGIN','server.headersTimeout','server.requestTimeout',"message.method === 'currentTime/read'",'dynamicToolHost.canHandle','MCP_APPS_EXTENSION','MCP_APPS_MIME','mcpAppsDoubleIframeSandbox: true','properties?.dynamicTools',"eventFrame('heartbeat'",'SSE_FRAME_SAFETY_MARGIN','sseEventMaxBytes','bytes > config.sseMaxBufferBytes','AUTONOMOUS_MODE_UNSUPPORTED','autonomousExecutionEnabled','danger-full-access','EXPERIMENTAL_ONLY_CLIENT_REQUESTS','EXPERIMENTAL_METHOD_DISABLED',"'plugin/list'","'plugin/read'","'plugin/install'","'plugin/uninstall'",'uploadAttachment','/api/attachments','fs/createDirectory','ATTACHMENT_RETENTION_DAYS','pruneTrackedAttachmentArtifacts'])if(!server.includes(needle))failures.push(`server contract missing: ${needle}`);
-const collectionRuntime=fs.readFileSync(path.join(root,'src/collection-runtime.mjs'),'utf8');
-for(const needle of ['--ro-bind','--unshare-pid','--die-with-parent','--cap-drop','sqlite_home','log_dir','CODEX_HOME','CODEX_SQLITE_HOME','NPM_CONFIG_CACHE','PIP_CACHE_DIR','COLLECTION_ISOLATION_UNAVAILABLE'])if(!collectionRuntime.includes(needle))failures.push(`collection runtime boundary missing: ${needle}`);
-if(/\b(?:copyFile|cp|readFile)(?:Sync)?\s*\(/.test(collectionRuntime))failures.push('collection runtime must mount shared configuration read-only, never read/copy its contents');
-const collectionHost=fs.readFileSync(path.join(root,'src/collection-host.mjs'),'utf8');
-for(const needle of ['AsyncLocalStorage','beginDelete','finishDelete','closeAsync','lease.done','COLLECTION_BUSY'])if(!collectionHost.includes(needle))failures.push(`collection lifecycle boundary missing: ${needle}`);
+const localCollections=fs.readFileSync(path.join(root,'src/local-collections.mjs'),'utf8');
+for(const needle of ['AsyncLocalStorage','LocalCollections','buildCodexThreadConfig','assertNoDeploymentReferences','this.checkPurge(col, plan)','COLLECTION_BUSY'])if(!localCollections.includes(needle))failures.push(`local collections boundary missing: ${needle}`);
+const deploymentGuard=fs.readFileSync(path.join(root,'src/collection-deployment.mjs'),'utf8');
+for(const needle of ['checkProcesses','checkConfigs','/containers/json?all=1','/proc/self/mountinfo'])if(!deploymentGuard.includes(needle))failures.push('collection deletion guard missing: '+needle);
 const client=fs.readFileSync(path.join(root,'src/codex-client.mjs'),'utf8');
 for(const needle of ['stdio://','sanitizedCodexEnv()','maxPending','maxServerRequests','maxStdinBufferBytes','maxLineBytes','serverRequestsCleared','CODEX_RPC_ABORTED','signal.addEventListener'])if(!client.includes(needle))failures.push(`Codex client hardening missing: ${needle}`);
 if(/env:\s*\{\s*\.\.\.process\.env\s*\}/.test(client))failures.push('Codex child must not inherit raw Web process environment');
@@ -95,8 +96,8 @@ const runtimeSmoke=fs.readFileSync(path.join(root,'scripts/runtime-smoke.mjs'),'
 if(!/not materialized yet|not supported yet|before first user message/i.test(runtimeSmoke))failures.push('runtime smoke must accept official fresh-history lifecycle errors');
 const app=fs.readFileSync(path.join(root,'public/app.js'),'utf8');
 for(const needle of ["thread/loaded/list","thread/resume","model/list","supportedReasoningEfforts","resyncAuthoritativeState","serverRequestsCleared",'eventLastMessageAt','halfOpen','DEFAULT_API_TIMEOUT_MS','CWEB_HTTP_TIMEOUT','queueTerminalThreadRefresh','reconcileExternalOfficialActivity','historyPagingAvailable','historyThreadPagingAvailable','historyMode','disableExperimentalHistory','stableHistoryReload','isUnsupportedOfficialMethodError','autonomousMode','approvalPolicy','danger-full-access','function goHome','uploadAttachments','/api/attachments','fs/writeFile','attachmentPathPrompt','retention'])if(!app.includes(needle))failures.push(`native UI archive/autonomy/attachment behavior missing: ${needle}`);
-for(const needle of ['homeButton','homeButtonTop','autonomousToggle','attachmentInput','accept="*/*"'])if(!index.includes(needle))failures.push(`navigation/autonomy/attachment UI missing: ${needle}`);
-for(const needle of ['appendOfficialEvent','recordOfficialNotification','renderOfficialEvents',"if(e.type==='notification'){recordOfficialNotification(e.payload);appendLive(e.payload)}"])if(!app.includes(needle))failures.push(`official notification fallback missing: ${needle}`);
+for(const needle of ['homeButton','fullHistoryButton','openProtocolTop','autonomousToggle','attachmentInput','accept="*/*"'])if(!index.includes(needle))failures.push(`navigation/autonomy/attachment UI missing: ${needle}`);
+for(const needle of ['appendOfficialEvent','recordOfficialNotification',"if(e.type==='notification'){recordOfficialNotification(e.payload);appendLive(e.payload)}"])if(!app.includes(needle))failures.push(`official notification fallback missing: ${needle}`);
 const historyCompat=fs.readFileSync(path.join(root,'public/history-compat.js'),'utf8');
 for(const needle of ['isUnsupportedOfficialMethodError','hasOfficialHistoryPaging','-32601','thread/turns/list','thread/items/list'])if(!historyCompat.includes(needle))failures.push(`history compatibility fallback missing: ${needle}`);
-if(failures.length){console.error(failures.join('\n'));process.exit(1);}console.log(`CHECK_OK files=${files.length} runtimeDependencies=0 officialSchemaGate=bidirectional mcpApps=double-iframe dynamicTools=experimental-no-shell protocolSeal=stable+experimental authDefault=on`);
+if(failures.length){console.error(failures.join('\n'));process.exit(1);}console.log(`CHECK_OK files=${files.length} runtimeDependencies=${Object.entries(runtimePins).map(([name,version])=>name+'@'+version).join(',')} officialSchemaGate=bidirectional mcpApps=double-iframe dynamicTools=experimental-no-shell protocolSeal=stable+experimental authDefault=on`);

@@ -45,13 +45,15 @@ export class CodexAppServer extends EventEmitter {
     experimental = false, capabilities = {}, timeoutMs = 600_000, initializeTimeoutMs = 30_000,
     maxPending = 64, maxServerRequests = maxPending, maxStdinBufferBytes = 96 * 1024 * 1024,
     maxLineBytes = 32 * 1024 * 1024, env = null, launch = null, stderrPath = '', stderrMaxBytes = 2 * 1024 * 1024,
-    closeGraceMs = 4_000,
+    closeGraceMs = 4_000, webSocketFactory = null, fullHistoryReader = null,
   }) {
     super();
     this.codexBin = codexBin;
     this.cwd = cwd;
     this.transport = transport === 'websocket' ? 'websocket' : 'stdio';
     this.serverUrl = serverUrl;
+    this.webSocketFactory = webSocketFactory;
+    this.fullHistoryReader = fullHistoryReader;
     this.experimental = experimental;
     this.capabilities = capabilities && typeof capabilities === 'object' ? capabilities : {};
     this.timeoutMs = timeoutMs;
@@ -214,14 +216,14 @@ export class CodexAppServer extends EventEmitter {
 
   async #startWebSocket() {
     const WebSocketImpl = globalThis.WebSocket;
-    if (typeof WebSocketImpl !== 'function') {
+    if (!this.webSocketFactory && typeof WebSocketImpl !== 'function') {
       const error = new Error('This Node.js runtime does not provide the WebSocket client required by CWEB_CODEX_TRANSPORT=websocket');
       error.code = 'WEBSOCKET_UNAVAILABLE';
       throw error;
     }
     const generation = ++this.generation;
     let socket;
-    try { socket = new WebSocketImpl(this.serverUrl); }
+    try { socket = this.webSocketFactory ? this.webSocketFactory(this.serverUrl) : new WebSocketImpl(this.serverUrl); }
     catch (error) {
       error.code ||= 'CODEX_WEBSOCKET_CONNECT_FAILED';
       throw error;
@@ -415,6 +417,10 @@ export class CodexAppServer extends EventEmitter {
       return;
     }
     if (message.method) {
+      if (message.method === 'serverRequest/resolved') {
+        const id = message.params?.requestId ?? message.params?.id;
+        if (id != null) this.serverRequests.delete(String(id));
+      }
       this.emit('notification', message);
       this.emit('message', message);
     }
@@ -468,7 +474,23 @@ export class CodexAppServer extends EventEmitter {
       error.status = 499;
       throw error;
     }
-    return this.#requestRaw(method, params, timeoutMs, signal);
+    if (this.threadPolicy && ['thread/resume', 'thread/unsubscribe', 'turn/start'].includes(method)) {
+      return this.threadPolicy.dispatch(method, params, signal, input => this.#requestRaw(method, input, timeoutMs, signal));
+    }
+    // Older browser clients, subagent inspectors and compatibility fallbacks
+    // can still request unpaged output directly. An oversized read must never
+    // disconnect the writer, even when the caller bypasses item paging.
+    const bulk = this.transport === 'websocket' && this.fullHistoryReader
+      && ((method === 'thread/read' && params.includeTurns === true)
+        || (method === 'thread/turns/list' && params.itemsView === 'full'));
+    const result = bulk
+      ? await this.fullHistoryReader.read({
+        direct: method, serverUrl: this.serverUrl, experimental: this.experimental,
+        params, timeoutMs, maxLineBytes: this.maxLineBytes, signal,
+      })
+      : await this.#requestRaw(method, params, timeoutMs, signal);
+    if (method === 'thread/read' || method === 'thread/loaded/list') this.threadPolicy?.observeRead(method, params, result);
+    return result;
   }
 
   async notify(method, params = {}) {

@@ -41,3 +41,33 @@ runtimes with an empty Codex home, starts no model Turns, and removes its own te
 Reload Nginx only after `nginx -t`. Restart only the Web gateway to load changed Node modules; do not restart the
 independently supervised official App Server just to deploy upload settings. Keep any remote collection backend on
 the same release, and update it while its owned collection runtimes have no running work.
+
+## Conversation previews
+
+The message renderer recognises the generated upload footer and Markdown delivery links such as
+`[Report](sandbox:/mnt/data/report.pdf)`. The original user input remains available for copying and submission.
+Inline images open a zoomable viewer. Text and source previews read at most 128 KiB and never execute markup.
+Audio and video use HTTP byte ranges. PDF embedding depends on the browser's built-in viewer. DOCX, XLSX and
+PPTX offer bounded text previews, including up to 120 rows and 24 columns from sheet1 or six slides. ZIP
+previews list at most 200 entries. Office and ZIP previews are loaded on demand in the client, without uploading
+documents elsewhere. Encrypted, damaged, oversized or unsupported documents can be downloaded separately.
+
+The authenticated `GET` and `HEAD` route `/api/conversation-files/<sha256>` accepts a registered identifier.
+Use `?download=1` for a forced download. Collection and project scope are checked separately from the digest.
+The host sandbox is never shared with collection clients. Ordinary workspace paths are not served. The index
+at `<stateDir>/conversation-files.sqlite` records metadata and file identity. It stores no file contents.
+
+The gateway checks expiry on every request and runs cleanup on startup and hourly. Host uploads retain the
+existing seven-day policy. Newly registered image references are released on expiry while other references
+to the same bytes remain valid. Collection uploads live until their collection is deleted. Their disposable
+lookup entries can be rebuilt from history. Dedicated Flow outputs keep their own lifecycle.
+
+For host output files, the preview period is seven days from the file's modification time. Only an explicit
+`sandbox:/mnt/data/…` link from a live assistant turn can mark a file created during that turn for deletion.
+History reads, plain file links and code examples do not claim that ownership. The sweeper checks the original
+file identity, size, timestamps, link count and mount boundaries again before unlinking.
+
+A separate bounded sweep removes files older than fourteen days by modification time under local
+`/mnt/data`, including unregistered files. It skips symlinks, hard links, mounts and in-flight files.
+Both cleanup passes leave directory trees marked with `.keep` or `.log-cleanup.keep` intact.
+Expiry does not remove conversation text or modify an official transcript.

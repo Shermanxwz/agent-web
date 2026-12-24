@@ -1,0 +1,9 @@
+# Accepted input missing during native compaction
+
+Native compaction delayed the appearance of a submitted message. During this interval its official history contained an active turn without a userMessage. The Web client discarded its local submission record on the accepted turn response; reloading then rendered the empty native turn. After compaction the final history became visible again. This case is a presentation/durability gap, not evidence that refreshing deleted the rollout.
+
+The gateway now keeps scoped Web submission receipts separately from native history. It persists input before dispatch, associates it with the officially accepted turn, and returns pending input as explicitly named Web metadata to the Web history client. The browser renders that input until a native userMessage with the matching client ID arrives. Raw native item arrays, paging cursors, rollout files, and the official history database are not rewritten. No prompt is resubmitted during recovery.
+
+Receipts survive gateway restart and browser storage loss. Native user echoes retire them; completion alone does not. Unresolved records are bounded per thread and never silently evicted. A pre-dispatch storage failure prevents submission; a post-accept storage failure is logged and must not turn an accepted request into a reported rejection. Native `clientId`, as well as the existing aliases, takes precedence over text when reconciling messages.
+
+Validation: the original empty-turn behavior failed in the isolated browser regression before the frontend fix. After the fix, 390px and 1440px browser runs cover two reloads during compaction, restarted receipt storage, a fresh browser context, native started/completed echo replay, one message/one submission, and preserved preceding history. The existing history/delivery browser suite, 793 unit tests, 20 deployment tests, source checks, and manifest verification passed. GitHub Actions remains disabled.

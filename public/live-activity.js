@@ -7,12 +7,25 @@ export function statusKey(status){return String(status?.type||status||'').toLowe
 export function isActiveOfficialStatus(status){return ACTIVE_STATUS_KEYS.has(statusKey(status))}
 export function isTerminalOfficialStatus(status){return TERMINAL_STATUS_KEYS.has(statusKey(status))}
 
+// Explicit interruption is allowed for any writable running turn. It must not
+// transfer ownership to this browser (which also controls steering/queueing).
+export function interruptTurnTarget({thread,localTurnId,officialTurnId,writable=true,navigating=false}={}){
+  if(!writable||navigating||!thread?.id)return null;
+  const turnId=localTurnId||officialTurnId||inferOfficialActiveTurnId(thread);
+  if(!turnId)return null;
+  const turn=thread.turns?.find(turn=>String(turn.id)===String(turnId));
+  if(isTerminalOfficialStatus(turn?.status))return null;
+  if(!localTurnId&&!officialTurnId&&!isActiveOfficialStatus(turn?.status))return null;
+  return {threadId:String(thread.id),turnId:String(turnId)};
+}
+
 export function inferOfficialActiveTurnId(thread){
   const turns=Array.isArray(thread?.turns)?thread.turns:[],active=turns.filter(turn=>isActiveOfficialStatus(turn?.status)&&turn?.id),threadStatus=thread?.status;
   if(threadStatus&&statusKey(threadStatus)&&!isActiveOfficialStatus(threadStatus))return null;
   if(active.length!==1){
     if(active.length&&isActiveOfficialStatus(threadStatus))return active.at(-1)?.id||null;
-    if(isActiveOfficialStatus(threadStatus))return turns.at(-1)?.id||null;
+    // Thread activity does not identify a turn, especially in a bounded page
+    // containing only older completed history.
     return null;
   }
   return active[0]?.id||null;
@@ -30,7 +43,7 @@ export function classifyOfficialActivity(message,{currentThreadId='',thread=null
   if(method==='thread/status/changed'){
     const status=params.status||params.state||params.thread?.status,active=isActiveOfficialStatus(status),terminal=isTerminalOfficialStatus(status);
     if(terminal)return{kind:'threadStatus',active:false,turnId,threadId,status};
-    if(active)return{kind:'threadStatus',active:true,turnId:turnId||inferOfficialActiveTurnId({...thread,status})||thread?.turns?.filter(turn=>turn?.id).at(-1)?.id||null,threadId,status};
+    if(active)return{kind:'threadStatus',active:true,turnId:turnId||inferOfficialActiveTurnId({...thread,status})||null,threadId,status};
   }
   return null;
 }

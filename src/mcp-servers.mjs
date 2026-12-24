@@ -5,8 +5,6 @@ import { sanitizedCodexEnv } from './codex-client.mjs';
 
 const execFileAsync = promisify(execFile);
 const LIST_TIMEOUT_MS = 10_000;
-const LIST_MAX_BYTES = 1024 * 1024;
-const MAX_DISPLAY_SERVERS = 256;
 const NAME_LIMIT = 100;
 
 function failure(code, message, status = 503) {
@@ -18,16 +16,27 @@ function transportType(transport) {
   return typeof type === 'string' && type ? type.slice(0, 32) : 'unknown';
 }
 
+// Expose a route category only. Never send a URL, command or credential
+// to a browser to decide where a configured server runs.
+function connectionKind(transport) {
+  if (transportType(transport) === 'stdio') return 'process';
+  try {
+    const url = new URL(transport?.url);
+    if (!['http:', 'https:'].includes(url.protocol)) return 'unknown';
+    return /^(?:localhost\.?|127\.\d+\.\d+\.\d+|\[::1\])$/i.test(url.hostname) ? 'loopback' : 'network';
+  } catch { return 'unknown'; }
+}
+
 // Every configured server name, without display limits. The collection runtime
 // must disable each name it was not given, so an unusable entry is a failure
 // rather than a silently skipped server.
-export async function readCodexMcpServers({ codexBin = 'codex', codexHome, timeoutMs = LIST_TIMEOUT_MS } = {}) {
+export async function readCodexMcpServers({ codexBin = 'codex', codexHome, describeConnection = false, timeoutMs = LIST_TIMEOUT_MS } = {}) {
   let stdout;
   try {
     ({ stdout } = await execFileAsync(codexBin, ['mcp', 'list', '--json'], {
       env: { ...sanitizedCodexEnv(), CODEX_HOME: codexHome },
       timeout: timeoutMs,
-      maxBuffer: LIST_MAX_BYTES,
+      maxBuffer: Infinity, // The local CLI returns the entire server catalog in one JSON document.
       windowsHide: true,
     }));
   } catch {
@@ -43,18 +52,18 @@ export async function readCodexMcpServers({ codexBin = 'codex', codexHome, timeo
     if (!name) throw failure('MCP_SERVERS_UNAVAILABLE', '这台主机的 MCP 服务器列表包含无法识别的名称。');
     if (seen.has(name)) continue;
     seen.add(name);
-    // Only the name, a fixed kind and the transport type leave this module.
     // URLs, headers, commands and environment values are dropped here.
-    servers.push({ name, kind: 'config', transport: { type: transportType(entry.transport) } });
+    servers.push({ name, kind: 'config', transport: { type: transportType(entry.transport) },
+      ...(describeConnection ? { connection: connectionKind(entry.transport), enabled: entry.enabled !== false } : {}) });
   }
   return servers;
 }
 
 // The display list for the create and edit dialogs. It may drop names longer
-// than a user can choose and cap the count; the runtime never uses it.
+// than a user can choose. The runtime always reads the unfiltered inventory.
 export async function listCodexMcpServers(options) {
   const servers = await readCodexMcpServers(options);
-  return servers.filter((server) => server.name.length <= NAME_LIMIT).slice(0, MAX_DISPLAY_SERVERS);
+  return servers.filter((server) => server.name.length <= NAME_LIMIT);
 }
 
 function tomlKey(name) {

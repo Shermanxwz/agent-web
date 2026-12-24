@@ -28,7 +28,7 @@ for (const name of ['appendLive', 'appendLiveLegacy']) {
   test(`${name}: terminal turn.id settles even after outer boundaries clear the local ID`, () => {
     const closed = [], state = { activeTurnId: null };
     const context = vm.createContext({ state, belongsHere: () => true,
-      closeAutomaticWorkGroups: id => closed.push(id), updateStatus() {}, setTimeout() {}, refreshThreads() {} });
+      closeAutomaticWorkGroups: id => closed.push(id), updateStatus() {}, setTimeout() {}, refreshThreads() {}, queueTerminalThreadRefresh() {} });
     load(name, context);
     context[name]({ method: 'turn/completed', params: { threadId: 'one', turn: { id: 'external', status: 'completed' } } });
     assert.deepEqual(closed, ['external']);
@@ -38,7 +38,7 @@ for (const name of ['appendLive', 'appendLiveLegacy']) {
   test(`${name}: an older completion never clears a newer local turn`, () => {
     const closed = [], state = { activeTurnId: 'newer' };
     const context = vm.createContext({ state, belongsHere: () => true,
-      closeAutomaticWorkGroups: id => closed.push(id), updateStatus() {}, setTimeout() {}, refreshThreads() {} });
+      closeAutomaticWorkGroups: id => closed.push(id), updateStatus() {}, setTimeout() {}, refreshThreads() {}, queueTerminalThreadRefresh() {} });
     load(name, context);
     context[name]({ method: 'turn/completed', params: { threadId: 'one', turn: { id: 'older', status: 'completed' } } });
     assert.deepEqual(closed, ['older']);

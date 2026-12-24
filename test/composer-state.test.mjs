@@ -31,3 +31,29 @@ test('failed submissions release their gate without affecting another thread', a
   assert.equal(await gate.run('one', () => 'retry'), 'retry');
 });
 test('delivery records do not collide between conversations', () => { assert.notEqual(submissionStorageKey('collection', 'a'), submissionStorageKey('collection', 'b')); });
+test('removeAttachments prunes only submitted items by id, uploadId or remotePath and preserves new attachments', () => {
+  const disk = storage(), drafts = new DraftStore(disk);
+  const scope = composerScopeKey({ origin: 'https://web.test', host: 'local', thread: 'agent-web' });
+  const sent = { id: 'attachment-item-1', uploadId: 'file-1', name: 'image.png', type: 'image/png', size: 239000, isImage: true, remotePath: '/home/tester/.cweb-uploads/u1/image.png' };
+  const newer = { id: 'attachment-item-2', uploadId: 'file-2', name: 'next.png', type: 'image/png', size: 12000, isImage: true, remotePath: '/home/tester/.cweb-uploads/u2/next.png' };
+  drafts.saveAttachments(scope, [sent, newer]);
+  assert.equal(drafts.readAttachments(scope).length, 2);
+  drafts.removeAttachments(scope, [sent]);
+  assert.deepEqual(drafts.readAttachments(scope).map(item => item.id), ['attachment-item-2']);
+  // Also supports persisted attachmentIds string array across reload
+  const reloaded = new DraftStore(disk);
+  reloaded.removeAttachments(scope, ['file-2']);
+  assert.deepEqual(reloaded.readAttachments(scope), []);
+  // clearAll clears unconditionally
+  reloaded.saveAttachments(scope, [sent]);
+  reloaded.removeAttachments(scope, [], { clearAll: true });
+  assert.deepEqual(new DraftStore(disk).readAttachments(scope), []);
+});
+
+test('a successful local save does not mask newer text saved in another tab', () => {
+  const disk = storage(), a = new DraftStore(disk), b = new DraftStore(disk);
+  a.save('thread', 'first'); b.save('thread', 'newer');
+  assert.equal(a.read('thread'), 'newer');
+  b.clear('thread');
+  assert.equal(a.read('thread'), '');
+});

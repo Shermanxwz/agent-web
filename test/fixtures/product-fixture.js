@@ -187,6 +187,8 @@ $('timeline').innerHTML=`<div class="turn-block">
 $('threadList').replaceChildren();
 renderFixtureThreads(activeThreads);
 for (const [id,values] of [['modelSelect',['6 Astra','6 Sol','6 Luna']],['effortSelect',['高','中','低']]]) values.forEach(value=>$(id).append(new Option(value,value)));
+const syncFixtureModelLabel=()=>{const label=$('selectedModelLabel');if(label)label.textContent=$('modelSelect').selectedOptions[0]?.textContent||''};
+$('modelSelect').addEventListener('change',syncFixtureModelLabel);syncFixtureModelLabel();
 $('configSyncStatus').dataset.state='configSynced';$('configSyncStatus').title='已与 Codex 同步';
 if(new URLSearchParams(location.search).get('sync')==='error'){
   $('configSyncStatus').dataset.state='configSyncFailed';
@@ -199,7 +201,7 @@ $('fullHistoryButton').classList.remove('hidden');
 $('prompt').setAttribute('aria-label','消息');
 $('prompt').oninput=()=>{$('prompt').style.height='auto';$('prompt').style.height=Math.min($('prompt').scrollHeight,190)+'px'};
 const home=()=>{$('timeline').classList.add('hidden');$('emptyState').classList.remove('hidden');$('threadTitle').textContent='开发工作台'};
-for(const id of ['homeButton','homeButtonTop'])$(id).onclick=home;
+$('homeButton').onclick=home;
 const closeSidebar=()=>{$('sidebar').classList.remove('open');$('sidebarScrim').classList.add('hidden')};
 $('menuToggle').onclick=()=>{$('sidebar').classList.add('open');$('sidebarScrim').classList.remove('hidden')};
 $('sidebarScrim').onclick=closeSidebar;
@@ -208,7 +210,7 @@ $('expandSidebar').onclick=()=>$('app').classList.remove('sidebar-collapsed');
 for(const id of ['openProtocol','openProtocolTop'])$(id).onclick=()=>{$('protocolPanel').classList.remove('hidden');closeSidebar()};
 $('closeProtocol').onclick=()=>$('protocolPanel').classList.add('hidden');
 $('langToggle').onclick=()=>{document.documentElement.lang=document.documentElement.lang==='en'?'zh-CN':'en'};
-for(const id of ['newThread','emptyNewThread'])$(id).onclick=()=>window.__cwebAppBridge.newThread();
+for(const id of ['newThread','emptyNewThread']){const n=$(id);if(n)n.onclick=()=>window.__cwebAppBridge.newThread();}
 $('homeCreateCollection').onclick=()=>window.dispatchEvent(new CustomEvent('cweb:create-collection'));
 $('send').onclick=()=>{$('prompt').placeholder='仅用于界面验收，不会发送消息'};
 window.dispatchEvent(new CustomEvent('cweb:app-ready',{detail:{meta:{schema:{codexVersion:'Fixture · no runtime'},workspace:'/fixture/projects'}}}));

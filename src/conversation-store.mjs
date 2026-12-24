@@ -1,3 +1,4 @@
+import { removeOwnedLocalTree } from './local-tree-removal.mjs';
 import fs from 'node:fs/promises';
 import { constants as fsConstants } from 'node:fs';
 import path from 'node:path';
@@ -5,6 +6,7 @@ import { randomUUID } from 'node:crypto';
 
 const SETTINGS_VERSION = 1;
 const SETTINGS_FILE = 'conversation-settings.json';
+const SANDBOX_DIR_NAME = '.sandbox';
 
 function failure(code, message, status = 409, details = undefined) {
   const error = Object.assign(new Error(message), { code, status });
@@ -185,6 +187,119 @@ export class ConversationStore {
       if (error.code === 'ENOTEMPTY' || error.code === 'EEXIST') return false;
       throw error;
     }
+  }
+
+  sandboxRootPath() {
+    const root = absolutePath(this.root || this.defaultRoot, '普通会话根目录');
+    return path.join(root, SANDBOX_DIR_NAME);
+  }
+
+  async createSandboxDirectory({ allocationId = null } = {}) {
+    if (allocationId !== null && !/^[A-Za-z0-9_-]{1,100}$/.test(allocationId)) {
+      throw failure('SANDBOX_DIRECTORY_CREATE_FAILED', '无效的沙箱目录标识。', 400);
+    }
+    await this._ready();
+    return this._enqueue(async () => {
+      const root = absolutePath(this.root, '普通会话根目录');
+      await this._assertAllowedRoot(root);
+      await ensureDirectory(root);
+      const sandboxRoot = path.join(root, SANDBOX_DIR_NAME);
+      await ensureDirectory(sandboxRoot, '沙箱会话根目录');
+      let target = '', created = false;
+      try {
+        if (allocationId) {
+          target = path.join(sandboxRoot, `sandbox-${allocationId}`);
+          try { await fs.mkdir(target, { mode: 0o700 }); created = true; }
+          catch (error) { if (error.code !== 'EEXIST') throw error; }
+          await rejectSymlinkComponents(target);
+          const stat = await fs.lstat(target);
+          if (!stat.isDirectory() || stat.isSymbolicLink() || stat.dev !== (await fs.stat(sandboxRoot)).dev) {
+            throw new Error('Unsafe sandbox allocation');
+          }
+        } else {
+          target = await fs.mkdtemp(path.join(sandboxRoot, 'sandbox-'));
+          created = true;
+        }
+        await fs.chmod(target, 0o700);
+        return { path: target, sandboxRoot, root };
+      } catch (error) {
+        if (created) {
+          try { await fs.rmdir(target); } catch { /* an uncertain allocation stays for inspection */ }
+        }
+        throw failure('SANDBOX_DIRECTORY_CREATE_FAILED', '沙箱会话工作目录无法创建。', 503, { cause: error.code });
+      }
+    });
+  }
+
+  async removeSandboxDirectory(target) {
+    await this._ready();
+    if (!target || typeof target !== 'string') return false;
+    const candidate = absolutePath(target, '沙箱会话目录');
+    return this._enqueue(async () => {
+      const root = absolutePath(this.root, '普通会话根目录');
+      const sandboxRoot = path.join(root, SANDBOX_DIR_NAME);
+      await rejectSymlinkComponents(sandboxRoot);
+      let rootStat;
+      try { rootStat = await fs.lstat(sandboxRoot); } catch (error) { if (isMissing(error)) return true; throw error; }
+      if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) return false;
+      const base = path.basename(candidate);
+      if (path.dirname(candidate) !== sandboxRoot || !/^sandbox-[A-Za-z0-9_-]+$/.test(base)) {
+        return false;
+      }
+      let targetStat;
+      try { targetStat = await fs.lstat(candidate); } catch (error) { if (isMissing(error)) return true; throw error; }
+      if (targetStat.isSymbolicLink() || !targetStat.isDirectory() || targetStat.dev !== rootStat.dev) {
+        return false;
+      }
+      await removeOwnedLocalTree(candidate);
+      return true;
+    });
+  }
+
+  async cleanupOrdinaryDirectoryOnDelete(target) {
+    await this._ready();
+    if (!target || typeof target !== 'string') return false;
+    const candidate = absolutePath(target, '普通会话目录');
+    return this._enqueue(async () => {
+      const root = absolutePath(this.root, '普通会话根目录');
+      await rejectSymlinkComponents(root);
+      let rootStat;
+      try { rootStat = await fs.lstat(root); } catch (error) { if (isMissing(error)) return false; throw error; }
+      if (rootStat.isSymbolicLink() || !rootStat.isDirectory()) return false;
+      const base = path.basename(candidate);
+      if (path.dirname(candidate) !== root || !/^conversation-[A-Za-z0-9_-]+$/.test(base)) {
+        return false;
+      }
+      let targetStat;
+      try { targetStat = await fs.lstat(candidate); } catch (error) { if (isMissing(error)) return true; throw error; }
+      if (targetStat.isSymbolicLink() || !targetStat.isDirectory() || targetStat.dev !== rootStat.dev) {
+        return false;
+      }
+      try {
+        await fs.lstat(path.join(candidate, '.git'));
+        return false;
+      } catch (error) {
+        if (!isMissing(error)) return false;
+      }
+      const uploadsDir = path.join(candidate, '.cweb-uploads');
+      try {
+        const upStat = await fs.lstat(uploadsDir);
+        if (!upStat.isSymbolicLink() && upStat.isDirectory() && upStat.dev === rootStat.dev) {
+          const uploadEntries = await fs.readdir(uploadsDir).catch(() => []);
+          for (const sub of uploadEntries) {
+            const subPath = path.join(uploadsDir, sub);
+            const subStat = await fs.lstat(subPath).catch(() => null);
+            if (subStat && !subStat.isSymbolicLink() && subStat.isDirectory()) {
+              await this.removeIfEmpty(subPath).catch(() => false);
+            }
+          }
+          await this.removeIfEmpty(uploadsDir).catch(() => false);
+        }
+      } catch (error) {
+        if (!isMissing(error)) return false;
+      }
+      return this.removeIfEmpty(candidate);
+    });
   }
 }
 
