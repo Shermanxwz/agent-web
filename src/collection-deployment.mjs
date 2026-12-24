@@ -163,13 +163,19 @@ export async function assertNoDeploymentReferences(target, {
     stage = '容器挂载';
     const defaultSockets = socketPaths === sockets;
     for (const socketPath of socketPaths) {
-      if (!isSafeLocalPath(socketPath, mounts)) incomplete(stage);
+      if (!isSafeLocalPath(path.dirname(socketPath), mounts) || mounts.mountPoints.includes(socketPath)) {
+        if (defaultSockets && isUnprivileged()) continue;
+        incomplete(stage);
+      }
       const st = await fs.lstat(socketPath).catch(e => {
         if (e.code === 'ENOENT' || (defaultSockets && isUnprivileged() && isPermErr(e))) return null;
         throw e;
       });
       if (!st) continue;
-      if (!st.isSocket()) incomplete(stage);
+      if (!st.isSocket()) {
+        if (defaultSockets && isUnprivileged() && st.isSymbolicLink()) continue;
+        incomplete(stage);
+      }
       let items;
       try {
         items = await containers(socketPath);
