@@ -4,7 +4,7 @@
 
 **自托管多引擎 AI 工作区——开源圈罕见的、基于纯官方协议的「三伴侣（Meta Muse · OpenAI Dots · Google Gemini Web）」统一中枢。**
 
-在电脑上打开项目，把任务交给本地编程引擎（**OpenAI Codex 官方 App Server**、**Google Antigravity ACP**、**DeepSeek Harness** 或自定义/Colab GPU 服务），离开桌面后用手机无缝查看进度；更重要的是，把原本割裂在各自官方网页/应用里的 **Meta Muse、OpenAI Dots、Google Gemini Web** 统一接入同一个侧边栏——**零逆向私有 API**、**0 Token 热待命秒级唤醒**、**多频道并行独立话题**、**会话内统一审批工具调用**，并支持**一键跳转官方原网页人工接管**。
+在电脑上打开项目，把任务交给本地编程引擎（**OpenAI Codex 官方 App Server**、**Google Antigravity ACP**、**DeepSeek Harness** 或自定义/Colab GPU 服务），离开桌面后用手机无缝查看进度；更重要的是，把原本割裂在各自官方网页/应用里的 **Meta Muse、OpenAI Dots、Google Gemini Web** 统一接入同一个侧边栏——**零逆向私有 API**、**0 Token 热待命秒级唤醒**、**多频道并行独立话题**、**会话内统一审批工具调用**，配合云端浏览器支持**可选无人值守全自动放行官方工具审批卡**以及**一键跳转官方原网页人工接管**。
 
 ![agent-web 三伴侣统一中枢架构与官方协议合规边界](docs/assets/three-companions-architecture.png)
 
@@ -67,7 +67,7 @@ flowchart LR
 
 - **确定性回合归属**：由统一中心维护队列，每次接单、进度上报、草稿流（`final: false`）、审批卡片和终稿（`final: true`）均严格绑定 `(companion, thread_id, turn_id)`，前序回合的迟到消息绝不会误终结下一轮提问。
 - **60 秒一次性票据的会话内审批**：直接在聊天流内展开工具调用参数，点选原平台提供的原生按钮。每次提交均在内存中绑定 `(登录会话, 伴侣, 线程, 回合, 原标签页, 按钮实体, 请求内容摘要)` 的 **60 秒一次性票据**，实际点击前重新核验原页面状态，跨设备仅消费一次。
-- **默认手动审核 + 一键人工接管**：工具审批的「审核框自动允许」**默认关闭**（需在通道设置中由本人显式开启）。接入 [cloud-browser-mcp](https://github.com/Shermanxwz/cloud-browser-mcp) 后，随时点击打开绑定的官方原标签页查看现场或接管处理。
+- **配合云端浏览器可选「无人值守全自动审批（`unattended_review`）」+ 一键人工接管**：工具审批默认由本人手动确认；接入 [cloud-browser-mcp](https://github.com/Shermanxwz/cloud-browser-mcp) 后，可在 **工作台设置 → 伴侣通道** 中按需开启**「无人值守自动允许（`unattended_review`）」**——三伴侣跑后台或过夜长任务时，系统会自动核验并放行官方平台的工具调用审批卡（优先选择永久/会话级允许），彻底不卡授权弹窗；同时遇到登录、2FA、Passkey、CAPTCHA / Turnstile 人机验证、支付确认或平台安全拦截时一律自动暂停，等你一键点进官方原标签页人工接管。
 - **跨平台定时任务调度**：可把一次性或 Cron 定时任务绑定到任意编程会话或伴侣话题（例如 Muse 定时晨报、Dots 评审提醒、Gemini 独立话题跟进调研），各自独立保存执行记录与投递回执。
 
 > 深入阅读：**英文完整架构、协议与合规指南 [`docs/THREE_COMPANIONS.md`](docs/THREE_COMPANIONS.md)** · **中文回合生命周期、审批与容错详述 [`docs/companion-turn-lifecycle.md`](docs/companion-turn-lifecycle.md)**。

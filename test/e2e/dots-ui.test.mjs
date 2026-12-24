@@ -195,7 +195,7 @@ test('OpenAI Dots sidebar card below Muse, onboarding, live progress/interaction
   // Send message -> receives live progress, approval card, click approval, then final Markdown reply + follow-up chip
   await dPage.fill('#dotsInput', '帮我核查今日任务');
   await dPage.click('#dotsSendBtn');
-  await dPage.waitForSelector('.dots-msg.user');
+  await dPage.locator('.dots-msg.user .dots-delivery-tag.ok').waitFor();
   assert.match(await dPage.locator('.dots-msg.user').textContent(), /已推送至 Dots/);
 
   const intItem = {
