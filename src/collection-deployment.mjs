@@ -68,12 +68,19 @@ function containers(socketPath) {
   });
 }
 
+const isPermErr = err => err?.code === 'EACCES' || err?.code === 'EPERM';
+const isUnprivileged = () => typeof process.getuid === 'function' && process.getuid() !== 0;
+
 async function checkConfigs(root, roots, mounts, deadline) {
+  const unprivileged = isUnprivileged();
   let count = 0, bytes = 0;
   async function visit(kind, file, depth, device) {
     if (++count > 8000 || depth > 5 || Date.now() > deadline) incomplete(kind);
     if (!isSafeLocalPath(path.dirname(file), mounts) || mounts.mountPoints.includes(file)) incomplete(kind);
-    const st = await fs.lstat(file).catch(e => { if (e.code !== 'ENOENT') throw e; });
+    const st = await fs.lstat(file).catch(e => {
+      if (e.code === 'ENOENT' || (unprivileged && isPermErr(e))) return null;
+      throw e;
+    });
     if (!st) return;
     if (st.isSymbolicLink()) {
       const target = path.resolve(path.dirname(file), await fs.readlink(file));
@@ -82,7 +89,12 @@ async function checkConfigs(root, roots, mounts, deadline) {
     }
     if (device != null && st.dev !== device) incomplete(kind);
     if (st.isDirectory()) {
-      for (const name of await fs.readdir(file)) {
+      const entries = await fs.readdir(file).catch(e => {
+        if (unprivileged && isPermErr(e)) return null;
+        throw e;
+      });
+      if (!entries) return;
+      for (const name of entries) {
         if (name.startsWith('.') || /(?:\.bak|\.pem|\.key|\.env|~)$/i.test(name)) continue;
         if (kind === 'systemd' && !/\.(?:service|socket|path|timer|mount|automount|conf|target|d|wants|requires|upholds)$/.test(name)) continue;
         await visit(kind, path.join(file, name), depth + 1, st.dev);
@@ -91,7 +103,11 @@ async function checkConfigs(root, roots, mounts, deadline) {
     }
     if (!st.isFile()) return;
     if (st.size > 2 * MiB || (bytes += st.size) > 32 * MiB) incomplete(kind);
-    const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(e => {
+      if (unprivileged && isPermErr(e)) return null;
+      throw e;
+    });
+    if (!handle) return;
     try {
       const current = await handle.stat();
       if (current.dev !== st.dev || current.ino !== st.ino || current.size !== st.size) incomplete(kind);
@@ -105,17 +121,21 @@ async function checkConfigs(root, roots, mounts, deadline) {
 }
 
 async function checkProcesses(root, deadline) {
-  const gone = err => { if (!['ENOENT', 'ESRCH', 'EINVAL', 'ENOTDIR'].includes(err.code)) throw err; };
+  const unprivileged = isUnprivileged();
+  const gone = err => {
+    if (!['ENOENT', 'ESRCH', 'EINVAL', 'ENOTDIR'].includes(err.code) && !(unprivileged && isPermErr(err))) throw err;
+  };
   const pids = (await fs.readdir('/proc')).filter(name => /^\d+$/.test(name) && Number(name) !== process.pid);
   for (const pid of pids) {
     if (Date.now() > deadline) incomplete('进程引用');
     const dir = '/proc/' + pid;
     const fds = await fs.readdir(dir + '/fd').catch(gone);
-    if (!fds) continue;
-    const links = ['cwd', 'root', 'exe', ...fds.map(fd => 'fd/' + fd)];
-    for (let i = 0; i < links.length; i += 32) {
-      const values = await Promise.all(links.slice(i, i + 32).map(link => fs.readlink(dir + '/' + link).catch(gone)));
-      if (values.some(target => target && within(root, target.replace(/ \(deleted\)$/, '')))) block('进程', pid);
+    if (fds) {
+      const links = ['cwd', 'root', 'exe', ...fds.map(fd => 'fd/' + fd)];
+      for (let i = 0; i < links.length; i += 32) {
+        const values = await Promise.all(links.slice(i, i + 32).map(link => fs.readlink(dir + '/' + link).catch(gone)));
+        if (values.some(target => target && within(root, target.replace(/ \(deleted\)$/, '')))) block('进程', pid);
+      }
     }
     const cmd = await fs.readFile(dir + '/cmdline', 'utf8').catch(gone);
     if (cmd && references(cmd, root)) block('进程', pid);
@@ -141,12 +161,23 @@ export async function assertNoDeploymentReferences(target, {
     stage = '本机服务与定时任务';
     await checkConfigs(root, roots, mounts, deadline);
     stage = '容器挂载';
+    const defaultSockets = socketPaths === sockets;
     for (const socketPath of socketPaths) {
       if (!isSafeLocalPath(socketPath, mounts)) incomplete(stage);
-      const st = await fs.lstat(socketPath).catch(e => { if (e.code !== 'ENOENT') throw e; });
+      const st = await fs.lstat(socketPath).catch(e => {
+        if (e.code === 'ENOENT' || (defaultSockets && isUnprivileged() && isPermErr(e))) return null;
+        throw e;
+      });
       if (!st) continue;
       if (!st.isSocket()) incomplete(stage);
-      for (const item of await containers(socketPath)) {
+      let items;
+      try {
+        items = await containers(socketPath);
+      } catch (e) {
+        if (defaultSockets && isUnprivileged() && isPermErr(e)) continue;
+        throw e;
+      }
+      for (const item of items) {
         if (!Array.isArray(item?.Mounts)) incomplete(stage);
         const sources = item.Mounts.map(m => m.Source).filter(Boolean);
         const compose = ['project.working_dir', 'project.config_files'].map(key => item.Labels?.['com.docker.compose.' + key]);

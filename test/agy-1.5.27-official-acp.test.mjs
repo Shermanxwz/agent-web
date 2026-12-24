@@ -360,7 +360,7 @@ test('normalizeAgyAvailableCommands deduplicates, strips slashes, and keeps inpu
 
 test('AgyAcpSessionPool captures available_commands_update and emits deduplicated callback', async () => {
   const fakeScript = path.join(os.tmpdir(), `fake-agy-cmds-${process.pid}-${Date.now()}.mjs`);
-  await writeFile(fakeScript, `#!/usr/bin/env node
+  await writeFile(fakeScript, `#!${process.execPath}
 import readline from 'node:readline';
 const rl = readline.createInterface({ input: process.stdin });
 rl.on('line', (line) => {
@@ -404,6 +404,7 @@ rl.on('line', (line) => {
       cwd: os.tmpdir(),
       stateDir: os.tmpdir(),
       hostGemini: os.tmpdir(),
+      baseEnv: process.env,
       rawModel: 'gemini-4-neon',
     });
     await new Promise((r) => setTimeout(r, 120));
