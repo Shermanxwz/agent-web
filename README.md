@@ -1,14 +1,128 @@
 # agent-web
 
-[简体中文](README.zh-CN.md) · [Quick start](#quick-start) · [Three Companions](#three-companions) · [Ecosystem](#ecosystem) · [Testing](#testing)
+[简体中文](README.zh-CN.md) · [Screenshots](#visual-tour) · [Three Companions Hub](#three-companions-hub) · [Compliance & Boundaries](#official-interface-compliance--security-boundaries) · [Quick Start](#quick-start) · [Engines](#engines-and-runtime) · [Ecosystem](#ecosystem)
 
-**A self-hosted workspace for coding agents and conversations.** Open a project on a laptop, send a task to a local engine, then review the next tool request from your phone. The server keeps the thread, files, pending approvals and schedule together.
+**A self-hosted AI coding workspace — featuring a unified, official-protocol Three Companions Hub for Meta Muse, OpenAI Dots, and Google Gemini Web.**
 
-Use the official **OpenAI Codex App Server**, **Google Antigravity** over ACP, **DeepSeek Harness**, or custom OpenAI- and Anthropic-compatible providers. The optional **Three Companions** plugin brings **Meta Muse, OpenAI Dots and Google Gemini Web** into the same sidebar. Each can have its own topics, delivery channel and scheduled work.
+Open a project on your laptop, dispatch tasks to local coding engines (**OpenAI Codex App Server**, **Google Antigravity over ACP**, **DeepSeek Harness**, or custom/Colab providers), and bring **Meta Muse**, **OpenAI Dots**, and **Google Gemini Web** into the same mobile-ready sidebar — with **zero reverse-engineered APIs**, **0-token warm-wait wakeups**, **parallel independent topics**, **unified in-thread tool approvals**, and **live official-page browser takeover**.
 
-## Quick start
+![agent-web Three Companions Hub — Official-Protocol Architecture & Security Boundaries](docs/assets/three-companions-architecture.png)
 
-Use Node.js 24 and npm. For a Codex-backed workspace, install and sign in to the official Codex CLI as the account that runs the server. Start with a directory you want the agent to work in.
+---
+
+## Visual Tour
+
+### Unified Multi-Engine Workspace & Three Companions Sidebar
+
+Local coding engines (**Codex · Antigravity · DeepSeek**), real-time quota meters, **Cloud Browser** live takeover, and **Meta Muse / OpenAI Dots / Google Gemini Web** unified side-by-side:
+
+![agent-web Unified Coding Workspace & Three Companions Sidebar](docs/assets/workspace-overview.png)
+
+### Meta Muse — 0-Token Warm-Wait (`< 1s`) & In-Thread Human-in-the-Loop Approval
+
+![Meta Muse 0-Token Warm-Wait and In-Thread Approval Card](docs/assets/three-companions-muse.png)
+
+### OpenAI Dots — Official MCP Events & Proactive Mirroring
+
+![OpenAI Dots Official MCP Events and Verified Delivery Receipts](docs/assets/three-companions-dots.png)
+
+### Google Gemini Web — Parallel Independent Channels & Linked Review Tabs
+
+![Google Gemini Web Parallel Independent Channels Manager](docs/assets/gemini-parallel-channels.png)
+
+---
+
+## Three Companions Hub
+
+Proactive AI companions normally live in separate walled tabs and apps, with isolated histories, no shared schedule, and constant tab-switching to approve tool calls.
+
+`agent-web` is an open-source workspace that unifies **Meta Muse**, **OpenAI Dots**, and **Google Gemini Web** behind **one self-hosted, OAuth-protected MCP Hub** — using **only each platform's official extension surface** (Hooks, MCP, MCP Events webhooks, and user-created rules).
+
+```mermaid
+flowchart LR
+  User["Desktop / Mobile UI"] <--> Web["agent-web Server"]
+  Web <--> Hub["Unified Companions MCP Hub\n(OAuth 2.0 + RFC 9728)"]
+
+  Hub -- "Blind Doorbell\n(0-token Warm-Wait <1s)" --> MuseHook["Meta Muse\nOfficial Hook + MCP"]
+  MuseHook -- "Claim · Stream · Final" --> Hub
+
+  Hub -- "Signed MCP Events\n(message.created / interaction)" --> Dots["OpenAI Dots\nOfficial MCP Client"]
+  Dots -- "Receipts · Progress · Final" --> Hub
+
+  Hub -- "Per-Channel Mail Trigger" --> Gemini["Google Gemini Web\nUser Rules + MCP"]
+  Gemini -- "Parallel Topics · Receipts" --> Hub
+
+  Web -. "Optional Live Review\n& Human Takeover" .-> Browser["cloud-browser-mcp\n(Official Tab)"]
+```
+
+### What makes the Three Companions Hub unique
+
+| Companion | Official Transport & Wakeup Mechanism | Core Capabilities in `agent-web` |
+| --- | --- | --- |
+| **Meta Muse** | **Zero-Token Warm-Wait Blind Doorbell** ([`scripts/muse-hook/`](scripts/muse-hook/)). An outer official Hook long-polls an opaque doorbell URL (zero secrets, zero PII). After finishing a reply, the warm worker holds a long-poll (`codex-web-warm-wait.sh`) using **0 LLM calls and 0 tokens while waiting**, waking follow-up messages in **< 1 second** while reusing warm context. | Multi-topic long tasks, live step progress, streamed drafts, attachments, cold-wake cooldown dedup, and automatic fallback if a warm worker exits. |
+| **OpenAI Dots** | **Official Signed MCP Events Webhooks**. Your authenticated MCP client subscribes to `message.created` and `interaction.responded` over verified HTTPS callbacks — no polling hacks or unofficial APIs. | Guided setup entry before binding, verified delivery receipts after binding, interactive decision cards, and full retained history even after disconnect. |
+| **Google Gemini Web** | **Parallel Independent Channels + Mail Doorbell**. Bind multiple named, independent Gemini Web conversations — each with its own `channel_id` and user-created trigger rule — alongside an optional shared channel. | True parallel Gemini Web topics, per-channel cron/one-shot schedules routed strictly back to the originating topic, linked browser tabs, and approval cards. |
+
+### Unified Turn Ownership, In-Thread Approvals & Live Takeover
+
+- **Deterministic Turn Ownership**: One hub owns the queue and tags every claim, progress update, draft (`final: false`), approval card, and final reply (`final: true`) with `(companion, thread_id, turn_id)`. A late update from an earlier turn can never accidentally complete the next question.
+- **In-Thread Tool Approval with 60-Second Single-Use Tickets**: Expand a pending tool request directly inside your conversation to inspect arguments and click one of the platform's exact native options. Every approval binds to `(session, companion, thread, turn, browser tab, button entity, content digest)` via an in-memory **60-second single-use ticket** re-verified before submission.
+- **Opt-In Auto-Allow + Live Human Takeover**: Auto-allow (`unattended_review`) is **disabled by default** and opt-in per gateway. With [cloud-browser-mcp](https://github.com/Shermanxwz/cloud-browser-mcp) attached, click into the bound official tab whenever you want to inspect the live page or handle sign-in, 2FA, passkeys, or verification directly.
+- **Cross-Platform Cron & One-Shot Schedules**: Attach scheduled jobs to any coding thread or companion topic — e.g., a morning brief on Muse, a review reminder on Dots, and parallel research follow-ups on dedicated Gemini Web topics — each keeping independent delivery receipts.
+
+> Deep dive: read the full English architecture, protocol, and compliance specification in **[`docs/THREE_COMPANIONS.md`](docs/THREE_COMPANIONS.md)** (and the Chinese lifecycle specification in [`docs/companion-turn-lifecycle.md`](docs/companion-turn-lifecycle.md)).
+
+---
+
+## Official-Interface Compliance & Security Boundaries
+
+Integrating first-party AI companion platforms into a self-hosted workspace requires clear, verifiable technical boundaries. `agent-web` enforces the following rules in code:
+
+1. **Zero Reverse-Engineered APIs & Zero Credential Extraction**  
+   `agent-web` does not reverse-engineer private HTTP/WebSocket APIs, does not scrape hidden endpoints, and does not steal, inject, or export platform cookies or session tokens. Every companion operates strictly **BYOA (Bring Your Own Official Account)**.
+2. **100% Official Platform Extension Surfaces**  
+   - **Meta Muse** integrates via official Hook scripts + standard remote MCP.  
+   - **OpenAI Dots** integrates via official MCP Events webhook subscriptions.  
+   - **Google Gemini Web** integrates via trigger rules created explicitly by the user inside their own Gemini Web session + standard remote MCP.
+3. **Strict OAuth 2.0 & RFC 9728 Isolation**  
+   Web workspace login and remote MCP Bearer authentication are strictly separate. The [OAuth verifier](src/companions/oauth.mjs) validates issuer, active token status, expiry, explicit `allowed_subjects`, required `companions` scope, and exact resource audience (`/.well-known/oauth-protected-resource/companions/mcp`). Without a configured verifier, external MCP calls fail closed.
+4. **Human-in-the-Loop by Default — Zero Auth or Anti-Bot Bypass**  
+   Tool approvals default to manual confirmation. Even when a user explicitly opts into `unattended_review` for official platform tool cards, `agent-web` **never bypasses** account login, 2FA, passkeys, CAPTCHA / Turnstile challenges, payment confirmations, or platform safety blocks — those always remain manual on the official page.
+5. **Opt-In Visibility & Zero Hidden Account Automation**  
+   Leave companion state directories unset and all Three Companions UI stays completely hidden. `agent-web` never scans a user's Google task lists, never creates platform rules on the user's behalf, never reads unrelated browser tabs or third-party websites, and never wakes a sleeping browser for passive checks.
+
+---
+
+## Enable One or More Companions
+
+Set only the state directories you want before starting the server. Leave all three unset for a clean coding-only sidebar. Creating these directories enables the UI entries only — it never signs into any external account.
+
+```sh
+umask 077
+export CWEB_MUSE_STATE_DIR="$CWEB_STATE_DIR/muse"
+export CWEB_DOTS_STATE_DIR="$CWEB_STATE_DIR/dots"
+export CWEB_GEMINI_STATE_DIR="$CWEB_STATE_DIR/gemini"
+mkdir -p "$CWEB_MUSE_STATE_DIR" "$CWEB_DOTS_STATE_DIR" "$CWEB_GEMINI_STATE_DIR"
+```
+
+1. Open **Settings → Companions** to view setup instructions for the enabled channels. A configured Dots entry remains available for guided binding until your MCP client subscribes.
+2. Expose the remote MCP endpoint over HTTPS: set `CWEB_COMPANIONS_PUBLIC_MCP_URL` to `<your-https-origin>/companions/mcp`, publish `/.well-known/oauth-protected-resource/companions/mcp`, and point `CWEB_COMPANIONS_OAUTH_CONFIG` to an owner-readable (`0600`) JSON file outside the repository.
+3. Connect your official client following the in-app guide, send a small test message, and verify pickup, progress, and final reply in the same topic. Protocol details live in [`src/companions/hub.mjs`](src/companions/hub.mjs) and [`src/companions/mcp.mjs`](src/companions/mcp.mjs).
+4. Optionally bind one-shot or cron schedules to any companion topic.
+
+**OAuth contract.** Set `public_url`, `metadata_url`, `issuer`, `introspection_endpoint`, `introspection_client_id`, `introspection_client_secret`, `allowed_subjects`, and `required_scope` (`companions`) in the external JSON file. The [Keycloak helper](scripts/provision-companions-oauth.py) provides a reference setup for compatible Keycloak realms.
+
+| Channel | Additional Delivery Configuration |
+| --- | --- |
+| **Meta Muse** | Set `CWEB_MUSE_DOORBELL_ID` to a random URL-safe secret (16–128 chars). On the hook host, set `CWEB_DOORBELL_URL` to `https://<origin>/companions/doorbell/<id>` and deploy [`scripts/muse-hook/`](scripts/muse-hook/). Treat the full URL as a secret. |
+| **OpenAI Dots** | Connect your authenticated MCP client and subscribe to `message.created` and `interaction.responded` with a reachable HTTPS callback. Verify binding status in the sidebar before dispatch. |
+| **Google Gemini Web** | Set `CWEB_GEMINI_DOORBELL_TO`. Point `CWEB_GEMINI_SMTP_CONFIG_FILE` to a mode-`0600` JSON file (`host`, `port`, `user`, `pass`, `from`) for STARTTLS, or configure Resend via `CWEB_GEMINI_RESEND_KEY_FILE` and `CWEB_GEMINI_DOORBELL_FROM`. Copy per-topic rule templates directly from the Gemini topic manager. |
+
+---
+
+## Quick Start
+
+Requires Node.js 24 and npm. For a Codex-backed workspace, install and sign in to the official Codex CLI as the OS account running the server.
 
 ```sh
 git clone https://github.com/Shermanxwz/agent-web.git
@@ -25,59 +139,24 @@ fi
 npm start
 ```
 
-Open [the local workspace](http://127.0.0.1:4173). Use the token from the file above in the login form. Set `CWEB_DISABLE_CODEX=1` before starting to use other engines without Codex. Setting `CWEB_PORT=0` selects an ephemeral port printed on startup.
+Open [http://127.0.0.1:4173](http://127.0.0.1:4173) and sign in with the token from `$CWEB_TOKEN_FILE`. Set `CWEB_DISABLE_CODEX=1` to run without Codex CLI, or `CWEB_PORT=0` to bind an ephemeral port.
 
-The default listener is loopback. For remote use, configure a trusted HTTPS endpoint, set `CWEB_PUBLIC_ORIGIN` to its exact origin and pass through streaming responses. Keep the Web token, browser administrator endpoint, CLI sessions and provider credentials on the server. See [deployment examples](deploy/) and [security](SECURITY.md).
+The server listens on loopback by default. For mobile or remote access, terminate TLS behind a trusted HTTPS reverse proxy, set `CWEB_PUBLIC_ORIGIN` to the exact origin, and pass through streaming responses. Keep tokens, CLI sessions, browser control endpoints, and provider credentials on the host. See [deployment examples](deploy/) and [`SECURITY.md`](SECURITY.md).
 
-## Three Companions
+---
 
-One hub owns the queue. A companion receives a wake signal or signed event, claims work, sends progress, requests a decision if needed, then posts a final reply. The hub matches each update to its companion, thread and turn. A late update cannot complete the next question.
-
-| Plugin | How it receives work | What you see |
-| --- | --- | --- |
-| **Meta Muse** | A small [hook](scripts/muse-hook/) waits for a doorbell sequence change, then the client pulls the pending message over MCP. | Topics, status updates, streamed drafts and final content with attachments. |
-| **OpenAI Dots** | The connected client registers a verified webhook subscription for MCP Events. The hub can deliver a message or an interaction result. | A setup entry before binding, delivery receipts after binding and retained history after disconnect. |
-| **Google Gemini Web** | A mail rule receives a wake signal. The browser conversation retrieves work over MCP. Independent rules can use separate channel IDs. | Named topics, channel status, linked browser tabs, approval cards and scheduled replies. |
-
-### Enable one or more channels
-
-Set only the state directories you want, before starting the Web process. Leave all three unset for a clean sidebar. The three directories below enable all entries. They do not sign in to an external account.
-
-```sh
-umask 077
-export CWEB_MUSE_STATE_DIR="$CWEB_STATE_DIR/muse"
-export CWEB_DOTS_STATE_DIR="$CWEB_STATE_DIR/dots"
-export CWEB_GEMINI_STATE_DIR="$CWEB_STATE_DIR/gemini"
-mkdir -p "$CWEB_MUSE_STATE_DIR" "$CWEB_DOTS_STATE_DIR" "$CWEB_GEMINI_STATE_DIR"
-```
-
-1. In **Settings → Companions**, open the desired channel. A configured Dots entry remains available for setup until a client subscribes.
-2. To accept remote tools, set `CWEB_COMPANIONS_PUBLIC_MCP_URL` to your HTTPS origin plus `/companions/mcp`. Set `CWEB_COMPANIONS_OAUTH_CONFIG` to an owner-readable JSON file outside the checkout. Publish the matching `/.well-known/oauth-protected-resource/companions/mcp` endpoint. The Web login and MCP bearer authentication are separate.
-3. Connect the client and use the instructions shown by the channel. Send a small test message. Check for pickup, progress and completion in the same topic. The [hub](src/companions/hub.mjs) and [tool schemas](src/companions/mcp.mjs) describe the exact exchange.
-4. Attach a one-shot or cron schedule to an existing topic. A morning brief can go to Muse, a review reminder to Dots and a follow-up to an independent Gemini conversation. Jobs keep their own receipts and honor the selected thread.
-
-**OAuth contract.** The [verifier](src/companions/oauth.mjs) checks the issuer, active status, expiry, subject, scope and exact resource audience. Set `public_url`, `metadata_url`, `issuer`, `introspection_endpoint`, `introspection_client_id`, `introspection_client_secret`, `allowed_subjects` and `required_scope` in the JSON file. Use an explicit subject list and the `companions` scope. Without a verifier the external tools reject calls. The [Keycloak helper](scripts/provision-companions-oauth.py) targets an existing compatible realm and container layout.
-
-| Channel | Extra configuration for delivery |
-| --- | --- |
-| Muse | Set `CWEB_MUSE_DOORBELL_ID` to a random URL-safe value of 16–128 characters. On the hook host set `CWEB_DOORBELL_URL` to the HTTPS route `/companions/doorbell/<id>`. Treat the full URL as a secret. |
-| Dots | Connect the authenticated MCP client and subscribe to `message.created` and `interaction.responded` with a reachable HTTPS callback. Check the binding before dispatch. |
-| Gemini | Set `CWEB_GEMINI_DOORBELL_TO`. Point `CWEB_GEMINI_SMTP_CONFIG_FILE` at a restricted JSON file with `host`, `port`, `user`, `pass` and `from` for STARTTLS. Resend can be configured with `CWEB_GEMINI_RESEND_KEY_FILE` and `CWEB_GEMINI_DOORBELL_FROM`. Create the matching rule from the topic manager. |
-
-### Review a tool call where it happens
-
-Expand the request in the conversation to inspect its arguments and choose one of the original actions. **Auto-allow is opt-in** in the channel settings. With [Cloud Browser](https://github.com/Shermanxwz/cloud-browser-mcp) configured, open the linked tab to review the actual page. Take control for sign-in, verification or decisions that require a person. Return to the conversation when the page is ready. See [receipts, stopping and reconnects](docs/companion-turn-lifecycle.md).
-
-## Engines and runtime
+## Engines and Runtime
 
 | Engine | Connection | Behavior |
 | --- | --- | --- |
-| OpenAI Codex | `CWEB_CODEX_BIN` and `stdio` by default, or `CWEB_CODEX_TRANSPORT=websocket` plus `CWEB_CODEX_SERVER_URL` | Generates stable and experimental schema registries from the installed CLI and checks supported methods. Native threads remain in the official runtime. |
-| Google Antigravity | Sign in with `agy`. Set `CWEB_AGY_BIN` for a non-default path and `CWEB_AGY_ACP=1` for ACP. | Reuses sessions and shows intermediate work, background tasks, tool results and quota. |
-| DeepSeek Harness | Install `dsh` or set `CWEB_DSH_BIN`. Add a provider under Models. | Uses the native runner for DeepSeek and configured provider routes. |
-| Custom and Colab | Choose an OpenAI-compatible or Anthropic-compatible endpoint, or connect the managed inference bridge. | Each account has a stable ID. Managed GPU routes check the loaded model and actual context window before sending. A cold GPU leaves the draft intact. |
+| **OpenAI Codex** | `CWEB_CODEX_BIN` over `stdio` by default, or `CWEB_CODEX_TRANSPORT=websocket` + `CWEB_CODEX_SERVER_URL` | Generates stable and experimental schema registries from the installed CLI and checks supported methods. Native threads remain in the official runtime. |
+| **Google Antigravity** | Sign in with `agy`. Set `CWEB_AGY_BIN` for a custom path and `CWEB_AGY_ACP=1` for ACP. | Reuses warm sessions and streams thoughts, background tasks, tool results, and quota. |
+| **DeepSeek Harness** | Install `dsh` or set `CWEB_DSH_BIN`. Add a provider under Models. | Uses the native runner for DeepSeek and configured provider routes. |
+| **Custom & Colab GPU** | Any OpenAI- or Anthropic-compatible endpoint, or a managed Colab inference bridge. | Each account has a stable ID. Managed GPU routes verify the loaded model and actual context window before sending; a cold GPU preserves your draft intact. |
 
-See [provider configuration](docs/HARNESS_DIRECT.md) and [GPU readiness](docs/COLAB_READINESS.md). Provider files stay outside Git. `CWEB_CUSTOM_PROVIDERS_FILE` overrides the default in the state directory.
+See [provider configuration](docs/HARNESS_DIRECT.md) and [GPU readiness](docs/COLAB_READINESS.md). Provider files stay outside Git (`CWEB_CUSTOM_PROVIDERS_FILE` overrides the default path).
+
+---
 
 ## Ecosystem
 
@@ -97,27 +176,29 @@ flowchart LR
   Cleaner["Auto-Cleaner"] -. retention .-> Browser
 ```
 
-Every integration can be added independently. In a fresh workspace, unconfigured companion buttons, browser and Flow controls, memory routing and optional billing cards stay hidden.
+Every integration is modular and opt-in. Unconfigured companion buttons, browser/Flow controls, memory routing, and optional billing cards remain hidden.
 
 | Project | How it fits |
 | --- | --- |
-| [MemoryBridge](https://github.com/Shermanxwz/MemoryBridge) | Connect the MCP server for long-term recall and Device-Bridge. Select an enrolled device, inspect a window or accessibility tree, request a screenshot and verify the result of a GUI action. Set `MEMORYBRIDGE_SPOOL_DIR` to a provisioned queue for local handoff. `CWEB_MEMORYBRIDGE_SUMMARY_ENV_FILE` enables the routing panel when the file exists. |
-| [cloud-browser-mcp](https://github.com/Shermanxwz/cloud-browser-mcp) | Set `CWEB_CLOUD_BROWSER_URL` to the viewer. For review and wake operations, configure the local controller separately with `CWEB_CLOUD_BROWSER_ADMIN_URL`, `CWEB_CLOUD_BROWSER_ADMIN_TOKEN` and `CWEB_CLOUD_BROWSER_CDP_URL`. |
-| [mcp-gateway](https://github.com/Shermanxwz/mcp-gateway) | Register the gateway as a stdio or Streamable HTTP MCP server. Search one catalog and route calls to independent upstreams. |
-| [google-flow-mcp](https://github.com/Shermanxwz/google-flow-mcp) | Set `CWEB_FLOW_MCP_URL` to the service base, for example `http://127.0.0.1:18940`. Set `FLOW_OUTPUTS_DIR` to the Flow workspace's `outputs` subdirectory. The workspace shows credits, project controls and inline previews. |
-| [google-ultra-mcp](https://github.com/Shermanxwz/google-ultra-mcp) | Connect Colab inference, GPU state and Google Cloud billing. Set `CWEB_COLAB_INFER_CHANNEL_SECRET_FILE` to the same mode-0600 file as the local inference bridge. The managed base is `http://127.0.0.1:18771/v1`. |
-| [Auto-Cleaner](https://github.com/Shermanxwz/Auto-Cleaner) | Apply selected retention jobs to temporary files, logs and browser caches on the host. Review dry-run results before enabling cleanup. |
+| [MemoryBridge](https://github.com/Shermanxwz/MemoryBridge) | Connect the MCP server for Qdrant-backed long-term memory and **Device-Bridge** multimodal desktop control (Windows & Linux screen inspection and GUI actions). Set `MEMORYBRIDGE_SPOOL_DIR` for local handoff; `CWEB_MEMORYBRIDGE_SUMMARY_ENV_FILE` enables the routing panel when present. |
+| [cloud-browser-mcp](https://github.com/Shermanxwz/cloud-browser-mcp) | Persistent Chrome with **0 MB idle sleep**, auto-wake, and live human takeover. Set `CWEB_CLOUD_BROWSER_URL` to the viewer; configure the local controller separately with `CWEB_CLOUD_BROWSER_ADMIN_URL`, `CWEB_CLOUD_BROWSER_ADMIN_TOKEN`, and `CWEB_CLOUD_BROWSER_CDP_URL`. |
+| [mcp-gateway](https://github.com/Shermanxwz/mcp-gateway) | Zero-dependency universal multi-upstream MCP gateway bridging remote MCP servers, local tools, and REST APIs behind progressive tool search. |
+| [google-flow-mcp](https://github.com/Shermanxwz/google-flow-mcp) | Set `CWEB_FLOW_MCP_URL` (e.g. `http://127.0.0.1:18940`) and `FLOW_OUTPUTS_DIR` for image/video generation, mask inpainting, credits, and inline previews. |
+| [google-ultra-mcp](https://github.com/Shermanxwz/google-ultra-mcp) | Connect Google Cloud, Colab on-demand GPU inference, and NotebookLM. Set `CWEB_COLAB_INFER_CHANNEL_SECRET_FILE` to the shared mode-`0600` secret file (`http://127.0.0.1:18771/v1`). |
+| [Auto-Cleaner](https://github.com/Shermanxwz/Auto-Cleaner) | Preview and schedule rule-based cleanup of host logs, temporary files, and browser caches with audit trails. |
 
-**Usage and billing.** For Google monitoring, supply `CWEB_GOOGLE_MONITOR_BASE_URL` on loopback and the same prefix with `TOKEN_URL`, `CLIENT_ID`, `CLIENT_SECRET_FILE`, `RESOURCE` and `SCOPE`. Use `google_ultra_monitor_read` for read access. Add `google_ultra_monitor_power` only for GPU controls. DeepSeek and Vercel AI Gateway cards use eligible configured provider accounts. The panel distinguishes stale readings from fresh balances.
+**Usage and billing.** For Google monitoring, configure loopback `CWEB_GOOGLE_MONITOR_BASE_URL` along with `TOKEN_URL`, `CLIENT_ID`, `CLIENT_SECRET_FILE`, `RESOURCE`, and `SCOPE` (`google_ultra_monitor_read`, plus `google_ultra_monitor_power` only if GPU power controls are desired). DeepSeek and Vercel AI Gateway balance cards use eligible configured provider accounts and distinguish stale cache readings from fresh balances.
 
-**Optional mail apps.** To match an installed app by its connector ID, set `CWEB_GMAIL_CONNECTOR_ID`, `CWEB_OUTLOOK_EMAIL_CONNECTOR_ID` or `CWEB_ICLOUD_MAIL_CONNECTOR_ID` in the server environment. Use the connector identifier shown by your account's app catalog. Leave unused IDs unset. Gmail also supports the existing catalog-name match. IDs select apps only. Account authorization, tool visibility and approval rules still apply.
+**Optional mail apps.** To match installed apps by connector ID, set `CWEB_GMAIL_CONNECTOR_ID`, `CWEB_OUTLOOK_EMAIL_CONNECTOR_ID`, or `CWEB_ICLOUD_MAIL_CONNECTOR_ID` using identifiers from your own account's app catalog. Leave unused IDs unset. Account authorization, tool visibility, and approval rules always apply.
 
-## Everyday work
+---
 
-- **Project Collections** group projects by root. Ordinary conversations can use independent working directories. Review files, images, code blocks and tool output from desktop or mobile.
-- **Schedules** support cron and one-shot runs, binding to a current thread or companion topic, run history and delivery receipts.
-- **MCP Apps** implement the `2026-01-26` host profile with a double-iframe sandbox. **Dynamic Tool Host** loads a reviewed JSON file through `CWEB_DYNAMIC_TOOLS_FILE` when experimental support is enabled. See [host contracts](docs/HOSTS.md).
-- **Web Push** is opt-in. Click a notification to return to the matching conversation or approval. Foreground acknowledgments reduce duplicate delivery.
+## Everyday Work
+
+- **Project Collections**: Group repositories by root directory while keeping ordinary conversations in isolated working directories. Review diffs, files, images, and tool output smoothly on both desktop and mobile.
+- **Schedules**: Cron and one-shot jobs bound to any coding thread or companion topic, with run history and delivery receipts.
+- **MCP Apps & Dynamic Tool Host**: Implements the `2026-01-26` MCP Apps host profile inside a double-iframe sandbox, plus reviewed JSON loading via `CWEB_DYNAMIC_TOOLS_FILE` when experimental support is enabled. See [host contracts](docs/HOSTS.md).
+- **Web Push**: Opt-in notifications that jump straight to the matching conversation or pending approval, with foreground acks to reduce duplicates.
 
 ## Testing
 
@@ -131,8 +212,8 @@ npx playwright-core install chromium
 npm run test:e2e
 ```
 
-Use `CWEB_CHROMIUM_PATH` to select a local browser binary. [Plugin startup tests](test/e2e/plugins.test.mjs) exercise both the empty and configured UI with local listeners. With the official CLI installed, run `npm run seal:protocol` and `npm run audit:official` for protocol checks. Regenerate the tracked source inventory with `npm run manifest` after intentional edits.
+Use `CWEB_CHROMIUM_PATH` to select an existing Chromium binary. [Plugin startup tests](test/e2e/plugins.test.mjs) verify both empty and companion-enabled UIs against local listeners. Companion-specific unit and E2E suites can also be run directly (see [`docs/THREE_COMPANIONS.md`](docs/THREE_COMPANIONS.md)). With the official Codex CLI installed, run `npm run seal:protocol` and `npm run audit:official`. Regenerate the tracked source inventory with `npm run manifest` after intentional edits.
 
-## Project history
+## Project History
 
-The [first commit](https://github.com/Shermanxwz/agent-web/commit/d0d4e0544f0785badae07faae0a77f9d97f9c63e) was recorded on **2026-08-24 at 21:23:14 UTC+8**. The initial 98 commits run through 2026-10-25, which the maintainer also records as the start of DSH-GO. OWeb began 62 calendar days earlier. The standalone workspace release follows that history directly. This is an independent project. [MIT license](LICENSE).
+The [first commit](https://github.com/Shermanxwz/agent-web/commit/d0d4e0544f0785badae07faae0a77f9d97f9c63e) was recorded on **2026-08-24 at 21:23:14 UTC+8**. The initial 98 commits run through 2026-10-25 (62 calendar days earlier than the recorded start of DSH-GO). The standalone workspace release follows that history directly. Independent project under the [MIT license](LICENSE).
