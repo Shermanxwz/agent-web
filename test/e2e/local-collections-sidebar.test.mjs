@@ -383,10 +383,11 @@ test('e2e: inline sidebar project collections (no page reload, no archive, memor
   assert.equal(await page.locator(`#threadList .thread[data-thread-id="${createdThreadId}"]`).count(), 0);
 
   // Searching finds the collection thread with a "📁 余" tag
+  await page.waitForFunction(() => !window.__cwebAppBridge?.getState?.()?.threadListInFlight);
   await page.click('#toolkitQuickSearch');
   await page.fill('#threadSearch', createdThreadId);
-  await page.waitForSelector(`#threadList .thread[data-thread-id="${createdThreadId}"] .thread-collection-tag`);
-  const searchTag = await page.locator(`#threadList .thread[data-thread-id="${createdThreadId}"] .thread-collection-tag`).textContent();
+  const searchTagEl = await page.waitForSelector(`#threadList .thread[data-thread-id="${createdThreadId}"] .thread-collection-tag`);
+  const searchTag = await searchTagEl.textContent();
   assert.ok(searchTag.includes('余'), `expected search tag to include 余, got ${searchTag}`);
   await page.click('#threadSearchClear');
   await page.click('#toolkitPopoverClose');

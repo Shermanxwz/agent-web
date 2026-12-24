@@ -104,7 +104,10 @@ function assertLayout(layout) {
 }
 
 async function showJump(page) {
+  // Let any post-click scrollToBottom rAF and 90ms programmaticUntil window settle before scrolling upward.
+  await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => setTimeout(resolve, 120))));
   await page.locator('#timeline').evaluate(node => {
+    node.dispatchEvent(new WheelEvent('wheel', { deltaY: -320, bubbles: true }));
     node.scrollTop = Math.max(1, node.scrollHeight - node.clientHeight - 320);
     node.dispatchEvent(new Event('scroll'));
   });
